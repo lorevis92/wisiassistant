@@ -126,6 +126,20 @@ h3 { font-family: var(--font-ui); font-weight: 600; font-size: var(--fs-h3); let
 .btn.ghost:hover { background: var(--primaryLight); color: var(--heading); border-color: transparent; }
 .btn.danger { color: var(--danger); border-color: var(--dangerBorder); background: transparent; }
 .btn.danger:hover { background: var(--dangerSoft); border-color: var(--danger); color: var(--danger); }
+.btn.danger-solid { color: #fff; background: var(--danger); border-color: var(--danger); }
+.btn.danger-solid:hover:not(:disabled) { filter: brightness(1.08); }
+.btn.danger-solid:disabled { opacity: .5; }
+.confirm-body p { margin: 0 0 10px; color: var(--text); line-height: 1.55; }
+.confirm-body ul { margin: 0 0 10px; padding-left: 20px; line-height: 1.6; }
+.danger-card { border-color: var(--dangerBorder); }
+.danger-card .card-title { color: var(--danger); }
+.danger-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 14px 0; border-top: 1px solid var(--border); }
+.card-title + .danger-row { border-top: 0; padding-top: 4px; }
+.danger-row > div { flex: 1 1 280px; min-width: 0; }
+.danger-row b { color: var(--heading); font-weight: 600; }
+.owned-list { list-style: none; margin: 0; padding: 0; }
+.owned-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
+.owned-list li span { color: var(--heading); font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
 .btn.sm { padding: 6px 12px; font-size: var(--fs-xs); border-radius: 9px; }
 .btn.icon-only { padding: 7px; width: 36px; height: 36px; }
 .btn:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; filter: none; }

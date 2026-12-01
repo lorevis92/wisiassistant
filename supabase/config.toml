@@ -16,3 +16,6 @@ verify_jwt = false
 
 [functions.whatsapp-webhook]
 verify_jwt = false
+
+[functions.account]
+verify_jwt = true   # eliminazione account / organizzazione: solo utenti collegati

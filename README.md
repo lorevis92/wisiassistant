@@ -50,6 +50,7 @@ wisiassistant/
    supabase functions deploy send-report
    supabase functions deploy send-invite
    supabase functions deploy check-email
+   supabase functions deploy account
    supabase functions deploy telegram-webhook --no-verify-jwt
    supabase functions deploy whatsapp-webhook --no-verify-jwt
    ```
@@ -219,6 +220,19 @@ poi il link; mai il solo link.
   legge con `wa_org_member_names`.
 - **Email**: layout unico in `supabase/functions/_shared/email.ts`; template Supabase in `docs/email-templates`
   (vedi il README della cartella).
+- **Migrazione 0014 — uscita di un utente** (+ funzione `account`):
+  - I collegamenti ad `auth.users` vengono verificati e, se mancano, ricreati. Così, eliminando un utente da
+    Authentication → Users, spariscono anche la sua appartenenza al team, le assegnazioni ai clienti e la riga in
+    `wa_admins`. La migrazione toglie anche i membri fantasma già presenti e revoca gli inviti in sospeso per account
+    che non esistono più.
+  - Se l'utente eliminato da Supabase era l'owner, diventa owner l'admin più anziano.
+  - Team, per owner e admin: **Rimuovi** su ogni membro, con conferma. Un admin non può rimuovere l'owner. L'account
+    del membro rimosso resta.
+  - In fondo al Team: **Lascia l'organizzazione**, per tutti tranne l'owner. L'owner trova invece **Passa la
+    proprietà** (lui diventa admin) ed **Elimina l'organizzazione**. Quest'ultima chiede di scrivere il nome e
+    cancella clienti, documenti, conversazioni e i file nei bucket.
+  - Impostazioni → Profilo → **Elimina account**: va confermato scrivendo la propria email. È bloccato se sei owner di
+    un'organizzazione o l'unico amministratore della piattaforma.
 
 ## Inbox e Lead: nascoste (migrazione 0011)
 

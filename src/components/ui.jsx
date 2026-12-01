@@ -92,6 +92,42 @@ export function Modal({ open, title, onClose, children, width = 560 }) {
   )
 }
 
+/**
+ * Confirmation dialog for actions that cannot be undone. `typeToConfirm`: text the person must type (case-insensitive)
+ * before the button unlocks. `onConfirm` may throw: the message is shown inside the dialog.
+ */
+export function ConfirmModal({ open, title, children, confirmLabel = 'Conferma', danger = true, typeToConfirm, typeLabel, onConfirm, onClose }) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { if (open) { setText(''); setError(''); setBusy(false) } }, [open])
+  const ready = !typeToConfirm || text.trim().toLowerCase() === String(typeToConfirm).trim().toLowerCase()
+  const run = async (e) => {
+    e.preventDefault()
+    if (!ready || busy) return
+    setBusy(true); setError('')
+    try { await onConfirm() } catch (x) { setError(x?.message || 'Operazione non riuscita'); setBusy(false) }
+  }
+  return (
+    <Modal open={open} title={title} onClose={busy ? undefined : onClose} width={520}>
+      <form onSubmit={run}>
+        <div className="confirm-body">{children}</div>
+        {typeToConfirm && (
+          <div className="field" style={{ marginTop: 14 }}>
+            <label className="label" htmlFor="confirm-text">{typeLabel || <>Per confermare scrivi <b className="mono">{typeToConfirm}</b></>}</label>
+            <input id="confirm-text" className="input" autoComplete="off" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
+          </div>
+        )}
+        {error && <div className="callout danger" role="alert" style={{ marginTop: 14 }}>{error}</div>}
+        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 18 }}>
+          <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>Annulla</button>
+          <button className={`btn ${danger ? 'danger-solid' : 'primary'}`} disabled={!ready || busy}>{busy ? 'Un momento…' : confirmLabel}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 export function Spinner({ label = 'Caricamento…' }) {
   return <div className="empty" role="status"><span className="spinner" aria-hidden="true" /><div style={{ marginTop: 10 }}>{label}</div></div>
 }

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { supabase } from '../lib/supabase'
+import { supabase, callFunction } from '../lib/supabase'
 import { useAuth, nameMetadata } from '../lib/auth'
 import { useTheme } from '../lib/theme'
-import { Toast, useToast } from '../components/ui'
+import { Toast, useToast, ConfirmModal } from '../components/ui'
 import { Avatar, signOut } from '../components/Account'
 
 const SECTIONS = [['profilo', 'Profilo'], ['piano', 'Piano'], ['aspetto', 'Aspetto']]
@@ -119,7 +119,65 @@ function Profile({ setToast }) {
         </form>
       </section>
       <PasswordCard setToast={setToast} />
+      <DeleteAccount />
     </div>
+  )
+}
+
+/**
+ * Account deletion (function "account", migration 0014). Blocked while the person owns an organization: they are
+ * pointed to its Team page to pass ownership or delete it. Confirmed by typing the account email.
+ */
+function DeleteAccount() {
+  const { profile, memberships, selectOrg } = useAuth()
+  const nav = useNavigate()
+  const [open, setOpen] = useState(false)
+  const owned = memberships.filter((m) => m.role === 'owner' && m.org?.id)
+  const others = memberships.length - owned.length
+  const goTeam = (id) => { selectOrg(id); nav('/team') }
+  const run = async () => {
+    await callFunction('account', { action: 'delete_account', confirm_email: profile?.email || '' })
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+    nav('/login', { replace: true, state: { notice: 'Il tuo account è stato eliminato.' } })
+  }
+  return (
+    <section className="card danger-card">
+      <div className="card-title">Elimina account</div>
+      {owned.length > 0 ? (
+        <>
+          <p className="secondary" style={{ margin: '0 0 12px' }}>
+            Sei l’owner di {owned.length === 1 ? 'un’organizzazione' : `${owned.length} organizzazioni`}. Prima di eliminare l’account,
+            per ognuna passa la proprietà a un altro membro oppure elimina l’organizzazione (dalla pagina Team, in fondo).
+          </p>
+          <ul className="owned-list">
+            {owned.map((m) => (
+              <li key={m.org.id}><span>{m.org.name}</span><button className="btn sm" onClick={() => goTeam(m.org.id)}>Apri il Team</button></li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <div className="danger-row">
+          <div>
+            <b>Elimina definitivamente il tuo account</b>
+            <div className="small secondary">
+              Esci da {others === 1 ? 'l’organizzazione di cui fai parte' : others > 1 ? `tutte le ${others} organizzazioni di cui fai parte` : 'Sardesk'} e
+              perdi l’accesso. Clienti e conversazioni delle organizzazioni restano a loro. Non si può annullare.
+            </div>
+          </div>
+          <button className="btn danger" onClick={() => setOpen(true)}>Elimina account</button>
+        </div>
+      )}
+      <ConfirmModal open={open} title="Eliminare il tuo account?" confirmLabel="Elimina il mio account" onClose={() => setOpen(false)} onConfirm={run}
+        typeToConfirm={profile?.email} typeLabel={<>Per confermare scrivi la tua email: <b>{profile?.email}</b></>}>
+        <div className="callout danger" style={{ marginBottom: 12 }}><b>Non si può annullare.</b></div>
+        <ul>
+          <li>il tuo account, nome e foto vengono eliminati e non potrai più accedere</li>
+          <li>esci da ogni organizzazione e perdi i clienti assegnati</li>
+          <li>gli inviti in sospeso per il tuo indirizzo vengono annullati</li>
+        </ul>
+        <p className="small secondary">Potrai registrarti di nuovo con la stessa email, ma come un account nuovo.</p>
+      </ConfirmModal>
+    </section>
   )
 }
 

@@ -1,22 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { supabase, callFunction } from '../lib/supabase'
 import { useAuth, ROLE_LABEL } from '../lib/auth'
 import { APP_URL } from '../lib/brand'
-import { Modal, Toast, useToast, EmptyState, Spinner } from '../components/ui'
+import { Modal, ConfirmModal, Toast, useToast, EmptyState, Spinner } from '../components/ui'
 import { fmtDate, fmtDateTime } from '../lib/utils'
 
 /**
  * Team of the organization in use.
  *  - owner / admin: members and roles, clients assigned to each collaborator, pending invites, new invites (admin or collaborator).
  *  - collaborator: can only invite other collaborators on clients assigned to them, and see / revoke their own invites.
- * Every change goes through database functions (migration 0006) that enforce the same rules server side.
+ * Every change goes through database functions (migrations 0006, 0014) that enforce the same rules server side.
+ * Leaving and removal (0014): owner / admin remove members (an admin never the owner), anyone but the owner can leave;
+ * the owner passes ownership to another member or deletes the organization (function "account", with typed name).
  */
 const inviteLink = (token) => `${APP_URL}/invite/${token}`
 const errMsg = (e) => e?.message || 'Operazione non riuscita'
 
 export default function Team() {
-  const { org, isOrgAdmin, session, legacy, refresh } = useAuth()
+  const { org, role, isOrgAdmin, session, legacy, refresh } = useAuth()
+  const navigate = useNavigate()
+  const isOwner = role === 'owner'
+  const [confirm, setConfirm] = useState(null) // { kind: 'remove' | 'leave' | 'transfer' | 'delete', member? }
+  const [nextOwner, setNextOwner] = useState('')
   const [members, setMembers] = useState(null)
   const [assign, setAssign] = useState([])
   const [invites, setInvites] = useState(null)
@@ -144,9 +150,9 @@ export default function Team() {
                         </td>
                         <td className="mono">{fmtDate(m.created_at)}</td>
                         <td>
-                          {m.role !== 'owner' && (
+                          {m.role !== 'owner' && !mine && (
                             <div className="row" style={{ justifyContent: 'flex-end' }}>
-                              <button className="btn sm danger" onClick={() => { if (confirm(`Rimuovere ${m.email || 'questo membro'} dall’organizzazione? Perderà subito l’accesso.`)) rpc('wa_remove_member', { p_org: org.id, p_user: m.user_id }, 'Membro rimosso') }}>Rimuovi</button>
+                              <button className="btn sm danger" onClick={() => setConfirm({ kind: 'remove', member: m })}>Rimuovi</button>
                             </div>
                           )}
                         </td>
@@ -206,6 +212,16 @@ export default function Team() {
         )}
       </div>
 
+      <MembershipCard org={org} isOwner={isOwner} members={members} nextOwner={nextOwner} setNextOwner={setNextOwner} setConfirm={setConfirm} />
+
+      <TeamConfirm confirm={confirm} org={org} clientCount={clients.length} onClose={() => setConfirm(null)}
+        onDone={async (kind, msg) => {
+          setConfirm(null); setToast(msg)
+          if (kind === 'remove') return load()
+          if (kind === 'transfer') { setNextOwner(''); await refresh(); return load() }
+          await refresh(); navigate('/') // left or deleted: back to "Le tue organizzazioni"
+        }} />
+
       <InviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} org={org} isOrgAdmin={isOrgAdmin} clients={clients} setToast={setToast}
         onCreated={(inv, email) => { setInviteOpen(false); load(); showLink(inv, email, inv.target_existed) }} />
       <AssignModal member={editAssign} onClose={() => setEditAssign(null)} clients={clients} current={editAssign ? assignedTo(editAssign.user_id) : []}
@@ -227,6 +243,109 @@ function inviteStatus(i) {
   if (i.target_existed) return { key: 'pending-accept', label: 'In attesa di accettazione', cls: 'yellow', hint: 'Ha già un account: vede l’invito nell’app e deve accettarlo' }
   if (i.email_sent_at) return { key: 'pending-sent', label: 'Inviato', cls: 'yellow', hint: 'Email d’invito inviata: entra da sola quando conferma l’account' }
   return { key: 'pending-link', label: 'Da consegnare', cls: 'yellow', hint: 'Email non partita: manda il link a mano' }
+}
+
+const memberName = (m) => m?.name || (m?.email ? m.email.split('@')[0] : 'questo membro')
+
+/**
+ * Bottom of the Team page: leave the organization (anyone but the owner); for the owner, pass ownership to another
+ * member and delete the organization.
+ */
+function MembershipCard({ org, isOwner, members, nextOwner, setNextOwner, setConfirm }) {
+  const others = (members || []).filter((m) => m.role !== 'owner')
+  return (
+    <div className="card danger-card" style={{ marginTop: 16 }}>
+      <div className="card-title">{isOwner ? 'Proprietà e uscita' : 'La tua partecipazione'}</div>
+      {!isOwner && (
+        <div className="danger-row">
+          <div>
+            <b>Lascia {org.name}</b>
+            <div className="small secondary">Perdi subito l’accesso ai clienti di questa organizzazione. Il tuo account e le altre organizzazioni restano. Per rientrare servirà un nuovo invito.</div>
+          </div>
+          <button className="btn danger" onClick={() => setConfirm({ kind: 'leave' })}>Lascia l’organizzazione</button>
+        </div>
+      )}
+      {isOwner && (
+        <>
+          <div className="danger-row">
+            <div>
+              <b>Passa la proprietà</b>
+              <div className="small secondary">Un altro membro diventa owner e tu resti nel team come admin. Serve anche per lasciare l’organizzazione o eliminare il tuo account.</div>
+              {members && !others.length && <div className="small muted" style={{ marginTop: 6 }}>Non ci sono altri membri: invita qualcuno nel team per potergli passare la proprietà.</div>}
+            </div>
+            {others.length > 0 && (
+              <div className="row wrap" style={{ gap: 8, flex: '0 1 auto' }}>
+                <select className="select" aria-label="Nuovo owner" value={nextOwner} onChange={(e) => setNextOwner(e.target.value)} style={{ width: 'auto', minWidth: 200, maxWidth: '100%' }}>
+                  <option value="">Scegli un membro…</option>
+                  {others.map((m) => <option key={m.user_id} value={m.user_id}>{memberName(m)}{m.email && m.name ? ` (${m.email})` : ''}</option>)}
+                </select>
+                <button className="btn" disabled={!nextOwner} onClick={() => setConfirm({ kind: 'transfer', member: others.find((m) => m.user_id === nextOwner) })}>Passa la proprietà</button>
+              </div>
+            )}
+          </div>
+          <div className="danger-row">
+            <div>
+              <b>Lascia {org.name}</b>
+              <div className="small secondary">Sei l’owner: per uscire passa prima la proprietà a un altro membro, oppure elimina l’organizzazione.</div>
+            </div>
+          </div>
+          <div className="danger-row">
+            <div>
+              <b>Elimina l’organizzazione</b>
+              <div className="small secondary">Elimina per sempre {org.name} con tutti i suoi clienti, documenti e conversazioni. I membri perdono l’accesso.</div>
+            </div>
+            <button className="btn danger" onClick={() => setConfirm({ kind: 'delete' })}>Elimina l’organizzazione</button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** Confirmation dialogs of the Team page; each runs the matching server-side function. */
+function TeamConfirm({ confirm, org, clientCount, onClose, onDone }) {
+  const m = confirm?.member
+  const call = async (fn, args) => { const { error } = await supabase.rpc(fn, args); if (error) throw new Error(errMsg(error)) }
+  const cfg = !confirm ? null : {
+    remove: {
+      title: 'Rimuovere dal team?', label: 'Rimuovi',
+      body: <><p><b>{memberName(m)}</b>{m?.email && m?.name ? ` (${m.email})` : ''} esce da {org?.name} e perde subito l’accesso, insieme ai clienti che gli erano assegnati.</p><p className="small secondary">Il suo account resta: potrai invitarlo di nuovo.</p></>,
+      run: async () => { await call('wa_remove_member', { p_org: org.id, p_user: m.user_id }); onDone('remove', 'Membro rimosso') },
+    },
+    leave: {
+      title: `Lasciare ${org?.name}?`, label: 'Lascia l’organizzazione',
+      body: <p>Perdi subito l’accesso a {org?.name} e ai suoi clienti. Il tuo account resta. Per rientrare servirà un nuovo invito.</p>,
+      run: async () => { await call('wa_leave_org', { p_org: org.id }); onDone('leave', `Hai lasciato ${org.name}`) },
+    },
+    transfer: {
+      title: 'Passare la proprietà?', label: 'Passa la proprietà', danger: false,
+      body: <><p><b>{memberName(m)}</b> diventa owner di {org?.name}: potrà gestire il team, passare a sua volta la proprietà ed eliminare l’organizzazione.</p><p>Tu resti nel team come <b>admin</b>. Solo il nuovo owner potrà ridarti la proprietà.</p></>,
+      run: async () => { await call('wa_transfer_ownership', { p_org: org.id, p_user: m.user_id }); onDone('transfer', 'Proprietà passata') },
+    },
+    delete: {
+      title: `Eliminare ${org?.name}?`, label: 'Elimina per sempre', type: org?.name,
+      typeLabel: <>Per confermare scrivi il nome dell’organizzazione: <b>{org?.name}</b></>,
+      body: <>
+        <div className="callout danger" style={{ marginBottom: 12 }}><b>Non si può annullare.</b> Verranno eliminati per sempre:</div>
+        <ul>
+          <li>{clientCount === 1 ? '1 cliente' : `${clientCount} clienti`} con i loro assistenti e widget</li>
+          <li>tutti i documenti, le pagine indicizzate e i file caricati</li>
+          <li>tutte le conversazioni, i report e le statistiche</li>
+          <li>il team e gli inviti: i membri perdono subito l’accesso (i loro account restano)</li>
+        </ul>
+      </>,
+      run: async () => {
+        const r = await callFunction('account', { action: 'delete_org', org_id: org.id, confirm: org.name })
+        onDone('delete', r?.files?.failed ? `${org.name} eliminata (alcuni file non sono stati rimossi)` : `${org.name} eliminata`)
+      },
+    },
+  }[confirm.kind]
+  return (
+    <ConfirmModal open={!!cfg} title={cfg?.title} confirmLabel={cfg?.label} danger={cfg?.danger !== false}
+      typeToConfirm={cfg?.type} typeLabel={cfg?.typeLabel} onConfirm={cfg?.run || (async () => {})} onClose={onClose}>
+      {cfg?.body}
+    </ConfirmModal>
+  )
 }
 
 function ClientChecklist({ clients, value, onChange }) {

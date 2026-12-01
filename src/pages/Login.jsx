@@ -80,6 +80,7 @@ export default function Login() {
             <input id="login-password" className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
             {!err && <div className="hint" style={{ textAlign: 'right' }}><Link to={`/reset${email ? `?email=${encodeURIComponent(email)}` : ''}`}>Password dimenticata?</Link></div>}
           </div>
+          {loc.state?.notice && !err && <div className="callout ok" role="status" style={{ marginBottom: 16 }}>{loc.state.notice}</div>}
           {(err || denied) && (
             <div className="callout danger" role="alert" style={{ marginBottom: 16 }}>
               {err || 'Questo account non ha accesso al pannello.'}
