@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>Conferma il nuovo indirizzo</title>
+</head>
+<body style="margin:0;padding:0;background-color:#EEF1F6">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">Conferma il cambio di indirizzo del tuo account.&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#EEF1F6" style="background-color:#EEF1F6">
+<tr><td align="center" style="padding:28px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%">
+<tr><td style="padding:0 6px 14px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:17px;font-weight:800;letter-spacing:-0.3px;color:#0B1020">
+<span style="color:#22E6D6">&#9650;</span>&nbsp;Sardesk
+</td></tr>
+<tr><td bgcolor="#FFFFFF" style="background-color:#FFFFFF;border:1px solid #E1E5EE;border-radius:18px;overflow:hidden">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td height="5" bgcolor="#22E6D6" style="height:5px;line-height:5px;font-size:0;background-color:#22E6D6;background-image:linear-gradient(90deg,#22E6D6,#8B6CFF)">&nbsp;</td></tr>
+<tr><td style="padding:30px 30px 14px">
+<h1 style="margin:0 0 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:22px;line-height:1.3;font-weight:700;letter-spacing:-0.3px;color:#0B1020">Conferma il nuovo indirizzo</h1>
+<p style="margin:0 0 14px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#3A4254">È stato chiesto di cambiare l’email del tuo account Sardesk da <b style="color:#0B1020">{{ .Email }}</b> a <b style="color:#0B1020">{{ .NewEmail }}</b>.</p>
+<p style="margin:0 0 14px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#3A4254">Conferma per completare il cambio: da quel momento accederai con il nuovo indirizzo.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
+<td align="center" bgcolor="#22E6D6" style="border-radius:12px;background-color:#22E6D6;background-image:linear-gradient(115deg,#22E6D6,#8B6CFF)">
+<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:700;line-height:1.2;color:#04070C;text-decoration:none;border-radius:12px">Conferma il cambio</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6B7385">Se il pulsante non funziona, copia e incolla questo indirizzo nel browser:<br>
+<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#07766F;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+
+
+<p style="margin:0 0 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6B7385">Il link vale per un tempo limitato e si può usare una sola volta.</p>
+</td></tr>
+</table>
+</td></tr>
+<tr><td style="padding:16px 8px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.55;color:#6B7385;text-align:center">
+Se non hai chiesto tu questo cambio, non aprire il link e cambia la password del tuo account.
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

@@ -35,12 +35,15 @@ export default function Team() {
     ])
     setClients(cs || []); setInvites(inv || [])
     if (isOrgAdmin) {
-      const [{ data: ms }, { data: as }] = await Promise.all([
+      const [{ data: ms }, { data: as }, names] = await Promise.all([
         supabase.from('wa_org_members').select('user_id, role, email, created_at').eq('org_id', org.id).order('created_at'),
         supabase.from('wa_client_assignments').select('client_id, user_id').eq('org_id', org.id),
+        // first / last name from each account (migration 0013); without it the email is shown, as before
+        supabase.rpc('wa_org_member_names', { p_org: org.id }).then((r) => (r.error ? [] : r.data || [])),
       ])
+      const nameOf = Object.fromEntries(names.map((n) => [n.user_id, [n.first_name, n.last_name].filter(Boolean).join(' ') || n.full_name || '']))
       const order = { owner: 0, admin: 1, collaborator: 2 }
-      setMembers((ms || []).sort((a, b) => order[a.role] - order[b.role])); setAssign(as || [])
+      setMembers((ms || []).map((m) => ({ ...m, name: nameOf[m.user_id] || '' })).sort((a, b) => order[a.role] - order[b.role])); setAssign(as || [])
     }
   }
   useEffect(() => { setOrgName(org?.name || ''); load() }, [org?.id, isOrgAdmin])
@@ -87,7 +90,6 @@ export default function Team() {
   }
   if (!org) return <Spinner />
 
-  const limits = org.limits || {}
   const list = invites || []
   const pendingCount = list.filter((i) => inviteStatus(i).key.startsWith('pending')).length
 
@@ -121,7 +123,10 @@ export default function Team() {
                     const ids = assignedTo(m.user_id)
                     return (
                       <tr key={m.user_id}>
-                        <td><span style={{ fontWeight: 600, color: 'var(--heading)' }}>{m.email || m.user_id.slice(0, 8)}</span>{mine && <span className="small muted"> (tu)</span>}</td>
+                        <td>
+                          <span style={{ fontWeight: 600, color: 'var(--heading)' }}>{m.name || (m.email ? m.email.split('@')[0] : m.user_id.slice(0, 8))}</span>{mine && <span className="small muted"> (tu)</span>}
+                          {m.email && <div className="small secondary">{m.email}</div>}
+                        </td>
                         <td>
                           {m.role === 'owner' ? <span className="badge green">Owner</span> : (
                             <select className="select" aria-label={`Ruolo di ${m.email}`} value={m.role} style={{ padding: '6px 30px 6px 10px', fontSize: 13 }}
@@ -191,20 +196,10 @@ export default function Team() {
           <div className="card">
             <div className="card-title">Organizzazione</div>
             <div className="grid2">
-              <div className="field">
+              <div className="field" style={{ gridColumn: '1 / -1', maxWidth: 520 }}>
                 <label className="label" htmlFor="org-name">Nome</label>
                 <div className="row"><input id="org-name" className="input" value={orgName} onChange={(e) => setOrgName(e.target.value)} />
                   <button className="btn" disabled={!orgName.trim() || orgName.trim() === org.name} onClick={saveOrgName}>Salva</button></div>
-              </div>
-              <div className="field">
-                <span className="label">Piano</span>
-                <div className="row wrap" style={{ gap: 8 }}>
-                  <span className="badge green">{org.plan}</span>
-                  <span className="small secondary">
-                    Clienti: {limits.clients ?? 'illimitati'} · Membri: {limits.members ?? 'illimitati'} · Messaggi al mese: {limits.messages_per_month ?? 'illimitati'}
-                  </span>
-                </div>
-                <div className="hint">Piano e limiti si gestiranno con i pagamenti; per ora si cambiano solo dal database.</div>
               </div>
             </div>
           </div>

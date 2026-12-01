@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
-import { useAuth, ROLE_LABEL } from '../lib/auth'
+import { useAuth, nameMetadata } from '../lib/auth'
 import { useTheme } from '../lib/theme'
 import { Toast, useToast } from '../components/ui'
-import { Avatar, OrgMark, signOut } from '../components/Account'
-import { planLabel } from './Home'
+import { Avatar, signOut } from '../components/Account'
 
 const SECTIONS = [['profilo', 'Profilo'], ['piano', 'Piano'], ['aspetto', 'Aspetto']]
 
@@ -21,7 +20,7 @@ export default function AccountSettings() {
       <div className="page-head">
         <div>
           <h1>Impostazioni</h1>
-          <p className="lead" style={{ margin: '8px 0 0' }}>Il tuo account, i piani delle tue organizzazioni e l’aspetto dell’app.</p>
+          <p className="lead" style={{ margin: '8px 0 0' }}>Il tuo account, il tuo piano e l’aspetto dell’app.</p>
         </div>
       </div>
       <div className="settings-layout">
@@ -33,7 +32,7 @@ export default function AccountSettings() {
         </nav>
         <div className="settings-body">
           {section === 'profilo' && <Profile setToast={setToast} />}
-          {section === 'piano' && <Plans />}
+          {section === 'piano' && <Plan />}
           {section === 'aspetto' && <Appearance />}
         </div>
       </div>
@@ -64,10 +63,12 @@ async function photoDataUrl(file) {
 
 function Profile({ setToast }) {
   const { profile } = useAuth()
-  const [name, setName] = useState(profile?.name || '')
+  const [first, setFirst] = useState(profile?.first || '')
+  const [last, setLast] = useState(profile?.last || '')
   const [busy, setBusy] = useState('')
   const fileRef = useRef(null)
-  useEffect(() => { setName(profile?.name || '') }, [profile?.name])
+  useEffect(() => { setFirst(profile?.first || ''); setLast(profile?.last || '') }, [profile?.first, profile?.last])
+  const nameChanged = first.trim() !== (profile?.first || '') || last.trim() !== (profile?.last || '')
 
   const update = async (data, msg, key) => {
     setBusy(key)
@@ -98,19 +99,23 @@ function Profile({ setToast }) {
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={onPhoto} />
           </div>
         </div>
-        <form className="grid2" onSubmit={(e) => { e.preventDefault(); update({ full_name: name.trim() || null }, 'Nome salvato', 'name') }}>
-          <div className="field">
-            <label className="label" htmlFor="pf-name">Nome</label>
-            <div className="row" style={{ gap: 8 }}>
-              <input id="pf-name" className="input" autoComplete="name" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome e cognome" />
-              <button className="btn" disabled={busy === 'name' || name.trim() === (profile?.name || '')}>Salva</button>
+        <form onSubmit={(e) => { e.preventDefault(); update(nameMetadata(first, last), 'Nome salvato', 'name') }}>
+          <div className="grid2">
+            <div className="field">
+              <label className="label" htmlFor="pf-first">Nome <span className="muted">(facoltativo)</span></label>
+              <input id="pf-first" className="input" autoComplete="given-name" maxLength={60} value={first} onChange={(e) => setFirst(e.target.value)} />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="pf-last">Cognome <span className="muted">(facoltativo)</span></label>
+              <input id="pf-last" className="input" autoComplete="family-name" maxLength={60} value={last} onChange={(e) => setLast(e.target.value)} />
             </div>
           </div>
           <div className="field">
             <label className="label" htmlFor="pf-email">Email</label>
-            <input id="pf-email" className="input" value={profile?.email || ''} readOnly aria-readonly="true" />
-            <div className="hint">L’email di accesso non si cambia da qui.</div>
+            <input id="pf-email" className="input" value={profile?.email || ''} readOnly aria-readonly="true" style={{ maxWidth: 420 }} />
+            <div className="hint">L’email di accesso non si cambia da qui. Senza nome, l’app ti chiama “{profile?.email?.split('@')[0]}”.</div>
           </div>
+          <button className="btn primary" disabled={busy === 'name' || !nameChanged}>Salva il nome</button>
         </form>
       </section>
       <PasswordCard setToast={setToast} />
@@ -171,79 +176,22 @@ function PasswordCard({ setToast }) {
   )
 }
 
-// ---------------------------------------------------------------------------------------------------------- plans
-function monthStart() { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).toISOString() }
-
-function Usage({ label, used, limit }) {
-  const lim = limit === null || limit === undefined ? null : Number(limit)
-  const pct = lim ? Math.min(100, Math.round((100 * (used || 0)) / lim)) : null
+// ---------------------------------------------------------------------------------------------------------- plan
+/** The user's plan. Plans are being defined: for now nothing is limited (the database enforces no limits, 0013). */
+function Plan() {
   return (
-    <div className="usage">
-      <div className="usage-row"><span>{label}</span><span className="num"><b>{used ?? '–'}</b>{lim !== null ? ` / ${lim}` : ' · illimitati'}</span></div>
-      {pct !== null && <div className="usage-bar" role="progressbar" aria-label={label} aria-valuenow={used || 0} aria-valuemin={0} aria-valuemax={lim}><span style={{ width: `${pct}%` }} className={pct >= 90 ? 'hot' : ''} /></div>}
-    </div>
-  )
-}
-
-function Plans() {
-  const { memberships } = useAuth()
-  const owned = memberships.filter((m) => m.role === 'owner' && m.org_id)
-  const [usage, setUsage] = useState({})
-
-  useEffect(() => {
-    owned.forEach(async (m) => {
-      const id = m.org_id
-      const count = (q) => q.then((r) => (r.error ? null : r.count ?? 0))
-      const [clients, members, messages] = await Promise.all([
-        count(supabase.from('wa_clients').select('id', { count: 'exact', head: true }).eq('org_id', id)),
-        count(supabase.from('wa_org_members').select('user_id', { count: 'exact', head: true }).eq('org_id', id)),
-        count(supabase.from('wa_messages').select('id, conversation:wa_conversations!inner(client:wa_clients!inner(org_id))', { count: 'exact', head: true })
-          .eq('role', 'user').eq('conversation.client.org_id', id).gte('created_at', monthStart())),
-      ])
-      setUsage((u) => ({ ...u, [id]: { clients, members, messages } }))
-    })
-  }, [owned.map((m) => m.org_id).join()])
-
-  if (!owned.length) {
-    return (
-      <section className="card">
-        <div className="card-title">Piano</div>
-        <p className="secondary" style={{ margin: 0 }}>Il piano si vede qui per le organizzazioni di cui sei owner. Nelle altre lo gestisce il loro owner.</p>
-        {memberships.length > 0 && (
-          <ul className="plain-list">
-            {memberships.map((m) => <li key={m.org_id}><OrgMark name={m.org.name} size={24} /> {m.org.name} <span className="small secondary">· {ROLE_LABEL[m.role]}</span></li>)}
-          </ul>
-        )}
-      </section>
-    )
-  }
-  return (
-    <div className="col" style={{ gap: 16 }}>
-      {owned.map((m) => {
-        const l = m.org.limits || {}
-        const u = usage[m.org_id] || {}
-        return (
-          <section key={m.org_id} className="card">
-            <div className="row between wrap" style={{ gap: 12, marginBottom: 16 }}>
-              <div className="row" style={{ gap: 12, minWidth: 0 }}>
-                <OrgMark name={m.org.name} size={40} />
-                <div style={{ minWidth: 0 }}>
-                  <div className="card-title" style={{ margin: 0 }}>{m.org.name}</div>
-                  <div className="small secondary">Sei owner</div>
-                </div>
-              </div>
-              <span className="plan-chip">Piano {planLabel(m.org.plan)}</span>
-            </div>
-            <div className="usage-grid">
-              <Usage label="Clienti" used={u.clients} limit={l.clients} />
-              <Usage label="Membri del team" used={u.members} limit={l.members} />
-              <Usage label="Messaggi del mese" used={u.messages} limit={l.messages_per_month} />
-            </div>
-            <div className="hint" style={{ marginTop: 12 }}>Piani e limiti si gestiranno con i pagamenti; per ora li cambia l’amministratore della piattaforma.</div>
-          </section>
-        )
-      })}
-    </div>
+    <section className="card plan-card">
+      <div className="card-title">Il tuo piano</div>
+      <div className="plan-note">
+        <span className="plan-ico" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z" /></svg>
+        </span>
+        <div>
+          <p style={{ margin: 0, color: 'var(--heading)', fontWeight: 500 }}>Stiamo definendo i piani.</p>
+          <p className="secondary" style={{ margin: '4px 0 0' }}>Per ora puoi creare quante organizzazioni e quanti assistenti vuoi, senza limiti.</p>
+        </div>
+      </div>
+    </section>
   )
 }
 

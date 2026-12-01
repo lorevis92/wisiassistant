@@ -1,5 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import { admin, json, err, CORS, getUser, userClient, sendEmail } from '../_shared/common.ts'
+import { emailHtml, emailText, escHtml, p, type EmailParts } from '../_shared/email.ts'
 
 /**
  * Delivers an invitation (migration 0007). The Team page calls it right after creating / renewing an invite.
@@ -19,16 +20,23 @@ async function sha256(s: string) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))
   return Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, '0')).join('')
 }
-const esc = (s: string) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const hasResend = () => !!Deno.env.get('RESEND_API_KEY')
 
-function emailHtml(org: string, role: string, link: string, expires: string, existing: boolean) {
-  return `<div style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:15px;line-height:1.6;color:#141824;max-width:560px">
-    <div style="font-weight:700;font-size:18px;letter-spacing:-0.02em;margin-bottom:14px">Sardesk</div>
-    <p>Sei stato invitato in <b>${esc(org)}</b> su Sardesk come <b>${role}</b>.</p>
-    <p>${existing ? 'Accedi con il tuo account: troverai l’invito in “Inviti ricevuti”, oppure usa il pulsante qui sotto.' : 'Crea il tuo account con questo indirizzo email per entrare.'}</p>
-    <p style="margin:22px 0"><a href="${esc(link)}" style="background:linear-gradient(115deg,#22E6D6,#8B6CFF);color:#04070C;padding:12px 20px;border-radius:12px;text-decoration:none;font-weight:600">Apri l'invito</a></p>
-    <p style="font-size:13px;color:#4A5266">L'invito scade il ${expires}. Se non lo aspettavi puoi ignorare questa email.</p></div>`
+/** Team invitation email (same layout as the Supabase Auth templates in docs/email-templates). */
+function inviteEmail(org: string, role: string, link: string, expires: string, existing: boolean): EmailParts {
+  return {
+    preheader: `Entra nel team di ${org} su Sardesk.`,
+    title: `Ti hanno invitato in ${org}`,
+    body: [
+      p(`Ciao, sei stato invitato a entrare in <b style="color:#0B1020">${escHtml(org)}</b> su Sardesk come <b style="color:#0B1020">${escHtml(role)}</b>.`),
+      p(existing
+        ? 'Accedi con il tuo account: trovi l’invito nella pagina iniziale, da accettare o rifiutare. Oppure apri il pulsante qui sotto.'
+        : 'Crea il tuo account con questo indirizzo email: appena confermato, entri nel team.'),
+    ],
+    button: { label: 'Apri l’invito', url: escHtml(link) },
+    note: `L’invito scade il ${escHtml(expires)}.`,
+    footer: 'Hai ricevuto questa email perché qualcuno ti ha invitato su Sardesk. Se non te lo aspettavi, puoi ignorarla.',
+  }
 }
 
 Deno.serve(async (req) => {
@@ -56,7 +64,8 @@ Deno.serve(async (req) => {
   const record = (patch: Record<string, unknown>) => sb.from('wa_invites').update(patch).eq('id', inv.id)
 
   const viaResend = async (existing: boolean) => {
-    await sendEmail([inv.email], `Invito a ${org} su Sardesk`, emailHtml(org, role, link, expires, existing), `Invito a ${org} su Sardesk: ${link}`)
+    const mail = inviteEmail(org, role, link, expires, existing)
+    await sendEmail([inv.email], `Invito a ${org} su Sardesk`, emailHtml(mail), emailText(mail))
     await record({ email_sent_at: new Date().toISOString(), email_channel: 'resend', email_error: null })
     return json({ sent: true, channel: 'resend', in_app: existing, resend: true })
   }

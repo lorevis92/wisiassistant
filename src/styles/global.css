@@ -429,14 +429,8 @@ button.org-card-new:hover .org-new-plus { transform: rotate(90deg) scale(1.06); 
 .settings-out { margin-top: 10px; color: var(--danger); }
 .settings-out:hover { color: var(--danger); background: var(--dangerSoft); }
 .profile-photo { display: flex; align-items: center; gap: 18px; margin-bottom: 22px; }
-.usage-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-.usage { padding: 14px; border-radius: var(--r-section); background: var(--surfaceAlt); border: 1px solid var(--border); }
-.usage-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: var(--fs-sm); color: var(--textSecondary); }
-.usage-row b { color: var(--heading); font-size: var(--fs-lg); }
-.usage-bar { height: 6px; border-radius: 6px; background: var(--border); margin-top: 10px; overflow: hidden; }
-.usage-bar span { display: block; height: 100%; border-radius: 6px; background: var(--grad); }
-.usage-bar span.hot { background: var(--accent); }
-.plan-chip { padding: 6px 14px; border-radius: var(--r-pill); background: var(--grad); color: var(--onGrad); font-weight: 600; font-size: var(--fs-sm); }
+.plan-note { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border-radius: var(--r-section); background: var(--grad-soft); border: 1px solid var(--primaryBorder); }
+.plan-ico { width: 40px; height: 40px; display: grid; place-items: center; flex: none; border-radius: 12px; background: var(--grad); color: var(--onGrad); }
 .plain-list { list-style: none; margin: 16px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .plain-list li { display: flex; align-items: center; gap: 10px; }
 .theme-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
@@ -457,7 +451,10 @@ button.org-card-new:hover .org-new-plus { transform: rotate(90deg) scale(1.06); 
   .settings-nav { position: static; flex-direction: row; overflow-x: auto; gap: 6px; }
   .settings-nav a, .settings-out { white-space: nowrap; padding: 8px 14px; }
   .settings-out { margin: 0 0 0 auto; }
-  .usage-grid, .theme-cards { grid-template-columns: 1fr; }
+  .theme-cards { grid-template-columns: 1fr; }
   .theme-card { display: grid; grid-template-columns: 90px 1fr; column-gap: 12px; align-items: center; }
   .theme-preview { grid-row: 1 / 3; height: 58px; }
 }
+
+.name-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 380px) { .name-row { grid-template-columns: 1fr; } }

@@ -4,14 +4,14 @@ import { supabase } from './supabase'
 /**
  * Session + organization context.
  * Access is decided by the database (RLS, migration 0006): this context only drives what the UI shows.
- *  - memberships: [{ org_id, role: 'owner'|'admin'|'collaborator', org: { id, name, plan, limits } }]
+ *  - memberships: [{ org_id, role: 'owner'|'admin'|'collaborator', org: { id, name } }]
  *  - org / role: the organization in use (remembered when there are several)
  *  - denied: signed in but not a member of any organization (shared Supabase project: users of other apps)
  *  - legacy: the 0006 migration has not been run yet → old model (wa_admins = full access)
  *  - invites: invitations received by this account (verified email) still to accept / decline (migration 0007)
  *  - canCreateOrg: whether "+ Nuova organizzazione" can be offered (database function wa_can_create_org, migration
  *    0012: platform admin, or open sign-up for a first organization). Without 0012: open sign-up + no organization yet.
- *  - profile: name and photo from the account's user_metadata (full_name, avatar_url), email
+ *  - profile: name and photo from the account's user_metadata (first_name, last_name, full_name, avatar_url), email
  * On every sign-in wa_claim_invites() runs first: someone invited when they had no account joins automatically
  * (only with a verified email matching the invite; the database checks it).
  */
@@ -21,11 +21,11 @@ const AuthCtx = createContext({ session: null, loading: true, denied: false, mem
 const readOrg = () => { try { return localStorage.getItem(ORG_KEY) } catch { return null } }
 
 async function loadMemberships(userId) {
-  const { data, error } = await supabase.from('wa_org_members').select('org_id, role, org:wa_organizations(id, name, plan, limits)').eq('user_id', userId)
+  const { data, error } = await supabase.from('wa_org_members').select('org_id, role, org:wa_organizations(id, name)').eq('user_id', userId)
   if (!error) return { memberships: (data || []).filter((m) => m.org), legacy: false }
   // table not there yet (migration 0006 not run): fall back to the old admin check so nobody is locked out
   const { data: ok } = await supabase.rpc('wa_is_admin')
-  return { memberships: ok === true ? [{ org_id: null, role: 'owner', org: { id: null, name: 'Sardesk', plan: 'internal', limits: {} } }] : [], legacy: true }
+  return { memberships: ok === true ? [{ org_id: null, role: 'owner', org: { id: null, name: 'Sardesk' } }] : [], legacy: true }
 }
 
 async function loadCanCreate(memberCount) {
@@ -42,8 +42,21 @@ export function profileOf(user) {
   if (!user) return null
   const md = user.user_metadata || {}
   const email = user.email || ''
-  const name = String(md.full_name || md.name || '').trim()
-  return { name, display: name || email.split('@')[0], email, avatar: typeof md.avatar_url === 'string' && md.avatar_url ? md.avatar_url : null }
+  const first = String(md.first_name || '').trim()
+  const last = String(md.last_name || '').trim()
+  const name = [first, last].filter(Boolean).join(' ') || String(md.full_name || md.name || '').trim()
+  return {
+    first: first || name.split(/\s+/)[0] || '', last, name,
+    display: name || email.split('@')[0], email,
+    avatar: typeof md.avatar_url === 'string' && md.avatar_url ? md.avatar_url : null,
+  }
+}
+
+/** Metadata to save for a name typed in two optional fields (also kept as full_name for other readers). */
+export function nameMetadata(first, last) {
+  const f = String(first || '').trim().slice(0, 60)
+  const l = String(last || '').trim().slice(0, 60)
+  return { first_name: f || null, last_name: l || null, full_name: [f, l].filter(Boolean).join(' ') || null }
 }
 
 /** Two-letter initials for avatars ("Agenzia Rossi" → "AR"). */

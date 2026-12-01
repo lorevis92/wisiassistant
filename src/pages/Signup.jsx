@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { supabase, callFunction } from '../lib/supabase'
-import { useAuth } from '../lib/auth'
+import { useAuth, nameMetadata } from '../lib/auth'
 import { BRAND } from '../lib/brand'
 import AuthFrame from './AuthFrame'
 
@@ -74,7 +74,7 @@ export default function Signup() {
   const on = usePublicSignup()
   const { session } = useAuth()
   const nav = useNavigate()
-  const [f, setF] = useState({ email: '', password: '' })
+  const [f, setF] = useState({ email: '', password: '', first: '', last: '' })
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState(null)
   const [check, setCheck] = useState({ email: '', state: null }) // state: checking | exists | free | unknown
@@ -101,7 +101,8 @@ export default function Signup() {
   }
 
   const signUp = async (email) => {
-    const { error } = await supabase.auth.signUp({ email, password: f.password, options: { emailRedirectTo: `${window.location.origin}/` } })
+    // optional first / last name go in the account's metadata (shown in the app and in the Team)
+    const { error } = await supabase.auth.signUp({ email, password: f.password, options: { emailRedirectTo: `${window.location.origin}/`, data: nameMetadata(f.first, f.last) } })
     if (error) { setMsg({ kind: 'danger', text: error.message }); return false }
     return true
   }
@@ -155,6 +156,12 @@ export default function Signup() {
       <p className="secondary" style={{ margin: '10px 0 22px', fontWeight: 300 }}>Dopo la conferma dell’email potrai accettare gli inviti ricevuti o creare la tua organizzazione.</p>
       {msg && <div className={`callout ${msg.kind}`} role={msg.kind === 'danger' ? 'alert' : 'status'} style={{ marginBottom: 16 }}>{msg.text}</div>}
       <form onSubmit={submit}>
+        <div className="name-row">
+          <div className="field"><label className="label" htmlFor="su-first">Nome <span className="muted">(facoltativo)</span></label>
+            <input id="su-first" className="input" autoComplete="given-name" maxLength={60} value={f.first} onChange={(e) => setF({ ...f, first: e.target.value })} /></div>
+          <div className="field"><label className="label" htmlFor="su-last">Cognome <span className="muted">(facoltativo)</span></label>
+            <input id="su-last" className="input" autoComplete="family-name" maxLength={60} value={f.last} onChange={(e) => setF({ ...f, last: e.target.value })} /></div>
+        </div>
         <div className="field"><label className="label" htmlFor="su-mail">Email</label>
           <input id="su-mail" className="input" type="email" required autoComplete="email" value={f.email}
             onChange={(e) => onEmail(e.target.value)} onBlur={(e) => { clearTimeout(timer.current); runCheck(e.target.value) }} aria-describedby="su-mail-state" />

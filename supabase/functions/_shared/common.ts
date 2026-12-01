@@ -446,23 +446,3 @@ export async function sendEmail(to: string[], subject: string, html: string, tex
   return j
 }
 
-/** Minimal markdown → HTML for emails (headings, bold, lists, links, paragraphs). */
-export function mdToHtml(md: string) {
-  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const lines = md.split('\n')
-  let html = ''; let inList = false
-  for (const raw of lines) {
-    const l = raw.trimEnd()
-    const h = /^(#{1,3})\s+(.*)$/.exec(l)
-    if (h) { if (inList) { html += '</ul>'; inList = false } html += `<h${h[1].length + 1} style="font-weight:600;color:#10232F;margin:18px 0 6px">${esc(h[2])}</h${h[1].length + 1}>`; continue }
-    if (/^\s*[-*]\s+/.test(l)) { if (!inList) { html += '<ul style="margin:6px 0 10px 18px;padding:0">'; inList = true } html += `<li style="margin:3px 0">${inline(esc(l.replace(/^\s*[-*]\s+/, '')))}</li>`; continue }
-    if (inList) { html += '</ul>'; inList = false }
-    if (!l.trim()) continue
-    html += `<p style="margin:6px 0;line-height:1.5">${inline(esc(l))}</p>`
-  }
-  if (inList) html += '</ul>'
-  return html
-  function inline(s: string) {
-    return s.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>')
-  }
-}

@@ -1,5 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import { embed, sendEmail, Timer } from './common.ts'
+import { emailHtml, emailText, escHtml, p } from './email.ts'
 import { deliverToChannel } from './channels.ts'
 import { handoffEnabled } from './policy.ts'
 import { answerQuestion } from './answer.ts'
@@ -127,10 +128,19 @@ async function notifyEscalation(sb: any, client: any, conv: any, reason: string)
   if (!client.escalation_email) return
   const { data: msgs } = await sb.from('wa_messages').select('role,content,created_at').eq('conversation_id', conv.id).order('created_at')
   const app = Deno.env.get('PUBLIC_APP_URL') || ''
-  const thread = (msgs || []).map((m: any) => `<p><b>${m.role === 'user' ? 'Utente' : m.role === 'human' ? 'Operatore' : 'Bot'}</b> <span style="color:#999;font-size:11px">${new Date(m.created_at).toLocaleString('it-CH')}</span><br>${String(m.content).replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>`).join('')
-  const html = `<div style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.55;color:#10232F"><div style="color:#0F5A7F;font-weight:700;font-size:16px;margin-bottom:6px">Sardesk</div><h2 style="font-weight:600;font-size:20px;margin:0 0 10px">Richiesta di intervento umano — ${client.name}</h2>
-    <p><b>Motivo:</b> ${reason}<br><b>Canale:</b> ${conv.channel}${conv.lead_name ? `<br><b>Nome:</b> ${conv.lead_name}` : ''}${conv.lead_email ? `<br><b>Email:</b> ${conv.lead_email}` : ''}${conv.page_url ? `<br><b>Pagina:</b> ${conv.page_url}` : ''}</p>
-    ${app ? `<p><a href="${app}/clients/${client.id}/inbox" style="background:#0F5A7F;color:#fff;padding:9px 16px;border-radius:10px;text-decoration:none;font-weight:600">Apri in Inbox</a></p>` : ''}
-    <hr style="border:0;border-top:1px solid #E0E3DC">${thread}</div>`
-  await sendEmail([client.escalation_email], `[${client.name}] Richiesta di intervento umano`, html)
+  const who = (r: string) => (r === 'user' ? 'Visitatore' : r === 'human' ? 'Operatore' : 'Assistente')
+  const thread = (msgs || []).map((m: any) => `<tr><td style="padding:10px 0;border-top:1px solid #E1E5EE;font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3A4254"><b style="color:#0B1020">${who(m.role)}</b> <span style="color:#6B7385;font-size:12px">${new Date(m.created_at).toLocaleString('it-CH')}</span><br>${escHtml(m.content).replace(/\n/g, '<br>')}</td></tr>`).join('')
+  const facts = [['Motivo', reason], ['Canale', conv.channel], ['Nome', conv.lead_name], ['Email', conv.lead_email], ['Pagina', conv.page_url]]
+    .filter(([, v]) => v).map(([k, v]) => `<b style="color:#0B1020">${k}:</b> ${escHtml(v)}`).join('<br>')
+  const mail = {
+    preheader: `${reason}: una conversazione aspetta un operatore.`,
+    title: 'Una conversazione chiede un operatore',
+    brandSuffix: client.name,
+    body: [p(facts)],
+    button: app ? { label: 'Apri in Inbox', url: escHtml(`${app}/clients/${client.id}/inbox`) } : undefined,
+    extra: thread ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 10px">${thread}</table>` : '',
+    footer: `Ricevi questa email perché è l’indirizzo di escalation di ${escHtml(client.name)} su Sardesk.`,
+  }
+  const html = emailHtml(mail)
+  await sendEmail([client.escalation_email], `[${client.name}] Richiesta di intervento umano`, html, emailText(mail))
 }

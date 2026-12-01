@@ -60,6 +60,13 @@ export async function metaSend(client: any, to: string, text: string, channel: '
 
 async function emailReply(client: any, conv: any, text: string) {
   const { sendEmail } = await import('./common.ts')
+  const { emailHtml, escHtml, p } = await import('./email.ts')
   if (!conv.lead_email) return
-  await sendEmail([conv.lead_email], `Re: ${client.name}`, `<div style="font-family:system-ui;font-size:14px">${text.replace(/\n/g, '<br>')}</div>`, text)
+  const html = emailHtml({
+    title: `Risposta da ${client.name}`,
+    brandSuffix: client.name,
+    body: [p(escHtml(text).replace(/\n/g, '<br>'))],
+    footer: `Ricevi questa email perché hai scritto all’assistente di ${escHtml(client.name)}. Puoi rispondere a questa email.`,
+  })
+  await sendEmail([conv.lead_email], `Re: ${client.name}`, html, text)
 }

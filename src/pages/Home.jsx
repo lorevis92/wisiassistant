@@ -7,8 +7,6 @@ import { Modal } from '../components/ui'
 import { OrgMark } from '../components/Account'
 import ReceivedInvites from '../components/ReceivedInvites'
 
-const PLAN_LABEL = { free: 'Free', internal: 'Interno', pro: 'Pro', business: 'Business' }
-export const planLabel = (p) => PLAN_LABEL[p] || (p ? p.charAt(0).toUpperCase() + p.slice(1) : '—')
 
 function greeting() {
   const h = new Date().getHours()
@@ -88,7 +86,7 @@ export default function Home() {
   }, [memberships.length])
 
   const open = (m) => { if (m.org_id) selectOrg(m.org_id); nav('/clients') }
-  const name = profile?.name ? profile.name.split(/\s+/)[0] : profile?.display
+  const name = profile?.first || profile?.display
 
   const invitesBox = invites.length > 0 && (
     <section className="home-invites" aria-labelledby="inv-title">
@@ -152,10 +150,7 @@ export default function Home() {
       <div className="org-grid">
         {memberships.map((m, i) => (
           <button key={m.org_id || 'legacy'} type="button" className="org-card" onClick={() => open(m)} style={{ animationDelay: `${i * 40}ms` }}>
-            <div className="org-card-top">
-              <OrgMark name={m.org.name} size={48} />
-              <span className="badge">{planLabel(m.org.plan)}</span>
-            </div>
+            <OrgMark name={m.org.name} size={48} />
             <div className="org-card-name">{m.org.name}</div>
             <div className="org-card-meta">
               <span className={`role-pill role-${m.role}`}>{ROLE_LABEL[m.role]}</span>

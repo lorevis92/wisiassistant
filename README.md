@@ -127,8 +127,8 @@ Ogni cliente appartiene a un'**organizzazione** (`wa_organizations`). Le persone
   nessuna organizzazione" con gli inviti ricevuti e, solo se l'iscrizione libera è accesa, il pulsante "Crea la tua
   organizzazione". Iscrizione libera spenta: per attivarla `update public.wa_settings set value = 'true' where key = 'public_signup';`
   (compare anche la pagina *Registrati*).
-- **Piano e limiti**: `wa_organizations.plan` e `limits` (`clients`, `members`, `messages_per_month`; `null` = illimitato).
-  Clienti e membri sono già controllati dal database; messaggi e pagamenti arriveranno dopo. Si cambiano solo da SQL Editor.
+- **Piani**: in definizione. `wa_organizations.plan` e `limits` restano nel database ma non sono usati e non bloccano nulla (migrazione 0013).
+  Serviranno quando i piani saranno legati all'utente.
 - **Sicurezza**: tutto passa dalle funzioni SQL `wa_is_member`, `wa_is_org_admin`, `wa_can_access_client`,
   `wa_can_access_conversation` (security definer, senza ricorsioni): RLS su tutte le tabelle `wa_` e sui bucket
   `wa-documents` / `wa-avatars`. Le Edge Functions e il crawler verificano lato server l'accesso al cliente con il token
@@ -213,6 +213,12 @@ poi il link; mai il solo link.
 - Chi può creare un'organizzazione (`wa_can_create_org` / `wa_create_org`, migrazione 0012): l'amministratore della
   piattaforma (riga in `wa_admins`) sempre; gli altri solo con l'iscrizione libera accesa, email verificata e nessuna
   organizzazione (le regole di `wa_signup_create_org`, invariate). Senza 0012 vale solo la seconda regola.
+- **Migrazione 0013**: nessun limite di piano (clienti, membri); con l'iscrizione libera accesa o da amministratore
+  della piattaforma, e con email verificata, si possono creare quante organizzazioni si vuole. Nome e cognome
+  (facoltativi) nei metadati dell'account: registrazione, benvenuto da invito, Impostazioni → Profilo; il Team li
+  legge con `wa_org_member_names`.
+- **Email**: layout unico in `supabase/functions/_shared/email.ts`; template Supabase in `docs/email-templates`
+  (vedi il README della cartella).
 
 ## Inbox e Lead: nascoste (migrazione 0011)
 
