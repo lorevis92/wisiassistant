@@ -200,6 +200,26 @@ poi il link; mai il solo link.
   parte delle pagine fallisce finisce in errore, non "completato".
 - Pagine indicizzate: filtro per stato (OK, con errore, escluse, vuote) e "Riprova tutte quelle in errore".
 
+## Inbox e Lead: nascoste (migrazione 0011)
+
+Le funzioni Inbox (passaggio a operatore, escalation, risposte degli operatori) e Lead (raccolta contatti) sono
+nascoste da due interruttori di piattaforma in `wa_settings`, spenti di default e modificabili solo dal SQL Editor:
+
+```sql
+update public.wa_settings set value = 'true'::jsonb, updated_at = now() where key = 'inbox_enabled';
+update public.wa_settings set value = 'true'::jsonb, updated_at = now() where key = 'leads_enabled';
+```
+
+Con gli interruttori spenti (riga mancante = spento):
+- niente schede Inbox e Lead nella pagina del cliente (gli indirizzi diretti portano alla Panoramica); nelle
+  Impostazioni spariscono passaggio a operatore, email di escalation e raccolta lead; Panoramica, elenco clienti,
+  report ed export PDF non mostrano lead, escalation o inbox;
+- widget, pagina chat e canali non mostrano moduli né chiedono dati; le funzioni ignorano eventuali dati di contatto
+  inviati e non creano escalation; l'assistente non chiede mai dati personali e, se non può aiutare, indica una volta
+  i contatti ufficiali dell'ente presi da contenuti o istruzioni;
+- il codice, le tabelle e i dati (conversazioni, lead, escalation, risposte degli operatori) restano intatti, come le
+  impostazioni salvate di ogni cliente, che tornano attive riaccendendo l'interruttore.
+
 ## Velocità delle risposte
 
 - **Risposta a flusso**: il widget e la pagina chat chiamano `chat` con `stream: true` e ricevono eventi

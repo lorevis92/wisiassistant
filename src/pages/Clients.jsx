@@ -4,10 +4,12 @@ import { supabase } from '../lib/supabase'
 import { Modal, StatusBadge, Toast, useToast, Stat, EmptyState } from '../components/ui'
 import { fmtDate, slugify } from '../lib/utils'
 import { DEFAULT_MODEL, modelLabel } from '../lib/models'
+import { useFeatures } from '../lib/features'
 import { useAuth } from '../lib/auth'
 
 export default function Clients() {
   const [clients, setClients] = useState(null)
+  const features = useFeatures()
   const [stats, setStats] = useState({})
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({ name: '', domain: '', slug: '' })
@@ -45,6 +47,7 @@ export default function Clients() {
   const ready = clients?.filter((c) => c.status === 'ready').length || 0
   const convs = (clients || []).reduce((a, c) => a + (stats[c.id]?.conversations_30d || 0), 0)
   const openEsc = (clients || []).reduce((a, c) => a + (stats[c.id]?.open_escalations || 0), 0)
+  const pages = (clients || []).reduce((a, c) => a + (Number(stats[c.id]?.pages_indexed) || 0), 0)
 
   return (
     <div className="page">
@@ -64,7 +67,7 @@ export default function Clients() {
         <Stat k="Clienti" v={total} />
         <Stat k="Bot attivi" v={ready} />
         <Stat k="Conversazioni 30gg" v={convs} />
-        <Stat k="Escalation aperte" v={openEsc} />
+        {features.inbox ? <Stat k="Escalation aperte" v={openEsc} /> : <Stat k="Pagine indicizzate" v={pages} />}
       </div>
 
       <div className="card flush">

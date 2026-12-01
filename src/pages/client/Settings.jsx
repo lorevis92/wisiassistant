@@ -7,6 +7,7 @@ import { resolveAvatar } from '../../../widget/avatars.js'
 import { DEFAULT_DISCLAIMER } from '../../../widget/chat-ui.js'
 import { StatusBadge, Toast, useToast } from '../../components/ui'
 import { MODELS, modelKey, supportsTemperature, CHANNELS, LANGS, SPEEDS, modelSpeed, DEFAULT_MODEL, modelLabel } from '../../lib/models'
+import { useFeatures } from '../../lib/features'
 
 const DEFAULT_INSTRUCTIONS = `Sei l'assistente virtuale di {{nome}}. Rispondi in modo cortese, chiaro e conciso, nella lingua in cui scrive l'utente.
 Usa SOLO le informazioni fornite nel contesto (pagine del sito e documenti del cliente). Se la risposta non è nel contesto, dillo con onestà.
@@ -14,6 +15,7 @@ Dai sempre prima le informazioni concrete (orari, prezzi, condizioni, passaggi),
 Non inventare prezzi, date o condizioni. Non promettere cose che non sono scritte nel contesto.`
 
 export default function Settings({ client, reload }) {
+  const features = useFeatures()
   const [f, setF] = useState({
     name: client.name || '', domain: client.domain || '', slug: client.slug || '',
     model: client.model || modelKey(MODELS[0]), language: client.language || 'auto',
@@ -76,7 +78,9 @@ export default function Settings({ client, reload }) {
     try { await callCrawler('/recrawl', { client_id: client.id }); setToast('Re-crawl avviato: segui l’avanzamento nella scheda Crawling') } catch (e) { setToast(e.message) }
   }
 
-  const handoff = f.widget.human_handoff === true
+  // Inbox / Lead platform flags (src/lib/features.js): when off, handoff, escalation and lead capture are hidden and
+  // ignored everywhere (the saved values stay, for when the functions come back)
+  const handoff = features.inbox && f.widget.human_handoff === true
   const conflicts = instructionConflicts(f.instructions, handoff)
 
   const toggleChannel = (id) => set('channels', f.channels.includes(id) ? f.channels.filter((c) => c !== id) : [...f.channels, id])
@@ -101,7 +105,7 @@ export default function Settings({ client, reload }) {
           <div className="field"><label className="label">Nome</label><input className="input" value={f.name} onChange={(e) => set('name', e.target.value)} /></div>
           <div className="field"><label className="label">Sito principale</label><input className="input mono" value={f.domain} onChange={(e) => set('domain', e.target.value)} /></div>
           <div className="field"><label className="label">Slug</label><input className="input mono" value={f.slug} onChange={(e) => set('slug', e.target.value)} /></div>
-          <div className="field">
+          {features.inbox && <div className="field">
             <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
               <input type="checkbox" className="checkbox" checked={handoff} onChange={(e) => setW('human_handoff', e.target.checked)} />
               <span className="label" style={{ margin: 0 }}>Passaggio a operatore</span>
@@ -111,7 +115,7 @@ export default function Settings({ client, reload }) {
                 ? 'Attivo: se il bot non sa rispondere o l’utente chiede una persona, la conversazione va in Inbox (con email qui sotto) e un operatore può rispondere nella chat.'
                 : 'Spento (consigliato): l’assistente non propone mai di passare a un operatore né di far ricontattare. Quando non può aiutare, invita una sola volta a rivolgersi alla struttura con i contatti ufficiali indicati nelle istruzioni o nei contenuti.'}
             </div>
-          </div>
+          </div>}
           {handoff && (
             <div className="field"><label className="label">Email per escalation</label><input className="input mono" placeholder="supporto@cliente.ch" value={f.escalation_email} onChange={(e) => set('escalation_email', e.target.value)} />
               <div className="hint">Qui arriva la cronologia delle conversazioni passate a un operatore.</div></div>
@@ -175,14 +179,14 @@ export default function Settings({ client, reload }) {
       <div className="grid2">
         <div className="card">
           <div className="card-title">Widget e accesso</div>
-          <div className="field"><label className="label">Raccolta lead</label>
+          {features.leads && <div className="field"><label className="label">Raccolta lead</label>
             <select className="select" value={f.widget.lead_capture} onChange={(e) => setW('lead_capture', e.target.value)}>
               <option value="off">Disattivata</option><option value="before">Prima di iniziare la chat</option>
               <option value="after" disabled={!handoff}>Dopo il primo scambio{handoff ? '' : ' (richiede passaggio a operatore)'}</option>
             </select>
             <div className="hint">{handoff ? 'Il modulo chiede nome ed email al visitatore.' : 'Con il passaggio a operatore spento, l’assistente non chiede mai i contatti di sua iniziativa: resta solo il modulo facoltativo prima della chat.'}</div>
             {!handoff && ['after', 'escalation'].includes(f.widget.lead_capture) && <div className="hint" style={{ color: 'var(--danger)' }}>L’opzione salvata non è attiva finché il passaggio a operatore è spento.</div>}
-          </div>
+          </div>}
           <div className="field"><label className="label">Domini autorizzati (uno per riga)</label><textarea className="textarea mono" style={{ minHeight: 70 }} value={f.allowed_domains} onChange={(e) => set('allowed_domains', e.target.value)} />
             <div className="hint">Lascia vuoto per far funzionare il widget su qualsiasi sito. Aggiungi domini solo se vuoi limitarlo a quei siti. Localhost e file:// sono sempre ammessi per i test.</div></div>
           <div className="field"><label className="label">Limite messaggi per visitatore / ora</label><input className="input mono" type="number" value={f.rate_limit_per_hour} onChange={(e) => set('rate_limit_per_hour', e.target.value)} /></div>

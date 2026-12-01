@@ -6,6 +6,7 @@ import ChatThread from '../../components/ChatThread'
 import { daysAgo, fmtDateTime, todayIso } from '../../lib/utils'
 import { exportConversationsPdf } from '../../lib/pdf'
 import { CHANNELS } from '../../lib/models'
+import { useFeatures } from '../../lib/features'
 
 export default function Conversations({ client }) {
   const { isOrgAdmin } = useAuth()
@@ -13,6 +14,7 @@ export default function Conversations({ client }) {
   const [to, setTo] = useState(todayIso())
   const [channel, setChannel] = useState('')
   const [status, setStatus] = useState('')
+  const features = useFeatures()
   const [list, setList] = useState(null)
   const [active, setActive] = useState(null)
   const [messages, setMessages] = useState([])
@@ -43,7 +45,7 @@ export default function Conversations({ client }) {
     const byConv = {}
     for (const m of msgs || []) (byConv[m.conversation_id] ||= []).push(m)
     const convs = [...list].reverse().map((c) => ({ ...c, messages: byConv[c.id] || [] }))
-    await exportConversationsPdf({ clientName: client.name, from, to, conversations: convs })
+    await exportConversationsPdf({ clientName: client.name, from, to, conversations: convs, features })
     setExporting(false)
   }
 
@@ -62,7 +64,8 @@ export default function Conversations({ client }) {
         </div>
         <div><label className="label">Stato</label>
           <select className="select" value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">Tutti</option><option value="open">Aperta</option><option value="resolved">Risolta</option><option value="escalated">Escalation</option><option value="human">Umano</option>
+            <option value="">Tutti</option><option value="open">Aperta</option><option value="resolved">Risolta</option>
+            {features.inbox && <><option value="escalated">Escalation</option><option value="human">Umano</option></>}
           </select>
         </div>
         <div style={{ marginLeft: 'auto' }}>
@@ -79,8 +82,8 @@ export default function Conversations({ client }) {
             {list?.map((c) => (
               <button type="button" key={c.id} className={`list-item${active === c.id ? ' active' : ''}`} onClick={() => setActive(c.id)} aria-current={active === c.id ? 'true' : undefined}>
                 <div className="row between" style={{ gap: 8 }}>
-                  <span className="who">{c.lead_name || c.visitor_label || `Visitatore ${c.id.slice(0, 6)}`}</span>
-                  <StatusBadge status={c.status} />
+                  <span className="who">{(features.leads && c.lead_name) || c.visitor_label || `Visitatore ${c.id.slice(0, 6)}`}</span>
+                  <StatusBadge status={!features.inbox && ['escalated', 'human'].includes(c.status) ? 'open' : c.status} />
                 </div>
                 <div className="preview">{c.last_message || ''}</div>
                 <div className="meta"><span>{c.channel}</span><span>{fmtDateTime(c.created_at)}, {c.message_count || 0} msg</span></div>
@@ -93,8 +96,8 @@ export default function Conversations({ client }) {
             <>
               <div className="thread-head">
                 <div style={{ minWidth: 0 }}>
-                  <h3>{current.lead_name || current.visitor_label || `Visitatore ${current.id.slice(0, 6)}`}</h3>
-                  <div className="small secondary" style={{ marginTop: 4, overflowWrap: 'anywhere' }}>{[current.lead_email, current.channel, current.page_url].filter(Boolean).join(', ')}</div>
+                  <h3>{(features.leads && current.lead_name) || current.visitor_label || `Visitatore ${current.id.slice(0, 6)}`}</h3>
+                  <div className="small secondary" style={{ marginTop: 4, overflowWrap: 'anywhere' }}>{[features.leads && current.lead_email, current.channel, current.page_url].filter(Boolean).join(', ')}</div>
                 </div>
                 {current.status !== 'resolved' && <button className="btn sm" onClick={async () => { await supabase.from('wa_conversations').update({ status: 'resolved' }).eq('id', current.id); load() }}>Segna risolta</button>}
               </div>

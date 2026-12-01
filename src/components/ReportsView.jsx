@@ -84,7 +84,7 @@ export default function ReportsView({ client }) {
           <div><label className="label">Da</label><input type="date" className="input" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></div>
           <div><label className="label">A</label><input type="date" className="input" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></div>
         </div>
-        <div className="hint">Il report analizza conversazioni, temi ricorrenti, domande senza risposta ed escalation del periodo e propone contenuti da aggiungere al sito.</div>
+        <div className="hint">Il report analizza conversazioni, temi ricorrenti e domande senza risposta del periodo e propone contenuti da aggiungere al sito.</div>
         <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}><button className="btn primary" disabled={busy} onClick={generate}>{busy ? 'Generazione…' : 'Genera bozza'}</button></div>
       </Modal>
 

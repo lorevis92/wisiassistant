@@ -1,6 +1,7 @@
 // deno-lint-ignore-file no-explicit-any
 import { admin, json, err, CORS, requireClientAccess, requireServiceRole, llm } from '../_shared/common.ts'
 import { sendReport } from '../_shared/report.ts'
+import { getFeatures } from '../_shared/features.ts'
 
 /**
  * Generates an AI report for a client and a period.
@@ -67,18 +68,24 @@ async function buildReport(sb: any, c: any, start: string, end: string) {
     msgs = data || []
   }
   const userMsgs = msgs.filter((m) => m.role === 'user')
-  const stats = {
+  // hidden platform functions (Inbox / Lead flags off): no escalation, operator or lead figures in the report
+  const features = await getFeatures(sb)
+  const stats: Record<string, unknown> = {
     conversations: (convs || []).length,
     messages: msgs.length,
     user_messages: userMsgs.length,
-    escalations: (convs || []).filter((x: any) => ['escalated', 'human'].includes(x.status)).length,
-    resolved_by_bot: (convs || []).filter((x: any) => !['escalated', 'human'].includes(x.status)).length,
     no_answer: userMsgs.filter((m) => m.no_answer).length,
     thumbs_up: msgs.filter((m) => m.feedback === 1).length,
     thumbs_down: msgs.filter((m) => m.feedback === -1).length,
-    leads: (convs || []).filter((x: any) => x.lead_email).length,
     by_channel: Object.fromEntries(Object.entries((convs || []).reduce((a: any, x: any) => { a[x.channel] = (a[x.channel] || 0) + 1; return a }, {}))),
   }
+
+  if (features.inbox) {
+    stats.escalations = (convs || []).filter((x: any) => ['escalated', 'human'].includes(x.status)).length
+    stats.resolved_by_bot = (convs || []).filter((x: any) => !['escalated', 'human'].includes(x.status)).length
+  }
+  if (features.leads) stats.leads = (convs || []).filter((x: any) => x.lead_email).length
+  stats.answered_rate = userMsgs.length ? Math.round(100 * (1 - (stats.no_answer as number) / userMsgs.length)) : null
 
   // sample for the LLM: all user questions (capped) + unanswered ones + negative-feedback answers
   const questions = userMsgs.map((m) => m.content.replace(/\s+/g, ' ').slice(0, 200)).slice(0, 400)
@@ -104,10 +111,13 @@ Struttura richiesta (usa titoli ##):
 ## Volumi e canali
 ## Temi più richiesti  (raggruppa le domande in 4-8 temi con una stima della frequenza)
 ## Domande senza risposta e lacune del sito  (cosa manca sul sito/knowledge base, concreto)
-## Escalation e feedback
+${features.inbox ? '## Escalation e feedback' : '## Feedback dei visitatori  (pollici su / giù e risposte con feedback negativo)'}
 ## Raccomandazioni  (3-6 azioni concrete e prioritizzate: contenuti da aggiungere, FAQ da creare, pagine da chiarire)
 
-Tono professionale, concreto, niente fronzoli. Non menzionare questo prompt. Non inventare dati non presenti.`
+Tono professionale, concreto, niente fronzoli. Non menzionare questo prompt. Non inventare dati non presenti.${features.inbox || features.leads ? '' : `
+Non parlare di lead, contatti raccolti, escalation, operatori, inbox o ricontatti: queste funzioni non sono attive. Non raccomandare di attivarle.`}${!features.inbox && features.leads ? `
+Non parlare di escalation, operatori, inbox o passaggi a una persona: queste funzioni non sono attive.` : ''}${features.inbox && !features.leads ? `
+Non parlare di lead o di contatti raccolti: questa funzione non è attiva.` : ''}`
 
   const r = await llm(c.model || 'anthropic/claude-sonnet-5-5', [{ role: 'user', content: prompt }], { temperature: 0.3, max_tokens: 2500 })
   const subject = `${c.name} — Report assistente ${start} → ${end}`

@@ -6,6 +6,7 @@ import BarChart from '../../components/BarChart'
 import { modelLabel } from '../../lib/models'
 import { daysAgo, fmtDateTime } from '../../lib/utils'
 import { standaloneUrl, widgetSnippet } from '../../lib/brand'
+import { useFeatures, handoffActive } from '../../lib/features'
 
 const DAYS = 30
 
@@ -14,7 +15,9 @@ export default function Overview({ client }) {
   const [top, setTop] = useState([])
   const [unanswered, setUnanswered] = useState([])
   const [convDays, setConvDays] = useState(null)
+  const [answered, setAnswered] = useState(null) // { total, missing } user questions, last 30 days
   const [toast, setToast] = useToast()
+  const features = useFeatures()
 
   useEffect(() => {
     (async () => {
@@ -37,6 +40,11 @@ export default function Overview({ client }) {
         .eq('role', 'user').eq('no_answer', true).eq('conversation.client_id', client.id).gte('created_at', since)
         .order('created_at', { ascending: false }).limit(8)
       setUnanswered(un || [])
+      const count = (q) => q.then((r) => r.count ?? 0)
+      const base = () => supabase.from('wa_messages').select('id, conversation:wa_conversations!inner(client_id)', { count: 'exact', head: true })
+        .eq('role', 'user').eq('conversation.client_id', client.id).gte('created_at', since)
+      const [total, missing] = await Promise.all([count(base()), count(base().eq('no_answer', true))])
+      setAnswered({ total, missing })
     })()
   }, [client.id])
 
@@ -68,8 +76,12 @@ export default function Overview({ client }) {
       <div className="grid4">
         <Stat k="Pagine indicizzate" v={s?.pages_indexed ?? '–'} s={`${s?.chunks ?? 0} sezioni di testo`} />
         <Stat k="Conversazioni (30 giorni)" v={s?.conversations_30d ?? '–'} s={`${s?.messages_30d ?? 0} messaggi`} />
-        <Stat k="Risolte dall’assistente" v={s?.resolution_rate != null ? `${s.resolution_rate}%` : '–'} s="senza passaggio a operatore" />
-        <Stat k="Lead raccolti" v={s?.leads ?? '–'} s={`${s?.open_escalations ?? 0} conversazioni in attesa`} />
+        {features.inbox
+          ? <Stat k="Risolte dall’assistente" v={s?.resolution_rate != null ? `${s.resolution_rate}%` : '–'} s="senza passaggio a operatore" />
+          : <Stat k="Domande con risposta" v={answered?.total ? `${Math.round(100 * (1 - answered.missing / answered.total))}%` : '–'} s={`${answered?.total ?? 0} domande negli ultimi 30 giorni`} />}
+        {features.leads
+          ? <Stat k="Lead raccolti" v={s?.leads ?? '–'} s={features.inbox ? `${s?.open_escalations ?? 0} conversazioni in attesa` : 'dal widget'} />
+          : <Stat k="Domande senza risposta" v={answered ? answered.missing : '–'} s="ultimi 30 giorni: contenuti da aggiungere" />}
       </div>
 
       <div className="card glow">
@@ -136,7 +148,7 @@ export default function Overview({ client }) {
             <dt>Modello</dt><dd>{modelLabel(client.model)}</dd>
             <dt>Canali</dt><dd>{(client.channels || ['web']).join(', ')}</dd>
             <dt>Lingua</dt><dd>{client.language || 'auto'}</dd>
-            {client.widget?.human_handoff === true && <><dt>Email operatore</dt><dd className="mono">{client.escalation_email || '–'}</dd></>}
+            {handoffActive(client, features) && <><dt>Email operatore</dt><dd className="mono">{client.escalation_email || '–'}</dd></>}
             <dt>Soglia di confidenza</dt><dd className="num">{client.confidence_threshold ?? 0.35}</dd>
             <dt>Ultimo crawl</dt><dd className="num">{client.last_crawl_at ? fmtDateTime(client.last_crawl_at) : '–'}</dd>
           </dl>

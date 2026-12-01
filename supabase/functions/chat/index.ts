@@ -3,6 +3,7 @@ import { admin, json, err, CORS, requireClientAccess, Timer } from '../_shared/c
 import { answerQuestion } from '../_shared/answer.ts'
 import { deliverToChannel } from '../_shared/channels.ts'
 import { runMessage } from '../_shared/rag.ts'
+import { getFeatures, withFeatures } from '../_shared/features.ts'
 
 /**
  * Modes (POST JSON):
@@ -52,7 +53,7 @@ Deno.serve(async (req) => {
         if (!question) return err('Domanda vuota')
         const { data: client } = await T.time('setup', sb.from('wa_clients').select('*').eq('id', body.client_id).single())
         if (!client) return err('Cliente non trovato', 404)
-        const r = await answerQuestion(sb, client, question, [], { timer: T })
+        const r = await answerQuestion(sb, withFeatures(client, await getFeatures(sb)), question, [], { timer: T })
         return json({ answer: r.answer, confident: r.confident, retrieval: r.retrieval, timings: r.retrieval.timings, model: client.model })
       }
       case 'human_reply': {
@@ -60,6 +61,7 @@ Deno.serve(async (req) => {
         if (!c) return err('Conversazione non trovata', 404)
         const denied = await requireClientAccess(req, c.client_id)
         if (denied) return denied
+        if (!(await getFeatures(sb)).inbox) return err('Inbox non attiva', 403)
         return await modeHumanReply(sb, body)
       }
       default: return err('mode sconosciuto')
@@ -133,8 +135,10 @@ function originAllowed(client: any, channel: string, origin?: string) {
 async function modeConfig(sb: any, b: any) {
   const c = await loadClient(sb, b.client_slug)
   if (!originAllowed(c, b.channel || 'web', b.origin)) return err(`Dominio non autorizzato: ${hostOf(b.origin) || '(sconosciuto)'}`, 403)
-  const widget = c.widget && typeof c.widget === 'object' && !Array.isArray(c.widget) ? c.widget : {}
-  return json({ name: c.name, widget, language: c.language })
+  // hidden platform functions (Inbox / Lead flags off): no lead form, no handoff in the public config
+  const features = await getFeatures(sb)
+  const { widget } = withFeatures(c, features)
+  return json({ name: c.name, widget, language: c.language, features })
 }
 
 /** Saved conversation (widget / standalone page), checked against the client when client_slug is given. */

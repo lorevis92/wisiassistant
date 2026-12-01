@@ -341,6 +341,10 @@ export function mountChat(host, opts) {
   // theme: forced theme (admin preview); themeMenu: { get(), set(pref) } adds a theme choice to the menu (standalone page)
   const { cfg, api, slug, mode = 'widget', channel = 'web', preview = 'open', theme: forcedTheme, themeMenu } = opts
   const w = normalizeWidget(cfg.widget)
+  // platform functions hidden (cfg.features from the chat function, flags in wa_settings): never a lead form or a
+  // handoff, whatever the client's saved settings say. The server already strips them; this keeps old configs safe.
+  if (cfg.features && !cfg.features.leads) w.lead_capture = 'off'
+  if (cfg.features && !cfg.features.inbox) { w.human_handoff = false; if (w.lead_capture === 'after') w.lead_capture = 'off' }
   const isWidget = mode === 'widget', isPage = mode === 'page', isPreview = mode === 'preview'
   const session = isPreview ? noStore : storage('sessionStorage')
   const local = isPreview ? noStore : storage('localStorage')

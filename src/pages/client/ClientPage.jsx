@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, NavLink, Route, Routes, useParams } from 'react-router-dom'
+import { Link, NavLink, Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { standaloneUrl, BRAND } from '../../lib/brand'
 import { supabase } from '../../lib/supabase'
 import { StatusBadge, Spinner, EmptyState } from '../../components/ui'
@@ -12,14 +12,16 @@ import ClientReports from './ClientReports'
 import Settings from './Settings'
 import Leads from './Leads'
 import TestQuestions from './TestQuestions'
+import { useFeatures } from '../../lib/features'
 
+// [path, label, platform feature flag that must be on (wa_settings, see src/lib/features.js)]
 const TABS = [
   ['', 'Panoramica'],
   ['crawling', 'Crawling'],
   ['knowledge', 'Knowledge'],
   ['conversations', 'Conversazioni'],
-  ['inbox', 'Inbox'],
-  ['leads', 'Lead'],
+  ['inbox', 'Inbox', 'inbox'],
+  ['leads', 'Lead', 'leads'],
   ['reports', 'Report'],
   ['tests', 'Prova'],
   ['settings', 'Impostazioni'],
@@ -30,6 +32,7 @@ export default function ClientPage() {
   const [client, setClient] = useState(null)
 
   const [missing, setMissing] = useState(false)
+  const features = useFeatures()
   const reload = async () => {
     // RLS returns nothing for a client the user cannot access (not in the org, or not assigned to a collaborator)
     const { data } = await supabase.from('wa_clients').select('*').eq('id', id).maybeSingle()
@@ -56,7 +59,8 @@ export default function ClientPage() {
       </div>
     )
   }
-  if (!client) return <Spinner />
+  if (!client || !features.loaded) return <Spinner />
+  const overview = `/clients/${id}`
 
   return (
     <div className="page">
@@ -86,7 +90,7 @@ export default function ClientPage() {
       )}
 
       <nav className="subnav" aria-label="Sezioni del cliente">
-        {TABS.map(([path, label]) => (
+        {TABS.filter(([, , flag]) => !flag || features[flag]).map(([path, label]) => (
           <NavLink key={path} to={`/clients/${id}/${path}`} end={path === ''} className={({ isActive }) => (isActive ? 'active' : '')}>{label}</NavLink>
         ))}
       </nav>
@@ -96,8 +100,9 @@ export default function ClientPage() {
         <Route path="crawling" element={<Crawling client={client} reload={reload} />} />
         <Route path="knowledge" element={<Knowledge client={client} />} />
         <Route path="conversations" element={<Conversations client={client} />} />
-        <Route path="inbox" element={<ClientInbox client={client} />} />
-        <Route path="leads" element={<Leads client={client} />} />
+        {/* hidden functions (platform flags off): direct links go back to the overview; code and data are kept */}
+        <Route path="inbox" element={features.inbox ? <ClientInbox client={client} /> : <Navigate to={overview} replace />} />
+        <Route path="leads" element={features.leads ? <Leads client={client} /> : <Navigate to={overview} replace />} />
         <Route path="reports" element={<ClientReports client={client} reload={reload} />} />
         <Route path="settings" element={<Settings client={client} reload={reload} />} />
         <Route path="tests" element={<TestQuestions client={client} />} />

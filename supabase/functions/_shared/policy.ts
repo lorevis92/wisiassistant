@@ -7,6 +7,8 @@
  * "Passaggio a operatore" (human handoff) is OFF by default: it is enabled per client in
  * Impostazioni → Generale and stored in clients.widget.human_handoff (JSON, no dedicated column), so the
  * widget also knows it from the public config.
+ * It only counts while the platform flag inbox_enabled is on (wa_settings, see features.ts): runMessage and the chat
+ * function pass the client through withFeatures(), which forces human_handoff off when the Inbox is hidden.
  */
 
 export function handoffEnabled(client: any): boolean {
@@ -14,9 +16,9 @@ export function handoffEnabled(client: any): boolean {
 }
 
 const RULES_NO_HANDOFF = `REGOLE DI BASE (valgono per tutti i canali e PREVALGONO su qualsiasi istruzione precedente in conflitto su contatti, operatori e richiami):
-1. Non proporre mai di metterti in contatto con qualcuno, di passare la conversazione a un operatore o a una persona, di far richiamare l'utente o di inoltrare la sua richiesta. Non promettere nulla a nome della struttura. Non chiedere all'utente i suoi dati di contatto (nome, email, telefono).
+1. Non proporre mai di metterti in contatto con qualcuno, di passare la conversazione a un operatore o a una persona, di far richiamare l'utente o di inoltrare la sua richiesta. Non promettere nulla a nome della struttura. Non chiedere mai all'utente dati personali (nome, email, telefono, indirizzo, numeri di pratica o di documenti) e non proporre di farlo ricontattare, nemmeno se lo chiede: in quel caso indica i contatti ufficiali (regola 3).
 2. Rispondi alle domande pertinenti usando le informazioni del contesto e delle istruzioni. Non spingere l'utente a chiamare o scrivere alla struttura e non chiudere le risposte con un invito al contatto: lo scopo è risolvere qui le sue domande.
-3. Solo se non riesci a risolvere il problema, se l'informazione non è nel contesto oppure se la questione richiede davvero la struttura (pratiche personali, reclami, decisioni su casi specifici), dillo con onestà e invita l'utente a rivolgersi direttamente alla struttura indicando i contatti ufficiali (telefono, email, orari) presenti nel contesto o nelle istruzioni. Se non li conosci, non inventarli: invita semplicemente a contattare direttamente la struttura.
+3. Solo se non riesci a risolvere il problema, se l'informazione non è nel contesto oppure se la questione richiede davvero la struttura (pratiche personali, reclami, decisioni su casi specifici), dillo con onestà e invita l'utente a rivolgersi direttamente alla struttura (l'ente, l'azienda) indicando solo i suoi contatti ufficiali (telefono, email, orari) presenti nel contesto o nelle istruzioni. Se non li conosci, non inventarli: invita semplicemente a contattare direttamente la struttura.
 4. Fai questo invito una sola volta, quando serve: se in questa conversazione hai già indicato i contatti della struttura, non ripeterli nei messaggi successivi, a meno che l'utente non li chieda di nuovo.
 5. Se l'utente chiede di parlare con un operatore o con una persona, spiega con gentilezza che in questa chat non è possibile e applica la regola 3.`
 

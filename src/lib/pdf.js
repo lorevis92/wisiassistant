@@ -12,7 +12,7 @@ const safe = (s) => String(s ?? '')
   .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)')
   .replace(/[^\x00-\xFF]/g, '')
 
-export async function exportConversationsPdf({ clientName, from, to, conversations }) {
+export async function exportConversationsPdf({ clientName, from, to, conversations, features = { inbox: false, leads: false } }) {
   const { jsPDF } = await import('jspdf')
   const doc = new jsPDF({ unit: 'pt', format: 'a4' })
   const W = doc.internal.pageSize.getWidth()
@@ -35,7 +35,8 @@ export async function exportConversationsPdf({ clientName, from, to, conversatio
     doc.setFont('helvetica', 'bold'); doc.setFontSize(11)
     doc.text(safe(`Conversazione ${c.id.slice(0, 8)} · ${CH[c.channel] || c.channel} · ${fmtDateTime(c.created_at)}`), M, y); y += 14
     doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(102)
-    const meta = [c.status === 'escalated' ? 'Escalation' : c.status === 'resolved' ? 'Risolta' : 'Aperta', c.lead_name ? `Lead: ${c.lead_name}` : null, c.lead_email || null].filter(Boolean).join(' · ')
+    const status = c.status === 'resolved' ? 'Risolta' : c.status === 'escalated' && features.inbox ? 'Escalation' : 'Aperta'
+    const meta = [status, features.leads && c.lead_name ? `Lead: ${c.lead_name}` : null, features.leads ? c.lead_email : null].filter(Boolean).join(' · ')
     doc.text(safe(meta), M, y); y += 12
     doc.setTextColor(17)
 

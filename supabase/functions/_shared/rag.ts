@@ -3,6 +3,7 @@ import { embed, sendEmail, Timer } from './common.ts'
 import { deliverToChannel } from './channels.ts'
 import { handoffEnabled } from './policy.ts'
 import { answerQuestion } from './answer.ts'
+import { getFeatures, withFeatures } from './features.ts'
 
 export type RunOpts = {
   /** request timer started when the request arrived (chat function), for the per-answer timings */
@@ -17,7 +18,7 @@ export type RunOpts = {
  * alongside rate limit and conversation lookup; the user message is stored while the history is read.
  * The reply is announced ('done', with a pre-generated id) before it is written, so the visitor never waits on it.
  */
-export async function runMessage(sb: any, client: any, b: any, opts: RunOpts = {}) {
+export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts = {}) {
   const T = opts.timer || new Timer()
   const emit = opts.onEvent || (() => {})
   const content = String(b.content || '').trim().slice(0, 4000)
@@ -29,22 +30,26 @@ export async function runMessage(sb: any, client: any, b: any, opts: RunOpts = {
 
   const setupStart = performance.now()
   // rate limit (per visitor/external id) + conversation lookup, in parallel
-  const rlKey = `${client.id}:${b.external_id || b.visitor_id || b.conversation_id || 'anon'}`
+  const rlKey = `${rawClient.id}:${b.external_id || b.visitor_id || b.conversation_id || 'anon'}`
   const findConv = async () => {
     if (b.conversation_id) {
-      const { data } = await sb.from('wa_conversations').select('*').eq('id', b.conversation_id).eq('client_id', client.id).maybeSingle()
+      const { data } = await sb.from('wa_conversations').select('*').eq('id', b.conversation_id).eq('client_id', rawClient.id).maybeSingle()
       if (data) return data
     }
     if (b.external_id) {
-      const { data } = await sb.from('wa_conversations').select('*').eq('client_id', client.id).eq('channel', b.channel).eq('external_id', b.external_id).neq('status', 'resolved').order('created_at', { ascending: false }).limit(1).maybeSingle()
+      const { data } = await sb.from('wa_conversations').select('*').eq('client_id', rawClient.id).eq('channel', b.channel).eq('external_id', b.external_id).neq('status', 'resolved').order('created_at', { ascending: false }).limit(1).maybeSingle()
       if (data) return data
     }
     return null
   }
-  const [{ data: allowed }, found] = await Promise.all([
-    sb.rpc('wa_check_rate_limit', { p_key: rlKey, p_limit: client.rate_limit_per_hour || 60 }),
+  const [{ data: allowed }, found, features] = await Promise.all([
+    sb.rpc('wa_check_rate_limit', { p_key: rlKey, p_limit: rawClient.rate_limit_per_hour || 60 }),
     findConv(),
+    getFeatures(sb),
   ])
+  // platform flags (wa_settings): with Inbox / Lead off the bot never hands off, escalates or stores contact data
+  const client = withFeatures(rawClient, features)
+  const lead = features.leads && b.lead && (b.lead.email || b.lead.phone || b.lead.name) ? b.lead : null
   if (allowed === false) throw Object.assign(new Error('Troppi messaggi, riprova tra poco'), { status: 429 })
 
   let conv: any = found
@@ -53,13 +58,13 @@ export async function runMessage(sb: any, client: any, b: any, opts: RunOpts = {
     const { data } = await sb.from('wa_conversations').insert({
       client_id: client.id, channel: b.channel || 'web', external_id: b.external_id || null, visitor_id: b.visitor_id || null,
       visitor_label: b.visitor_label || null, page_url: b.page_url || null,
-      lead_name: b.lead?.name || null, lead_email: b.lead?.email || null, lead_phone: b.lead?.phone || null,
+      lead_name: lead?.name || null, lead_email: lead?.email || null, lead_phone: lead?.phone || null,
     }).select().single()
     conv = data
-    if (b.lead?.email || b.lead?.phone) await sb.from('wa_leads').insert({ client_id: client.id, conversation_id: conv.id, name: b.lead.name, email: b.lead.email, phone: b.lead.phone, channel: b.channel || 'web' })
-  } else if (b.lead?.email && !conv.lead_email) {
-    await sb.from('wa_conversations').update({ lead_name: b.lead.name, lead_email: b.lead.email, lead_phone: b.lead.phone || null }).eq('id', conv.id)
-    await sb.from('wa_leads').insert({ client_id: client.id, conversation_id: conv.id, name: b.lead.name, email: b.lead.email, phone: b.lead.phone, channel: conv.channel })
+    if (lead?.email || lead?.phone) await sb.from('wa_leads').insert({ client_id: client.id, conversation_id: conv.id, name: lead.name, email: lead.email, phone: lead.phone, channel: b.channel || 'web' })
+  } else if (lead?.email && !conv.lead_email) {
+    await sb.from('wa_conversations').update({ lead_name: lead.name, lead_email: lead.email, lead_phone: lead.phone || null }).eq('id', conv.id)
+    await sb.from('wa_leads').insert({ client_id: client.id, conversation_id: conv.id, name: lead.name, email: lead.email, phone: lead.phone, channel: conv.channel })
   }
   emit('meta', { conversation_id: conv.id })
 
@@ -70,8 +75,8 @@ export async function runMessage(sb: any, client: any, b: any, opts: RunOpts = {
   ])
   T.add('setup', setupStart, performance.now())
 
-  // operator has taken over → do not answer with the bot
-  if (conv.status === 'human') {
+  // operator has taken over → do not answer with the bot (only while the Inbox exists: with it hidden nobody would reply)
+  if (conv.status === 'human' && features.inbox) {
     const r = { conversation_id: conv.id, role: 'assistant', content: 'Un operatore sta seguendo la conversazione e ti risponderà qui a breve.', message_id: null, handoff: true }
     emit('done', r)
     return r
