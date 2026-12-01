@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { supabase, callFunction } from '../lib/supabase'
 import { useAuth, ROLE_LABEL } from '../lib/auth'
 import { APP_URL } from '../lib/brand'
@@ -95,6 +96,7 @@ export default function Team() {
       <Toast msg={toast} />
       <div className="page-head">
         <div>
+          {org?.name && <nav className="crumbs" aria-label="Percorso"><Link to="/">Organizzazioni</Link> <span aria-hidden="true">/</span> {org.name}</nav>}
           <h1>Team</h1>
           <p className="lead" style={{ margin: '6px 0 0' }}>
             {isOrgAdmin ? `Chi lavora in ${org.name}, con quale ruolo e su quali clienti.` : 'Puoi invitare altri collaboratori sui clienti che ti sono assegnati.'}

@@ -13,6 +13,7 @@ import Settings from './Settings'
 import Leads from './Leads'
 import TestQuestions from './TestQuestions'
 import { useFeatures } from '../../lib/features'
+import { useAuth } from '../../lib/auth'
 
 // [path, label, platform feature flag that must be on (wa_settings, see src/lib/features.js)]
 const TABS = [
@@ -33,6 +34,11 @@ export default function ClientPage() {
 
   const [missing, setMissing] = useState(false)
   const features = useFeatures()
+  const { org, memberships, selectOrg } = useAuth()
+  // a client opened from a link belongs to its organization: make it the one in use (sidebar, Clienti, Team)
+  useEffect(() => {
+    if (client?.org_id && client.org_id !== org?.id && memberships.some((m) => m.org_id === client.org_id)) selectOrg(client.org_id)
+  }, [client?.org_id])
   const reload = async () => {
     // RLS returns nothing for a client the user cannot access (not in the org, or not assigned to a collaborator)
     const { data } = await supabase.from('wa_clients').select('*').eq('id', id).maybeSingle()
@@ -53,7 +59,7 @@ export default function ClientPage() {
   if (missing) {
     return (
       <div className="page">
-        <EmptyState icon="people" title="Cliente non disponibile" action={<Link className="btn" to="/">Torna ai clienti</Link>}>
+        <EmptyState icon="people" title="Cliente non disponibile" action={<Link className="btn" to="/clients">Torna ai clienti</Link>}>
           Questo cliente non esiste oppure non ti è stato assegnato.
         </EmptyState>
       </div>
@@ -66,7 +72,7 @@ export default function ClientPage() {
     <div className="page">
       <div className="page-head" style={{ marginBottom: 18 }}>
         <div style={{ minWidth: 0 }}>
-          <nav className="crumbs" aria-label="Percorso"><Link to="/">Clienti</Link> <span aria-hidden="true">/</span> {client.name}</nav>
+          <nav className="crumbs" aria-label="Percorso"><Link to="/clients">Clienti</Link> <span aria-hidden="true">/</span> {client.name}</nav>
           <div className="row wrap" style={{ gap: 12 }}>
             <h1>{client.name}</h1>
             <StatusBadge status={client.status} />

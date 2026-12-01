@@ -9,11 +9,14 @@ import { supabase } from './supabase'
  *  - denied: signed in but not a member of any organization (shared Supabase project: users of other apps)
  *  - legacy: the 0006 migration has not been run yet → old model (wa_admins = full access)
  *  - invites: invitations received by this account (verified email) still to accept / decline (migration 0007)
+ *  - canCreateOrg: whether "+ Nuova organizzazione" can be offered (database function wa_can_create_org, migration
+ *    0012: platform admin, or open sign-up for a first organization). Without 0012: open sign-up + no organization yet.
+ *  - profile: name and photo from the account's user_metadata (full_name, avatar_url), email
  * On every sign-in wa_claim_invites() runs first: someone invited when they had no account joins automatically
  * (only with a verified email matching the invite; the database checks it).
  */
 const ORG_KEY = 'sardesk-org'
-const AuthCtx = createContext({ session: null, loading: true, denied: false, memberships: [], org: null, role: null, isOrgAdmin: false, legacy: false, invites: [], refresh: async () => {}, refreshInvites: async () => {}, selectOrg: () => {} })
+const AuthCtx = createContext({ session: null, loading: true, denied: false, memberships: [], org: null, role: null, isOrgAdmin: false, legacy: false, invites: [], canCreateOrg: false, profile: null, refresh: async () => {}, refreshInvites: async () => {}, selectOrg: () => {} })
 
 const readOrg = () => { try { return localStorage.getItem(ORG_KEY) } catch { return null } }
 
@@ -23,6 +26,30 @@ async function loadMemberships(userId) {
   // table not there yet (migration 0006 not run): fall back to the old admin check so nobody is locked out
   const { data: ok } = await supabase.rpc('wa_is_admin')
   return { memberships: ok === true ? [{ org_id: null, role: 'owner', org: { id: null, name: 'Sardesk', plan: 'internal', limits: {} } }] : [], legacy: true }
+}
+
+async function loadCanCreate(memberCount) {
+  const { data, error } = await supabase.rpc('wa_can_create_org')
+  if (!error) return data === true
+  // migration 0012 not run yet: the sign-up rule (open sign-up, first organization only)
+  if (memberCount > 0) return false
+  const { data: s } = await supabase.from('wa_settings').select('value').eq('key', 'public_signup').maybeSingle()
+  return s?.value === true
+}
+
+/** Display data of the signed-in account. */
+export function profileOf(user) {
+  if (!user) return null
+  const md = user.user_metadata || {}
+  const email = user.email || ''
+  const name = String(md.full_name || md.name || '').trim()
+  return { name, display: name || email.split('@')[0], email, avatar: typeof md.avatar_url === 'string' && md.avatar_url ? md.avatar_url : null }
+}
+
+/** Two-letter initials for avatars ("Agenzia Rossi" → "AR"). */
+export function initials(text) {
+  const w = String(text || '').trim().split(/[\s@._-]+/).filter(Boolean)
+  return ((w[0]?.[0] || '?') + (w[1]?.[0] || '')).toUpperCase()
 }
 
 async function loadInvites() {
@@ -37,13 +64,15 @@ export function AuthProvider({ children }) {
   const [legacy, setLegacy] = useState(false)
   const [orgId, setOrgId] = useState(readOrg)
   const [invites, setInvites] = useState([])
+  const [canCreateOrg, setCanCreateOrg] = useState(false)
 
   const apply = useCallback(async (s) => {
-    if (!s) { setSession(null); setMemberships([]); setInvites([]); setLoading(false); return }
+    if (!s) { setSession(null); setMemberships([]); setInvites([]); setCanCreateOrg(false); setLoading(false); return }
     setLoading(true)
     await supabase.rpc('wa_claim_invites').then(() => {}, () => {}) // automatic join for invited new accounts (0007)
     const [r, inv] = await Promise.all([loadMemberships(s.user.id), loadInvites()])
-    setMemberships(r.memberships); setLegacy(r.legacy); setInvites(inv); setSession(s); setLoading(false)
+    const can = r.legacy ? false : await loadCanCreate(r.memberships.length)
+    setMemberships(r.memberships); setLegacy(r.legacy); setInvites(inv); setCanCreateOrg(can); setSession(s); setLoading(false)
   }, [])
 
   useEffect(() => {
@@ -73,7 +102,8 @@ export function AuthProvider({ children }) {
 
   const current = memberships.find((m) => m.org_id === orgId) || memberships[0] || null
   const value = {
-    session, loading, memberships, legacy, refresh, selectOrg, invites, refreshInvites,
+    session, loading, memberships, legacy, refresh, selectOrg, invites, refreshInvites, canCreateOrg,
+    profile: profileOf(session?.user),
     denied: !!session && !loading && memberships.length === 0,
     org: current?.org || null,
     role: current?.role || null,

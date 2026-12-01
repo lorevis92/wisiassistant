@@ -36,7 +36,7 @@ export default function Login() {
   const { session, denied } = useAuth()
   const signup = usePublicSignup()
 
-  // navigate once AuthProvider has loaded the user's organizations (no organization → the app shows NoAccess)
+  // navigate once AuthProvider has loaded the user's organizations (no organization → the home shows the welcome)
   useEffect(() => { if (session) nav('/') }, [session, nav])
   useEffect(() => { document.title = `Accedi · ${BRAND}` }, [])
 

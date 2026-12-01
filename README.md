@@ -200,6 +200,20 @@ poi il link; mai il solo link.
   parte delle pagine fallisce finisce in errore, non "completato".
 - Pagine indicizzate: filtro per stato (OK, con errore, escluse, vuote) e "Riprova tutte quelle in errore".
 
+## Home, organizzazioni e impostazioni dell'account (migrazione 0012)
+
+- Dopo l'accesso si apre **Le tue organizzazioni** (`/`): saluto, inviti in sospeso con Accetta / Rifiuta, una card per
+  organizzazione (iniziali, nome, ruolo, clienti visibili, piano) e "+ Nuova organizzazione". Senza organizzazioni:
+  benvenuto con "Crea la tua prima organizzazione", i tre passi e la nota per chiedere un invito.
+- Dentro un'organizzazione: `/clients`, `/team` e le pagine dei clienti; il menu dell'account (in basso nella barra
+  laterale, sul telefono in alto a destra) cambia organizzazione e ha sempre "Tutte le organizzazioni".
+- **Impostazioni** (`/settings`): Profilo (nome, foto piccola salvata nel profilo dell'account, email in sola
+  lettura, cambio password), Piano (piano, limiti e utilizzo delle organizzazioni di cui sei owner), Aspetto
+  (chiaro / scuro / automatico; il selettore resta anche nelle pagine di accesso), Esci.
+- Chi può creare un'organizzazione (`wa_can_create_org` / `wa_create_org`, migrazione 0012): l'amministratore della
+  piattaforma (riga in `wa_admins`) sempre; gli altri solo con l'iscrizione libera accesa, email verificata e nessuna
+  organizzazione (le regole di `wa_signup_create_org`, invariate). Senza 0012 vale solo la seconda regola.
+
 ## Inbox e Lead: nascoste (migrazione 0011)
 
 Le funzioni Inbox (passaggio a operatore, escalation, risposte degli operatori) e Lead (raccolta contatti) sono

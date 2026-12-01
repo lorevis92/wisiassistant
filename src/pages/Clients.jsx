@@ -54,6 +54,7 @@ export default function Clients() {
       <Toast msg={toast} />
       <div className="page-head">
         <div>
+          {org?.name && <nav className="crumbs" aria-label="Percorso"><Link to="/">Organizzazioni</Link> <span aria-hidden="true">/</span> {org.name}</nav>}
           <h1>Clienti</h1>
           <p className="lead" style={{ margin: '6px 0 0' }}>{isOrgAdmin ? 'Ogni cliente ha la propria knowledge base, il proprio modello AI e i propri canali.' : 'I clienti che ti sono stati assegnati.'}</p>
         </div>

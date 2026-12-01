@@ -22,7 +22,7 @@ export default function ReceivedInvites({ compact = false }) {
     if (error) return setErr(error.message)
     if (accept) selectOrg(inv.org_id)
     await refresh()
-    if (accept) nav('/', { replace: true })
+    if (accept) nav('/clients', { replace: true })
   }
 
   if (!invites.length) {

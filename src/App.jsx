@@ -7,18 +7,23 @@ import ClientPage from './pages/client/ClientPage'
 import Team from './pages/Team'
 import Invite from './pages/Invite'
 import Signup from './pages/Signup'
-import NoAccess from './pages/NoAccess'
+import Home from './pages/Home'
+import AccountSettings from './pages/AccountSettings'
 import Invites from './pages/Invites'
 import Welcome from './pages/Welcome'
 import ResetPassword from './pages/ResetPassword'
 import Standalone from './pages/Standalone'
 
+/**
+ * Signed-in pages. Without any organization only the home (welcome, invitations, "create your first organization")
+ * and the account settings are available.
+ */
 function Protected({ children }) {
   const { session, loading, denied } = useAuth()
   const loc = useLocation()
   if (loading) return <div className="empty" style={{ paddingTop: '30vh' }}><span className="spinner" aria-label="Caricamento" /></div>
   if (!session) return <Navigate to="/login" state={{ from: loc.pathname }} replace />
-  if (denied) return <NoAccess />
+  if (denied && loc.pathname !== '/' && !loc.pathname.startsWith('/settings')) return <Navigate to="/" replace />
   return children
 }
 
@@ -36,7 +41,11 @@ export default function App() {
       <Route path="/reset" element={<ResetPassword />} />
 
       <Route path="/login" element={<Login />} />
-      <Route path="/" element={<Protected><Shell><Clients /></Shell></Protected>} />
+      {/* home after sign-in: the organizations of this account */}
+      <Route path="/" element={<Protected><Shell><Home /></Shell></Protected>} />
+      <Route path="/clients" element={<Protected><Shell><Clients /></Shell></Protected>} />
+      <Route path="/settings" element={<Protected><Shell><AccountSettings /></Shell></Protected>} />
+      <Route path="/settings/:section" element={<Protected><Shell><AccountSettings /></Shell></Protected>} />
       <Route path="/clients/:id/*" element={<Protected><Shell><ClientPage /></Shell></Protected>} />
       <Route path="/team" element={<Protected><Shell><Team /></Shell></Protected>} />
       <Route path="/invites" element={<Protected><Shell><Invites /></Shell></Protected>} />
