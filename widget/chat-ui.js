@@ -6,7 +6,9 @@
  *
  * All appearance values come from the public config returned by the `chat` edge function (mode 'config'):
  * cfg.widget = { title, welcome, suggestions[], color, position, avatar{}, header_avatar{}|null, bot_avatar, teaser_text, teaser_delay,
- *               disclaimer, lead_capture, theme }  (see widget/avatars.js for the avatar fallbacks)
+ *               disclaimer, lead_capture, theme, voice_input, voice_max_seconds }  (see widget/avatars.js for the avatar fallbacks)
+ * voice_input (default off): microphone next to the text field; the recording is sent to the chat function, transcribed
+ * there (never stored) and shown as the visitor's message. Hidden where the browser cannot record.
  * theme: 'light' | 'dark' | 'auto' (default): auto follows the hosting site (hostIsDark), live.
  */
 import { DEFAULT_COLOR, avatarMarkup, resolveAvatar, resolveHeaderAvatar, safeColor } from './avatars.js'
@@ -45,8 +47,33 @@ export function normalizeWidget(raw) {
     headerAvatar: resolveHeaderAvatar(w),  // header + bot messages (chat open)
     botAvatar: w.bot_avatar === true,
     theme: ['light', 'dark'].includes(w.theme) ? w.theme : 'auto',
+    voice: w.voice_input === true,
+    voiceMax: Math.max(10, Math.min(120, Math.round(Number(w.voice_max_seconds) || 60))),
   }
 }
+
+/** The browser can record audio here (secure page, microphone API, MediaRecorder). */
+export function canRecord() {
+  try {
+    return typeof window !== 'undefined' && window.isSecureContext !== false && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder === 'function'
+  } catch { return false }
+}
+const RECORD_TYPES = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm']
+const pickRecordType = () => RECORD_TYPES.find((t) => { try { return MediaRecorder.isTypeSupported?.(t) } catch { return false } }) || ''
+const fmtDur = (s) => { const n = Math.max(0, Math.round(s)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` }
+function micError(e) {
+  const n = e?.name || ''
+  if (n === 'NotAllowedError' || n === 'SecurityError' || n === 'PermissionDeniedError') return 'Accesso al microfono negato. Per inviare un vocale consenti il microfono nelle impostazioni del browser, oppure scrivi il messaggio.'
+  if (n === 'NotFoundError' || n === 'OverconstrainedError' || n === 'DevicesNotFoundError') return 'Nessun microfono trovato su questo dispositivo: scrivi il messaggio.'
+  if (n === 'NotReadableError' || n === 'TrackStartError') return 'Il microfono è già in uso da un’altra applicazione: chiudila e riprova, oppure scrivi il messaggio.'
+  return 'Non è possibile usare il microfono: scrivi il messaggio.'
+}
+const blobToBase64 = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader()
+  r.onload = () => resolve(String(r.result).split(',')[1] || '')
+  r.onerror = () => reject(new Error('Lettura dell’audio non riuscita'))
+  r.readAsDataURL(blob)
+})
 
 export function makeApi(url, anonKey) {
   const headers = { 'Content-Type': 'application/json', apikey: anonKey, Authorization: `Bearer ${anonKey}` }
@@ -66,7 +93,7 @@ export function makeApi(url, anonKey) {
  * Resolves at `done`. An error after some text carries `partial`. A function that does not stream yet (older
  * deployment) answers with plain JSON: returned as is.
  */
-async function streamMessage(url, headers, body, { onMeta, onDelta, signal } = {}) {
+async function streamMessage(url, headers, body, { onMeta, onDelta, onTranscript, signal } = {}) {
   const r = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...body, stream: true }), signal })
   if (!r.ok || !String(r.headers.get('content-type') || '').includes('text/event-stream') || !r.body) {
     const j = await r.json().catch(() => ({}))
@@ -95,6 +122,7 @@ async function streamMessage(url, headers, body, { onMeta, onDelta, signal } = {
         let d
         try { d = JSON.parse(data) } catch { continue }
         if (ev === 'meta') onMeta?.(d)
+        else if (ev === 'transcript') onTranscript?.(d)
         else if (ev === 'delta') { partial += d.text || ''; onDelta?.(d.text || '') }
         else if (ev === 'error') throw Object.assign(new Error(d.error || 'Errore'), { status: d.status })
         else if (ev === 'done') { reader.cancel().catch(() => {}); return d } // the server stores the reply after this
@@ -157,6 +185,7 @@ const ICON = {
   close: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   closeSm: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   dots: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>',
+  mic: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
   send: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
   up: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3zm0 0l4-8a3 3 0 0 1 3 3v4h5.5a2 2 0 0 1 2 2.3l-1.3 8A2 2 0 0 1 18.2 21H7"/></svg>',
   down: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 14V3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-3zm0 0l-4 8a3 3 0 0 1-3-3v-4H4.5a2 2 0 0 1-2-2.3l1.3-8A2 2 0 0 1 5.8 3H17"/></svg>',
@@ -282,7 +311,20 @@ function styles(w, mode) {
 .pill input{flex:1;min-width:0;border:0;outline:0!important;background:transparent;font:inherit;font-size:14.5px;color:var(--ink);padding:6px 0}
 .pill input::placeholder{color:var(--muted)}
 .pill input:disabled{cursor:not-allowed}
-.mic-slot{width:34px;height:34px;flex:none}
+.mic{width:34px;height:34px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;color:var(--muted);transition:background .15s,color .15s,transform .15s;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.mic:not(:disabled):hover{color:var(--ink);background:var(--soft)}
+.mic:disabled{opacity:.45;cursor:default}
+.mic.on{background:var(--cg);color:var(--on);box-shadow:0 0 16px -4px color-mix(in srgb,var(--c) 70%,transparent)}
+.mic.on:active{transform:scale(.94)}
+.rec{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:6px 0;font-size:14px;color:var(--ink)}
+.rec-dot{width:9px;height:9px;border-radius:50%;background:#e5484d;flex:none;animation:wa-rec 1.1s ease-in-out infinite}
+@keyframes wa-rec{50%{opacity:.25}}
+.rec-time{font-variant-numeric:tabular-nums;font-weight:500}
+.rec-hint{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rec-cancel{margin-left:auto;width:28px;height:28px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.rec-cancel:hover{background:var(--soft);color:var(--ink)}
+.vstatus{font-size:12px;line-height:1.4;color:var(--ink2);padding:5px 16px 0}
+@media (prefers-reduced-motion:reduce){.rec-dot{animation:none}}
 .send{width:34px;height:34px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;background:var(--soft);color:var(--muted);transition:background .15s,color .15s,transform .15s}
 .send:not(:disabled){background:var(--cg);color:var(--on);box-shadow:0 0 16px -4px color-mix(in srgb,var(--c) 70%,transparent)}
 .send:not(:disabled):active{transform:scale(.94)}
@@ -386,10 +428,12 @@ export function mountChat(host, opts) {
     <div class="body" role="log" aria-live="polite" aria-label="Messaggi"></div>
     <form class="composer" novalidate>
       <div class="pill">
+        <div class="rec" hidden><span class="rec-dot" aria-hidden="true"></span><span class="rec-time" role="timer">0:00</span><span class="rec-hint">Registrazione: premi la freccia per inviare</span><button class="rec-cancel" type="button" aria-label="Annulla la registrazione">${ICON.closeSm}</button></div>
         <input type="text" aria-label="Scrivi un messaggio" placeholder="Scrivi un messaggio…" autocomplete="off" maxlength="2000">
-        <span class="mic-slot" hidden></span>
+        <button class="mic" type="button" aria-label="Registra un messaggio vocale" title="Messaggio vocale: premi per registrare, premi di nuovo per inviare (o tieni premuto e rilascia)" hidden>${ICON.mic}</button>
         <button class="send" type="submit" aria-label="Invia il messaggio" disabled>${ICON.send}</button>
       </div>
+      <div class="vstatus" role="status" aria-live="polite" hidden></div>
     </form>
     ${w.disclaimer ? `<div class="disclaimer">${esc(w.disclaimer)}</div>` : ''}
   </section>
@@ -399,9 +443,12 @@ export function mountChat(host, opts) {
   const root = $('.wa'), body = $('.body'), form = $('.composer'), input = $('.pill input'), sendBtn = $('.send')
   const launcher = $('.launcher'), panel = $('.panel'), teaser = $('.teaser'), menuBtn = $('.menu-btn'), menu = $('.menu')
   const endItem = menu.querySelector('[data-act="end"]')
+  const mic = $('.mic'), recBar = $('.rec'), recTime = $('.rec-time'), vstatus = $('.vstatus')
+  mic.hidden = !(w.voice && (isPreview || canRecord()))
 
   const st = { open: false, convId: session.get(convKey), msgs: [], busy: false, leadDone: false, lead: {}, leadForm: null, started: false, epoch: 0 }
   let pollTimer = null, teaserTimer = null, lastId = null, liveFrame = 0
+  let rec = null, statusTimer = 0 // voice recording in progress
   const cleanups = []
   const on = (el, ev, fn, o) => { el.addEventListener(ev, fn, o); cleanups.push(() => el.removeEventListener(ev, fn, o)) }
 
@@ -439,7 +486,10 @@ export function mountChat(host, opts) {
       hideTeaser()
       if (!st.started) start()
       if (focus) setTimeout(() => (input.disabled ? body.querySelector('.lead input') || panel : input).focus({ preventScroll: true }), 60)
-    } else if (focus && shadow.activeElement && panel.contains(shadow.activeElement)) launcher.focus()
+    } else {
+      cancelRec()
+      if (focus && shadow.activeElement && panel.contains(shadow.activeElement)) launcher.focus()
+    }
   }
 
   // ---------------------------------------------------------------- preview bubble (teaser)
@@ -466,6 +516,7 @@ export function mountChat(host, opts) {
   }
 
   function resetConv() {
+    cancelRec()
     abortStream()
     st.epoch++
     st.convId = null; lastId = null; clearInterval(pollTimer); stopLive()
@@ -503,13 +554,26 @@ export function mountChat(host, opts) {
     paint(); updateComposer()
   }
 
-  async function send(text) {
-    const content = String(text ?? input.value).trim()
-    if (!content || st.busy || st.streaming || st.leadForm) return
-    input.value = ''; updateSend()
+  /** `voice` = { data (base64), mime, seconds }: the visitor's bubble shows the recording, then its transcription. */
+  async function send(text, voice) {
+    const content = voice ? '' : String(text ?? input.value).trim()
+    if ((!content && !voice) || st.busy || st.streaming || st.leadForm) return
+    if (!voice) { input.value = ''; updateSend() }
     st.busy = true
-    st.msgs.push({ role: 'user', content, fresh: true })
+    const um = voice
+      ? { role: 'user', content: `🎤 ${fmtDur(voice.seconds)}`, note: 'Invio e trascrizione del vocale…', fresh: true }
+      : { role: 'user', content, fresh: true }
+    st.msgs.push(um)
+    updateSend()
     paint()
+    let heard = !voice, timedOut = false
+    const heardVoice = (d) => {
+      if (heard || !d?.text) return
+      heard = true
+      um.content = d.text
+      um.note = `Messaggio vocale · ${fmtDur(d.seconds || voice.seconds)}`
+      paint()
+    }
     const epoch = st.epoch
     const prevConv = st.convId
     // the reply grows as the model writes it: the typing dots stay until the first words arrive
@@ -519,16 +583,21 @@ export function mountChat(host, opts) {
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null
     st.streaming = ctrl || true
     body.setAttribute('aria-busy', 'true') // screen readers read the reply once, when complete
-    const req = { mode: 'message', client_slug: slug, conversation_id: st.convId, content, channel, page_url: location.href, origin: location.hostname, lead: st.leadDone ? st.lead : undefined }
+    const req = { mode: 'message', client_slug: slug, conversation_id: st.convId, channel, page_url: location.href, origin: location.hostname, lead: st.leadDone ? st.lead : undefined,
+      ...(voice ? { audio: { data: voice.data, mime: voice.mime, seconds: Math.round(voice.seconds * 10) / 10 } } : { content }) }
+    // slow connection: if the voice message has not been transcribed after 45 s, give up with a clear message
+    const slow = voice ? setTimeout(() => { if (!heard && epoch === st.epoch) { timedOut = true; ctrl?.abort() } }, 45000) : 0
     try {
       const r = api.stream
         ? await api.stream(req, {
           signal: ctrl?.signal,
+          onTranscript: (d) => { if (epoch === st.epoch) heardVoice(d) },
           onMeta: (d) => { if (epoch === st.epoch && d.conversation_id && !st.convId) { st.convId = d.conversation_id; session.set(convKey, st.convId) } },
           onDelta: (t) => { if (epoch !== st.epoch || !t) return; m.content += t; if (!shown) show(); else renderLive(m) },
         })
         : await api(req)
       if (epoch !== st.epoch) return
+      if (voice) heardVoice({ text: r.transcript, seconds: r.audio_seconds })
       if (r.conversation_id && r.conversation_id !== prevConv) {
         st.convId = r.conversation_id; lastId = r.message_id || null
         session.set(convKey, st.convId); startPolling()
@@ -544,9 +613,20 @@ export function mountChat(host, opts) {
       }
       paint()
     } catch (e) {
-      if (epoch !== st.epoch || e?.name === 'AbortError') return
+      if (epoch !== st.epoch || (e?.name === 'AbortError' && !timedOut)) return
       stopLive()
       st.busy = false
+      if (voice && !heard) {
+        // nothing was transcribed: the bubble says so, the error explains why
+        um.note = 'Vocale non inviato'
+        if (shown) st.msgs.splice(st.msgs.indexOf(m), 1)
+        const why = timedOut || e?.name === 'AbortError' ? 'La connessione è troppo lenta: il messaggio vocale non è arrivato. Riprova o scrivi la domanda.'
+          : e?.status === 429 || e?.status === 413 ? e.message
+            : `Il messaggio vocale non è stato trascritto (${e.message}). Riprova o scrivi la domanda.`
+        st.msgs.push({ role: 'assistant', content: why, fresh: true })
+        paint()
+        return
+      }
       if (shown && m.content.trim()) {
         // connection or model stopped half way: keep what was already read
         m.live = false
@@ -557,9 +637,85 @@ export function mountChat(host, opts) {
       }
       paint()
     } finally {
+      clearTimeout(slow)
       if (epoch === st.epoch) { st.streaming = null; body.removeAttribute('aria-busy'); updateComposer() }
     }
   }
+
+  // ---------------------------------------------------------------- voice messages
+  function showStatus(text) {
+    clearTimeout(statusTimer)
+    vstatus.textContent = text || ''
+    vstatus.hidden = !text
+    if (text) statusTimer = setTimeout(() => { vstatus.hidden = true }, 8000)
+  }
+  function showRec(on) {
+    recBar.hidden = !on
+    input.hidden = on
+    sendBtn.hidden = on
+    mic.classList.toggle('on', on)
+    mic.innerHTML = on ? ICON.send : ICON.mic
+    mic.setAttribute('aria-label', on ? 'Invia il messaggio vocale' : 'Registra un messaggio vocale')
+  }
+  function tickRec() {
+    if (!rec || rec.state !== 'rec') return
+    const s = (Date.now() - rec.t0) / 1000
+    recTime.textContent = `${fmtDur(s)} / ${fmtDur(w.voiceMax)}`
+    if (s >= w.voiceMax) finishRec(true)
+  }
+  async function startRec() {
+    if (rec || st.busy || st.streaming || st.leadForm) return
+    if (isPreview) return showStatus('Anteprima: la registrazione funziona nel widget sul sito.')
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return showStatus('Sei offline: controlla la connessione e riprova.')
+    showStatus('')
+    const me = { state: 'starting' }
+    rec = me
+    let stream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+    } catch (e) {
+      if (rec === me) rec = null
+      return showStatus(micError(e))
+    }
+    if (rec !== me) { stream.getTracks().forEach((t) => t.stop()); return } // cancelled while asking for permission
+    const type = pickRecordType()
+    let mr
+    try { mr = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32000 }) } catch {
+      try { mr = new MediaRecorder(stream) } catch {
+        stream.getTracks().forEach((t) => t.stop()); rec = null
+        return showStatus('Questo browser non riesce a registrare l’audio: scrivi il messaggio.')
+      }
+    }
+    const chunks = []
+    mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data) }
+    Object.assign(me, { state: 'rec', mr, stream, chunks, type: mr.mimeType || type || 'audio/webm', t0: Date.now(), timer: setInterval(tickRec, 250) })
+    try { mr.start(1000) } catch { stream.getTracks().forEach((t) => t.stop()); clearInterval(me.timer); rec = null; return showStatus('Registrazione non riuscita: scrivi il messaggio.') }
+    showRec(true); tickRec()
+  }
+  /** Stops the recording; `sendIt` → transcribed and sent, otherwise discarded. The microphone is always released. */
+  function finishRec(sendIt) {
+    const r = rec
+    if (!r) return
+    rec = null
+    if (r.state !== 'rec') { showRec(false); return } // still asking for permission: startRec releases the stream
+    clearInterval(r.timer)
+    showRec(false)
+    const seconds = Math.min(w.voiceMax, (Date.now() - r.t0) / 1000)
+    const release = () => r.stream.getTracks().forEach((t) => t.stop())
+    r.mr.onstop = async () => {
+      release()
+      if (!sendIt) return
+      if (seconds < 0.8) return showStatus('Registrazione troppo breve: premi il microfono, parla e premi di nuovo per inviare.')
+      try {
+        const data = await blobToBase64(new Blob(r.chunks, { type: r.type }))
+        if (!data) return showStatus('Registrazione vuota: riprova.')
+        send(null, { data, mime: r.type, seconds })
+      } catch (e) { showStatus(e.message) }
+    }
+    try { r.mr.stop() } catch { release() }
+    if (!isPage || st.open) mic.focus({ preventScroll: true })
+  }
+  function cancelRec() { if (rec) finishRec(false) }
 
   /** Repaints only the growing bubble, at most once per frame; follows the text only if the visitor is at the bottom. */
   function renderLive(m) {
@@ -651,7 +807,10 @@ export function mountChat(host, opts) {
     input.placeholder = st.leadForm ? 'Compila il modulo per continuare' : 'Scrivi un messaggio…'
     updateSend()
   }
-  function updateSend() { sendBtn.disabled = !input.value.trim() || st.busy || !!st.streaming || !!st.leadForm }
+  function updateSend() {
+    sendBtn.disabled = !input.value.trim() || st.busy || !!st.streaming || !!st.leadForm
+    mic.disabled = !rec && (st.busy || !!st.streaming || !!st.leadForm)
+  }
 
   function startPolling() {
     // Picks up operator (human) replies after the cursor (the server never returns bot replies here).
@@ -702,6 +861,17 @@ export function mountChat(host, opts) {
     if (st.open && !isPage && (isWidget || host.contains(e.target) || e.composedPath().includes(host))) setOpen(false)
   })
   on(input, 'input', updateSend)
+  // microphone: press to record, press again to send; or hold and release (> 0.6 s) to send. Keyboard: Enter / Space.
+  let pressAt = 0, byPointer = false
+  on(mic, 'pointerdown', (e) => {
+    if (e.button || mic.disabled) return
+    byPointer = true
+    if (!rec) { pressAt = Date.now(); startRec() } else { pressAt = 0; if (rec.state === 'rec') finishRec(true) }
+  })
+  on(mic, 'pointerup', () => { if (rec?.state === 'rec' && pressAt && Date.now() - pressAt > 600) finishRec(true); pressAt = 0 })
+  on(mic, 'click', () => { if (byPointer) { byPointer = false; return } if (rec) { if (rec.state === 'rec') finishRec(true) } else startRec() })
+  on($('.rec-cancel'), 'click', () => { cancelRec(); showStatus('Registrazione annullata.'); input.focus({ preventScroll: true }) })
+  on(form, 'keydown', (e) => { if (e.key === 'Escape' && rec) { e.stopPropagation(); cancelRec(); showStatus('Registrazione annullata.') } })
   on(form, 'submit', (e) => { e.preventDefault(); send() })
 
   // ---------------------------------------------------------------- initial state
@@ -713,6 +883,7 @@ export function mountChat(host, opts) {
     close: () => setOpen(false),
     destroy() {
       st.epoch++
+      cancelRec(); clearTimeout(statusTimer)
       clearInterval(pollTimer); clearTimeout(teaserTimer); abortStream(); stopLive()
       cleanups.forEach((f) => f())
       shadow.innerHTML = ''

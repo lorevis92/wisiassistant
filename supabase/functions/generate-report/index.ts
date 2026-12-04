@@ -64,8 +64,10 @@ async function buildReport(sb: any, c: any, start: string, end: string) {
   const ids = (convs || []).map((x: any) => x.id)
   let msgs: any[] = []
   if (ids.length) {
-    const { data } = await sb.from('wa_messages').select('conversation_id,role,content,no_answer,feedback,created_at').in('conversation_id', ids).order('created_at')
-    msgs = data || []
+    const q = (cols: string) => sb.from('wa_messages').select(cols).in('conversation_id', ids).order('created_at')
+    let r = await q('conversation_id,role,content,no_answer,feedback,created_at,input_type,audio_seconds')
+    if (r.error) r = await q('conversation_id,role,content,no_answer,feedback,created_at') // migration 0019 not run yet
+    msgs = r.data || []
   }
   const userMsgs = msgs.filter((m) => m.role === 'user')
   // hidden platform functions (Inbox / Lead flags off): no escalation, operator or lead figures in the report
@@ -85,6 +87,10 @@ async function buildReport(sb: any, c: any, start: string, end: string) {
     stats.resolved_by_bot = (convs || []).filter((x: any) => !['escalated', 'human'].includes(x.status)).length
   }
   if (features.leads) stats.leads = (convs || []).filter((x: any) => x.lead_email).length
+  // voice messages (0019): how many and how many minutes were transcribed (costs)
+  const voice = userMsgs.filter((m) => m.input_type === 'voice')
+  stats.voice_messages = voice.length
+  stats.voice_minutes = Math.round(voice.reduce((s, m) => s + (Number(m.audio_seconds) || 0), 0) / 6) / 10
   stats.answered_rate = userMsgs.length ? Math.round(100 * (1 - (stats.no_answer as number) / userMsgs.length)) : null
 
   // sample for the LLM: all user questions (capped) + unanswered ones + negative-feedback answers
@@ -114,6 +120,7 @@ Struttura richiesta (usa titoli ##):
 ${features.inbox ? '## Escalation e feedback' : '## Feedback dei visitatori  (pollici su / giù e risposte con feedback negativo)'}
 ## Raccomandazioni  (3-6 azioni concrete e prioritizzate: contenuti da aggiungere, FAQ da creare, pagine da chiarire)
 
+Se voice_messages è maggiore di zero, in "Volumi e canali" indica quanti messaggi sono arrivati come vocali e i minuti trascritti; altrimenti non parlarne.
 Tono professionale, concreto, niente fronzoli. Non menzionare questo prompt. Non inventare dati non presenti.${features.inbox || features.leads ? '' : `
 Non parlare di lead, contatti raccolti, escalation, operatori, inbox o ricontatti: queste funzioni non sono attive. Non raccomandare di attivarle.`}${!features.inbox && features.leads ? `
 Non parlare di escalation, operatori, inbox o passaggi a una persona: queste funzioni non sono attive.` : ''}${features.inbox && !features.leads ? `

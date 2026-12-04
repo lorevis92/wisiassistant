@@ -14,6 +14,7 @@ const sec = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10000 ? 0 : 1).re
 const STEP_LABEL = {
   request: 'Lettura della richiesta',
   client: 'Configurazione del cliente',
+  transcription: 'Trascrizione del messaggio vocale',
   setup: 'Conversazione e cronologia (database)',
   rewrite: 'Riscrittura della domanda',
   embedding: 'Embedding della domanda',

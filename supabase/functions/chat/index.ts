@@ -4,6 +4,7 @@ import { answerQuestion } from '../_shared/answer.ts'
 import { deliverToChannel } from '../_shared/channels.ts'
 import { runMessage } from '../_shared/rag.ts'
 import { getFeatures, withFeatures } from '../_shared/features.ts'
+import { maxBytesFor, rateKey, transcribe, voiceGate, voiceSettings, VoiceError } from '../_shared/voice.ts'
 
 /**
  * Modes (POST JSON):
@@ -11,6 +12,9 @@ import { getFeatures, withFeatures } from '../_shared/features.ts'
  *  - message     { client_slug, conversation_id?, content, channel, page_url, origin, lead?, external_id?, visitor_id?, stream? }
  *                 stream: true → text/event-stream: `meta` {conversation_id}, `delta` {text}…, `done` {message_id, content…}
  *                 or `error` {error}. Without stream (old widgets): one JSON reply.
+ *                 Voice (migration 0019, client setting widget.voice_input): `audio` { data: base64, mime, seconds } instead
+ *                 of `content`. Limits are checked first, then the audio is transcribed (never stored), a `transcript`
+ *                 {text, seconds} event is sent and the text goes through the usual pipeline as the user's message.
  *  - history     { client_slug, conversation_id }                         → full transcript (user, assistant, operator) for a saved conversation
  *  - poll        { conversation_id, after_id, client_slug? }               → operator (human) replies after the cursor only;
  *                                                                            without a cursor returns no messages, just `cursor` (latest id)
@@ -158,8 +162,10 @@ async function modeHistory(sb: any, b: any) {
   if (!b.client_slug) return err('client_slug mancante')
   const conv = await loadConversation(sb, b)
   if (!conv) return err('Conversazione non trovata', 404)
-  const { data } = await sb.from('wa_messages').select('id,role,content,created_at,feedback').eq('conversation_id', conv.id).order('created_at')
-  return json({ messages: data || [], status: conv.status })
+  const q = (cols: string) => sb.from('wa_messages').select(cols).eq('conversation_id', conv.id).order('created_at')
+  let r = await q('id,role,content,created_at,feedback,input_type,audio_seconds')
+  if (r.error) r = await q('id,role,content,created_at,feedback') // migration 0019 not run yet
+  return json({ messages: r.data || [], status: conv.status })
 }
 
 async function modePoll(sb: any, b: any) {
@@ -207,8 +213,41 @@ async function modeMessage(sb: any, b: any, T: Timer) {
   // errors found before answering (unknown client, paused, domain) stay plain JSON with their status code
   const client = await T.time('client', loadClient(sb, b.client_slug))
   if (!originAllowed(client, b.channel || 'web', b.origin)) return err(`Dominio non autorizzato: ${hostOf(b.origin) || '(sconosciuto)'}`, 403)
+  if (b.audio) return await voiceMessage(sb, client, b, T)
   if (!b.stream) return json(await runMessage(sb, client, b, { timer: T }))
   return sse((send) => runMessage(sb, client, b, { timer: T, onEvent: send }))
+}
+
+/**
+ * Voice message from the widget: checks (setting, size, duration, limits) answer as plain JSON errors before anything
+ * is transcribed; then, in the stream, transcription → `transcript` event → the usual answer. The audio bytes only
+ * live in this request.
+ */
+async function voiceMessage(sb: any, client: any, b: any, T: Timer) {
+  const vs = voiceSettings(client)
+  if (!vs.enabled) return err('I messaggi vocali non sono attivi per questo assistente', 403)
+  const data = String(b.audio?.data || '')
+  const mime = String(b.audio?.mime || 'audio/webm').slice(0, 60)
+  const claimed = Math.max(0, Number(b.audio?.seconds) || 0)
+  if (!data) return err('Messaggio vocale vuoto')
+  if (claimed > vs.maxSeconds + 1 || data.length * 0.75 > maxBytesFor(vs.maxSeconds)) return err(`Messaggio vocale troppo lungo: massimo ${vs.maxSeconds} secondi`, 413)
+  let bytes: Uint8Array
+  try { bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0)) } catch { return err('Audio non valido') }
+  try {
+    await voiceGate(sb, client, rateKey(client, b), claimed || bytes.length / 4000)
+  } catch (e) {
+    return err((e as Error).message, (e as VoiceError).status || 429)
+  }
+  const run = async (send?: (event: string, data: unknown) => void) => {
+    const t = await T.time('transcription', transcribe(bytes, mime, claimed))
+    if (t.seconds > vs.maxSeconds + 2) throw new VoiceError('too_long', `Messaggio vocale troppo lungo: massimo ${vs.maxSeconds} secondi`, 413)
+    send?.('transcript', { text: t.text, seconds: t.seconds, language: t.language })
+    const r = await runMessage(sb, client, { ...b, audio: undefined, content: t.text, voice: { seconds: t.seconds, language: t.language } },
+      { timer: T, onEvent: send, skipRateLimit: true })
+    return { ...r, transcript: t.text, audio_seconds: t.seconds }
+  }
+  if (!b.stream) return json(await run())
+  return sse((send) => run(send))
 }
 
 /**

@@ -41,6 +41,7 @@ export default function Settings({ client, reload }) {
     widget: {
       color: '#22E6D6', title: 'Assistente', welcome: 'Ciao! Come posso aiutarti?', suggestions: [], position: 'right', avatar_url: '', lead_capture: 'off', lead_fields: ['name', 'email'],
       teaser_text: 'Ciao! Hai bisogno di aiuto?', teaser_delay: 0, disclaimer: DEFAULT_DISCLAIMER, human_handoff: false,
+      voice_input: false, voice_max_seconds: 60,
       ...(client.widget || {}),
       avatar: resolveAvatar(client.widget),
     },
@@ -76,6 +77,8 @@ export default function Settings({ client, reload }) {
         ...f.widget,
         suggestions: (typeof f.widget.suggestions === 'string' ? f.widget.suggestions.split('\n') : f.widget.suggestions).map((s) => s.trim()).filter(Boolean),
         teaser_delay: Math.max(0, Number(f.widget.teaser_delay) || 0),
+        voice_input: f.widget.voice_input === true,
+        voice_max_seconds: Math.max(10, Math.min(120, Math.round(Number(f.widget.voice_max_seconds) || 60))),
         disclaimer: String(f.widget.disclaimer ?? '').trim(),
         // legacy field kept in sync for older widget builds
         avatar_url: f.widget.avatar?.kind === 'image' ? f.widget.avatar.url : '',
@@ -212,6 +215,27 @@ export default function Settings({ client, reload }) {
           <div className="field"><label className="label">Domini autorizzati (uno per riga)</label><textarea className="textarea mono" style={{ minHeight: 70 }} value={f.allowed_domains} onChange={(e) => set('allowed_domains', e.target.value)} />
             <div className="hint">Lascia vuoto per far funzionare il widget su qualsiasi sito. Aggiungi domini solo se vuoi limitarlo a quei siti. Localhost e file:// sono sempre ammessi per i test.</div></div>
           <div className="field"><label className="label">Limite messaggi per visitatore / ora</label><input className="input mono" type="number" value={f.rate_limit_per_hour} onChange={(e) => set('rate_limit_per_hour', e.target.value)} /></div>
+          <div className="field">
+            <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+              <input type="checkbox" className="checkbox" checked={f.widget.voice_input === true} onChange={(e) => setW('voice_input', e.target.checked)} />
+              <span className="label" style={{ margin: 0 }}>Messaggi vocali</span>
+            </label>
+            <div className="hint">Pulsante microfono nel widget e vocali ricevuti su Telegram e WhatsApp: la voce diventa testo, in qualsiasi lingua, e l’assistente risponde per iscritto come sempre. Se è spento, il microfono non compare e i bot chiedono gentilmente di scrivere.</div>
+            {f.widget.voice_input === true && (
+              <div className="row wrap" style={{ gap: 8, marginTop: 8, alignItems: 'center' }}>
+                <label className="small" htmlFor="voice-max">Durata massima</label>
+                <input id="voice-max" className="input mono" type="number" min="10" max="120" step="5" style={{ maxWidth: 90 }} value={f.widget.voice_max_seconds} onChange={(e) => setW('voice_max_seconds', e.target.value)} />
+                <span className="small secondary">secondi (10–120). Ogni visitatore può inviare al massimo il doppio di questa durata in audio al minuto, oltre al limite di messaggi per ora.</span>
+              </div>
+            )}
+          </div>
+          <div className="callout" role="note" style={{ marginTop: 4 }}>
+            <div className="small"><b>Privacy</b></div>
+            <ul className="small" style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              <li>Le conversazioni scritte vengono salvate per lo storico, le statistiche e i report del cliente.</li>
+              <li>I messaggi vocali sono trascritti da un servizio esterno (OpenAI) e non vengono conservati: dopo la trascrizione l’audio viene eliminato e resta solo il testo, con l’indicazione che era un vocale e la sua durata.</li>
+            </ul>
+          </div>
         </div>
 
         <div className="col">

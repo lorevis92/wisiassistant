@@ -68,6 +68,31 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   parte delle pagine fallisce finisce in errore, non "completato".
 - Pagine indicizzate: filtro per stato (OK, con errore, escluse, vuote) e "Riprova tutte quelle in errore".
 
+## Messaggi vocali (migrazione 0019)
+
+La voce diventa testo; l'assistente risponde sempre per iscritto, con le stesse fonti e regole.
+
+- **Attivazione per cliente** in *Impostazioni → Widget e accesso → Messaggi vocali* (default spento), con la durata
+  massima (default 60 s, 10–120). Le impostazioni stanno in `wa_clients.widget` (`voice_input`, `voice_max_seconds`).
+- **Widget**: pulsante microfono accanto al campo di scrittura (solo se il browser sa registrare e la pagina è https).
+  Premi per registrare e premi di nuovo per inviare, oppure tieni premuto e rilascia. Mentre registri vedi il tempo e
+  puoi annullare (X o Esc). A fine durata invia da solo. Ci sono messaggi chiari per permesso negato, microfono
+  assente, offline e connessione lenta (45 s).
+- **Trascrizione lato server** (`supabase/functions/_shared/voice.ts`): OpenAI con la `OPENAI_API_KEY` già presente,
+  qualsiasi lingua, riconosciuta automaticamente. Il modello è `whisper-1`, oppure quello del segreto facoltativo
+  `TRANSCRIBE_MODEL`. Il testo compare nella chat come messaggio dell'utente e passa per la stessa pipeline.
+- **L'audio non viene conservato**: esiste solo in memoria durante la richiesta. In `wa_messages` restano il testo,
+  `input_type = 'voice'` e `audio_seconds`.
+- **Limiti**, controllati prima di trascrivere:
+  - lo stesso limite di messaggi per visitatore all'ora;
+  - al massimo il doppio della durata massima in audio per visitatore al minuto (`wa_check_audio_budget`);
+  - dimensione e durata massime.
+- **Telegram e WhatsApp**: i vocali vengono scaricati, trascritti e trattati come testo. Se l'audio è troppo lungo, la
+  trascrizione non riesce, il visitatore supera i limiti o i vocali sono spenti per il cliente, il bot risponde con un
+  messaggio cortese che chiede di riprovare o di scrivere.
+- **Statistiche**: le conversazioni nel pannello mostrano "Vocale trascritto (N s)". I report contano i messaggi
+  vocali e i minuti trascritti (colonna *Vocali* e sezione "Volumi e canali").
+
 ## L'assistente conosce il tempo (migrazione 0018)
 
 Le informazioni sul tempo servono all'assistente per scegliere le fonti e ragionare, non per essere ripetute: date e

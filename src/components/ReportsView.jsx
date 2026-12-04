@@ -7,6 +7,13 @@ import { fmtDate, fmtDateTime, daysAgo, todayIso } from '../lib/utils'
  * Periodic AI reports. A schedule (per client) generates a draft automatically (Supabase cron → generate-report).
  * Drafts land here; the admin edits, approves and sends (send-report via Resend). Auto-send can be enabled per client.
  */
+/** "12 · 7,5 min" from the report's stats (reports made before voice messages: "–"). */
+const voiceStat = (stats) => {
+  if (!stats || stats.voice_messages === undefined) return '–'
+  if (!stats.voice_messages) return '0'
+  return `${stats.voice_messages} · ${String(stats.voice_minutes ?? 0).replace('.', ',')} min`
+}
+
 export default function ReportsView({ client }) {
   const [reports, setReports] = useState(null)
   const [edit, setEdit] = useState(null)
@@ -56,13 +63,14 @@ export default function ReportsView({ client }) {
       <div className="card flush">
         {reports?.length === 0 ? <EmptyState icon="chart" title="Nessun report ancora">I report arrivano qui come bozze secondo la cadenza scelta in Impostazioni{client ? ', oppure generane uno adesso.' : '.'}</EmptyState> : (
         <table className="table">
-          <thead><tr><th>Periodo</th><th>Oggetto</th><th>Stato</th><th>Creato</th><th>Inviato</th><th></th></tr></thead>
+          <thead><tr><th>Periodo</th><th>Oggetto</th><th>Vocali</th><th>Stato</th><th>Creato</th><th>Inviato</th><th></th></tr></thead>
           <tbody>
             {reports === null && <tr><td colSpan={7} className="empty">Caricamento…</td></tr>}
             {reports?.map((r) => (
               <tr key={r.id}>
                 <td className="mono small">{fmtDate(r.period_start)} → {fmtDate(r.period_end)}</td>
                 <td><span className="truncate" style={{ maxWidth: 360 }}>{r.subject}</span></td>
+                <td className="mono small" title="Messaggi vocali trascritti e minuti di audio nel periodo">{voiceStat(r.stats)}</td>
                 <td><StatusBadge status={r.status} /></td>
                 <td className="mono small">{fmtDateTime(r.created_at)}</td>
                 <td className="mono small">{fmtDateTime(r.sent_at)}</td>

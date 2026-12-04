@@ -11,6 +11,8 @@ export type RunOpts = {
   timer?: Timer
   /** streaming: 'meta' (conversation id, as soon as known), 'delta' (answer text), 'done' (final message) */
   onEvent?: (event: string, data: unknown) => void
+  /** the message limit was already checked (voice messages are checked before transcribing, see voice.ts) */
+  skipRateLimit?: boolean
 }
 
 /**
@@ -44,7 +46,7 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
     return null
   }
   const [{ data: allowed }, found, features] = await Promise.all([
-    sb.rpc('wa_check_rate_limit', { p_key: rlKey, p_limit: rawClient.rate_limit_per_hour || 60 }),
+    opts.skipRateLimit ? Promise.resolve({ data: true }) : sb.rpc('wa_check_rate_limit', { p_key: rlKey, p_limit: rawClient.rate_limit_per_hour || 60 }),
     findConv(),
     getFeatures(sb),
   ])
@@ -69,9 +71,19 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
   }
   emit('meta', { conversation_id: conv.id })
 
-  // store the user message and read the history (last 10 turns) at the same time; a new conversation has none
+  // store the user message and read the history (last 10 turns) at the same time; a new conversation has none.
+  // A voice message (b.voice, already transcribed) keeps only its text, marked as voice with its duration (0019).
+  const insertUser = async () => {
+    const row: any = { conversation_id: conv.id, role: 'user', content }
+    if (b.voice) Object.assign(row, { input_type: 'voice', audio_seconds: Number(b.voice.seconds) || null })
+    const r = await sb.from('wa_messages').insert(row).select('id').single()
+    if (r.error && b.voice && /input_type|audio_seconds/.test(r.error.message)) { // migration 0019 not run yet
+      return await sb.from('wa_messages').insert({ conversation_id: conv.id, role: 'user', content }).select('id').single()
+    }
+    return r
+  }
   const [{ data: userMsg }, { data: hist }] = await Promise.all([
-    sb.from('wa_messages').insert({ conversation_id: conv.id, role: 'user', content }).select('id').single(),
+    insertUser(),
     isNew ? Promise.resolve({ data: [] }) : sb.from('wa_messages').select('id,role,content').eq('conversation_id', conv.id).order('created_at', { ascending: false }).limit(11),
   ])
   T.add('setup', setupStart, performance.now())
