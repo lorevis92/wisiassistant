@@ -4,7 +4,9 @@ Sardesk — crawler service (Crawl4AI + FastAPI), deployed on Railway/Render.
 Endpoints (Bearer = Supabase user JWT verified against Supabase Auth, or CRAWLER_SECRET for system calls).
 Every endpoint with a client_id checks, server side, that the user can access that client (database function
 wa_can_access_client: owner/admin of the client's organization, or collaborator with the client assigned).
-  POST /map    {client_id, url}            → discovers every URL of the site (sitemap + link discovery), no content download
+  POST /map/start {client_id, url}         → mapping in the background: sitemaps first, links only for what they miss, no content download
+  GET  /map/status?client_id=…             → live progress (found, queued, elapsed); the URLs when it is over
+  POST /map/stop | /map/continue {client_id} → stop it / go on after a stop or the time limit (POST /map waits for the result)
   POST /crawl  {client_id, urls: [...]}    → background job: fetch → markdown → chunk (heading hierarchy + anchors) → embed → Supabase
   POST /recrawl {client_id}                → incremental re-crawl of one client now (same flow as the automatic one)
   POST /recrawl/scheduled                  → called by pg_cron (Bearer CRAWLER_SECRET): inside the night window, re-crawls clients whose frequency is due
@@ -13,17 +15,19 @@ wa_can_access_client: owner/admin of the client's organization, or collaborator 
 
 Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, OPENAI_API_KEY, CRAWLER_SECRET (optional shared secret), PORT
      optional: CRAWL_CONCURRENCY (4), CRAWL_BATCH_SIZE (40), RECRAWL_TZ (Europe/Rome), RECRAWL_WINDOW (1-6 = 01:00-06:00),
-               RECRAWL_SCHEDULER (on|off), MAP_MAX_PAGES (20000)
+               RECRAWL_SCHEDULER (on|off), MAP_MAX_PAGES (20000),
+               MAP_MAX_SECONDS (180 = time limit of one mapping round, then it pauses and can continue)
 """
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import gzip
 import hashlib
 import logging
 import os
 import sys
-from collections import Counter
+from collections import Counter, deque
 from types import SimpleNamespace
 import re
 import time
@@ -67,7 +71,7 @@ MAP_MAX_PAGES = int(env("MAP_MAX_PAGES") or "20000")  # safety cap for discovery
 def log_env_diagnostics() -> None:
     """Logs which variables are configured, never their values (only the OpenAI key prefix and length)."""
     for name in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "OPENAI_API_KEY", "CRAWLER_SECRET", "CRAWL_CONCURRENCY", "MAP_MAX_PAGES", "PORT",
-                 "CRAWL_BATCH_SIZE", "RECRAWL_TZ", "RECRAWL_WINDOW", "RECRAWL_SCHEDULER"):
+                 "CRAWL_BATCH_SIZE", "RECRAWL_TZ", "RECRAWL_WINDOW", "RECRAWL_SCHEDULER", "MAP_MAX_SECONDS"):
         raw = os.environ.get(name)
         if raw is None:
             log.info("env %s: MISSING", name)
@@ -218,42 +222,102 @@ SKIP_EXT = re.compile(r"\.(png|jpe?g|gif|svg|webp|ico|css|js|mjs|json|xml|zip|ra
 # never pages at all: dropped silently
 SKIP_PATH = re.compile(r"/(wp-json|cdn-cgi)(/|$)", re.I)
 
-# Service / tracking / account pages: excluded by default (mapping, crawl, re-crawl) and shown in the dashboard with the
-# reason. An include rule that matches the URL forces it back in; a URL picked by hand in "Scopri & crawla" is crawled.
-SERVICE_PARAMS = {
-    "action": "azione di servizio (?action=)", "endpoint": "endpoint tecnico (?endpoint=)", "view_in_browser": "newsletter vista nel browser",
-    "mailpoet_page": "pagina di MailPoet (newsletter)", "mailpoet_router": "pagina di MailPoet (newsletter)", "replytocom": "risposta ai commenti",
-    "s": "ricerca interna del sito", "preview": "anteprima di bozza", "preview_id": "anteprima di bozza", "share": "link di condivisione",
-    "print": "versione da stampare", "add-to-cart": "aggiunta al carrello", "add_to_cart": "aggiunta al carrello", "wc-ajax": "chiamata tecnica WooCommerce",
-    "doing_wp_cron": "processo tecnico WordPress", "unapproved": "commento non approvato", "moderation-hash": "commento non approvato",
-}
-SERVICE_PATH = [
-    (re.compile(r"/(wp-login\.php|wp-admin|xmlrpc\.php)(/|$)", re.I), "accesso / amministrazione WordPress"),
-    (re.compile(r"/(feed|rss|atom)(/|$)|/comments/feed(/|$)", re.I), "feed RSS"),
-    (re.compile(r"/(cart|carrello|basket|warenkorb|panier)(/|$)", re.I), "carrello"),
-    (re.compile(r"/(checkout|cassa|kasse|commande)(/|$)", re.I), "pagamento (checkout)"),
-    (re.compile(r"/(my-account|mio-account|il-mio-account|account|mon-compte|mein-konto)(/|$)", re.I), "area account"),
-    (re.compile(r"/(login|logout|signin|sign-in|accedi|registrati|register|lost-password|password-dimenticata)(/|$)", re.I), "pagina di accesso"),
-    (re.compile(r"/(trackback|embed)/?$", re.I), "pagina tecnica WordPress"),
-    (re.compile(r"/(print|stampa)(/|$)", re.I), "versione da stampare"),
-    (re.compile(r"/(view-in-browser|view_in_browser|mailpoet)(/|$)", re.I), "newsletter vista nel browser"),
+# Automatic exclusions: service pages and pages without content of their own. Applied while mapping (never requested,
+# their links never followed), crawling and re-crawling. Grouped in rules the dashboard lists in "Regole include/exclude"
+# (same ids as src/lib/crawlRules.js): each rule can be switched off per client (wa_clients.auto_exclude_off). An include
+# rule that matches the URL forces it back in; a URL picked by hand in "Scopri & crawla" is crawled anyway.
+def _rx(p: str) -> re.Pattern:
+    return re.compile(p, re.I)
+
+
+AUTO_RULES: list[dict] = [
+    {"id": "shop_account", "label": "Carrello, checkout, account e accesso",
+     "params": {"add-to-cart": "aggiunta al carrello", "add_to_cart": "aggiunta al carrello", "wc-ajax": "chiamata tecnica WooCommerce"},
+     "paths": [
+         (_rx(r"/(cart|carrello|basket|warenkorb|panier|shopping-cart)(/|$)"), "carrello"),
+         (_rx(r"/(checkout|cassa|kasse|commande|order-pay)(/|$)"), "pagamento (checkout)"),
+         (_rx(r"/(my-account|mio-account|il-mio-account|account|mon-compte|mein-konto|wishlist|lista-desideri)(/|$)"), "area account"),
+         (_rx(r"/(login|logout|signin|sign-in|signup|sign-up|accedi|registrati|registrazione-utente|register|lost-password|password-dimenticata|reset-password)(/|$)"), "pagina di accesso"),
+     ]},
+    {"id": "theme_demo", "label": "Pagine di esempio del tema",
+     "params": {},
+     "paths": [
+         (_rx(r"(^|/)(layouts?|typography|tipografia|sample-page|pagina-di-esempio|page-templates?|shortcodes?|elements|demos|counters?|"
+              r"[a-z]+-elements?|(?:[a-z]+-)*(?:left|right|no|both|two|without|with)-sidebars?(?:-[a-z0-9-]+)?|full-?width(?:-page)?)(/|$)"),
+          "pagina di esempio del tema"),
+     ]},
+    {"id": "archives", "label": "Archivi (data, categoria, autore, tag) e paginazione",
+     "params": {"paged": "paginazione (?paged=)", "cat": "archivio per categoria", "tag": "archivio per tag", "author": "archivio per autore",
+                "author_name": "archivio per autore"},
+     "paths": [
+         (_rx(r"/page/\d+$|/comment-page-\d+$"), "paginazione"),
+         (_rx(r"(^|/)(19|20)\d{2}(/(0?[1-9]|1[0-2])(/(0?[1-9]|[12]\d|3[01]))?)?$"), "archivio per data"),
+         (_rx(r"/(category|categoria|categorie|categories|kategorie|product-category|categoria-prodotto)/"), "archivio per categoria"),
+         (_rx(r"/(author|autore|autor|auteur)/"), "archivio per autore"),
+         (_rx(r"/(tag|tags|etichetta|etichette|schlagwort|product-tag)/"), "archivio per tag"),
+     ]},
+    {"id": "payment_outcome", "label": "Esiti di pagamento, ordine e donazione",
+     "params": {},
+     "paths": [
+         (_rx(r"/(thank-?you|grazie|order-received|ordine-ricevuto|order-confirmation|conferma-ordine|purchase-confirmation|donor-dashboard|"
+              r"payment-(?:success|successful|failed|failure|cancel(?:l?ed)?|complete[d]?|error|confirm\w*)|"
+              r"pagamento-(?:riuscito|completato|annullato|fallito|confermato|errore)|transaction-(?:failed|success|complete[d]?)|"
+              r"donation-(?:confirmation|failed|history|success|cancel\w*)|donazione-(?:confermata|fallita|completata|annullata|ricevuta)|"
+              r"esito-[a-z0-9-]+)(/|$)"), "esito di pagamento o donazione"),
+     ]},
+    {"id": "helpdesk", "label": "Ticket e help desk interni",
+     "params": {"ticket_id": "ticket di assistenza"},
+     "paths": [
+         (_rx(r"/(single-ticket-view|existing-tickets|my-tickets|submit-ticket|new-ticket|open-ticket|apri-ticket|nuovo-ticket|i-miei-ticket|"
+              r"support-tickets?|[a-z0-9-]*help-?desk[a-z0-9-]*|[a-z0-9-]+-ticket-\d+)(/|$)"), "ticket / help desk interno"),
+     ]},
+    {"id": "technical", "label": "Pagine tecniche (amministrazione, feed, ricerca, anteprime, mappe del sito)",
+     "params": {"action": "azione di servizio (?action=)", "endpoint": "endpoint tecnico (?endpoint=)", "view_in_browser": "newsletter vista nel browser",
+                "mailpoet_page": "pagina di MailPoet (newsletter)", "mailpoet_router": "pagina di MailPoet (newsletter)", "replytocom": "risposta ai commenti",
+                "s": "ricerca interna del sito", "preview": "anteprima di bozza", "preview_id": "anteprima di bozza", "share": "link di condivisione",
+                "print": "versione da stampare", "doing_wp_cron": "processo tecnico WordPress", "unapproved": "commento non approvato",
+                "moderation-hash": "commento non approvato"},
+     "paths": [
+         (_rx(r"/(wp-login\.php|wp-admin|xmlrpc\.php)(/|$)"), "accesso / amministrazione WordPress"),
+         (_rx(r"/(feed|rss|atom)(/|$)|/comments/feed(/|$)"), "feed RSS"),
+         (_rx(r"/(trackback|embed)/?$"), "pagina tecnica WordPress"),
+         (_rx(r"/(print|stampa)(/|$)"), "versione da stampare"),
+         (_rx(r"/(view-in-browser|view_in_browser|mailpoet)(/|$)"), "newsletter vista nel browser"),
+         (_rx(r"(^|/)[a-z0-9_-]*sitemap[a-z0-9_-]*(\.(xml|html?))?$|/(mappa-del-sito|mappa-sito|site-map)$"), "mappa del sito (solo link)"),
+     ]},
 ]
+AUTO_RULE_IDS = {r["id"] for r in AUTO_RULES}
 
 
-def auto_exclusion(url: str) -> str | None:
-    """Why a URL is a service / tracking page excluded by default (None = a normal page)."""
+def auto_off(client: dict | None) -> set[str]:
+    """Automatic rules switched off for this client (migration 0017; missing column = all on)."""
+    return {x for x in ((client or {}).get("auto_exclude_off") or []) if x in AUTO_RULE_IDS}
+
+
+def auto_rule(url: str, off: set[str] | frozenset = frozenset()) -> tuple[str, str] | None:
+    """(rule id, reason) when the URL is a service page / page without content, None for a normal page."""
     try:
         p = urlparse(url)
     except Exception:
         return None
-    for k, _ in parse_qsl(p.query, keep_blank_values=True):
-        reason = SERVICE_PARAMS.get(k.lower())
-        if reason:
-            return reason
-    for rx, reason in SERVICE_PATH:
-        if rx.search(p.path or "/"):
-            return reason
+    path = p.path or "/"
+    keys = [k.lower() for k, _ in parse_qsl(p.query, keep_blank_values=True)]
+    for rule in AUTO_RULES:
+        if rule["id"] in off:
+            continue
+        for k in keys:
+            if k in rule["params"]:
+                return rule["id"], rule["params"][k]
+        for rx, reason in rule["paths"]:
+            if rx.search(path):
+                return rule["id"], reason
     return None
+
+
+def auto_exclusion(url: str, off: set[str] | frozenset = frozenset()) -> str | None:
+    """Why a URL is excluded by default (None = a normal page)."""
+    r = auto_rule(url, off)
+    return r[1] if r else None
 
 
 def forced_by_rules(url: str, include: list[str]) -> bool:
@@ -262,8 +326,8 @@ def forced_by_rules(url: str, include: list[str]) -> bool:
     return any(_pattern_re(p).match(path if p.startswith("/") else url) for p in include or [])
 
 
-def excluded_reason(url: str, include: list[str]) -> str | None:
-    r = auto_exclusion(url)
+def excluded_reason(url: str, include: list[str], off: set[str] | frozenset = frozenset()) -> str | None:
+    r = auto_exclusion(url, off)
     return None if r is None or forced_by_rules(url, include) else r
 
 
@@ -314,6 +378,7 @@ def normalize(url: str, base: str, site: str | None = None) -> str | None:
             scheme, host, port = sp.scheme or scheme, (sp.hostname or host).lower(), f":{sp.port}" if sp.port and sp.port not in (80, 443) else ""
         q = urlencode(sorted((k, v) for k, v in parse_qsl(p.query, keep_blank_values=False) if not TRACKING_PARAM.match(k)), doseq=True)
         path = re.sub(r"/{2,}", "/", p.path or "/")
+        path = re.sub(r"/index\.(php|html?)$", "/", path, flags=re.I)  # /chi-siamo/index.html = /chi-siamo
         if path != "/":
             path = path.rstrip("/") or "/"
         return urlunparse((scheme, host + port, path, "", q, ""))
@@ -377,113 +442,516 @@ def looks_not_found(title: str, md: str, status_code: int | None) -> str | None:
 
 
 # ----------------------------------------------------------------------------- MAP (discovery)
+# Fast and transparent mapping:
+#  1. the site's sitemaps first: robots.txt, sitemap.xml / indexes / .gz, and HTML sitemaps (sitemap.html, page-sitemap.html);
+#  2. internal links only for what the sitemaps do not cover: the home page is read, then only pages that were found by
+#     links and are missing from the sitemaps. Pages listed in a sitemap are not downloaded here (the crawl reads them);
+#  3. URLs normalized before any request (trailing "/", http/https, www, tracking parameters, index.html); redirects are
+#     followed once and remembered, the alias is never queued again: every page is read at most once;
+#  4. automatic exclusions (AUTO_RULES) and the client's exclude rules are applied while mapping: those URLs are never
+#     requested and their links never followed (they are listed with the reason, counts per rule);
+#  5. runs in the background: live progress (GET /map/status), stop (POST /map/stop), a time limit (MAP_MAX_SECONDS,
+#     default 180 s) after which it pauses with a clear message and can go on (POST /map/continue).
+#  Requests respect the client's "Richieste al secondo" (wa_clients.crawl_rps). State is in memory (a restart of the
+#  service loses an unfinished mapping: the dashboard says so and it can be started again).
+MAP_MAX_SECONDS = max(30, int(env("MAP_MAX_SECONDS") or "180"))
+MAP_CONCURRENCY = 6
+MAP_LIST_EXCLUDED = 1000          # excluded URLs listed one by one (counts per rule are always exact)
+MAP_MAX_SITEMAPS = 300
+MAP_KEEP = 3600                   # seconds a finished mapping stays available to the dashboard
+SITEMAP_XML = ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")
+SITEMAP_HTML = ("/sitemap.html", "/sitemap/", "/mappa-del-sito/", "/mappa-sito/", "/site-map/")
+SITEMAP_FILE = re.compile(r"sitemap[^/]*\.(xml|html?)(\.gz)?$|\.xml(\.gz)?$", re.I)
+
+
 class MapReq(BaseModel):
     client_id: str
     url: str
 
 
-async def fetch_sitemap_urls(root: str, client: httpx.AsyncClient) -> set[str]:
-    found: set[str] = set()
-    candidates = [urljoin(root, "/sitemap.xml"), urljoin(root, "/sitemap_index.xml"), urljoin(root, "/sitemap-index.xml"), urljoin(root, "/wp-sitemap.xml")]
+class MapCtlReq(BaseModel):
+    client_id: str
+
+
+def _local(tag: Any) -> str:
+    return str(tag).rsplit("}", 1)[-1].lower()
+
+
+def parse_sitemap(url: str, r: httpx.Response) -> tuple[list[str], list[str]] | None:
+    """(child sitemaps, page URLs) of an XML sitemap / sitemap index (also .gz, any namespace) or of an HTML sitemap
+    page; None when the answer is not a sitemap."""
+    body = r.content or b""
+    if url.lower().endswith(".gz") or body[:2] == b"\x1f\x8b":
+        try:
+            body = gzip.decompress(body)
+        except Exception:
+            return None
+    head = body[:3000].lower()
+    ctype = r.headers.get("content-type", "").lower()
+    if b"<urlset" in head or b"<sitemapindex" in head:
+        try:
+            tree = ET.fromstring(body)
+        except Exception:
+            return None
+        subs, pages = [], []
+        for el in tree.iter():
+            kind = _local(el.tag)
+            if kind in ("sitemap", "url"):
+                loc = next((c.text.strip() for c in el if _local(c.tag) == "loc" and c.text and c.text.strip()), None)
+                if loc:
+                    (subs if kind == "sitemap" else pages).append(loc)
+        return subs, pages
+    if "html" in ctype or b"<html" in head or b"<!doctype html" in head:
+        try:
+            from bs4 import BeautifulSoup
+
+            soup = BeautifulSoup(body.decode(r.encoding or "utf-8", errors="replace"), "html.parser")
+        except Exception:
+            return None
+        subs, pages = [], []
+        for a in soup.find_all("a", href=True):
+            href = urljoin(str(r.url), a["href"].strip())
+            (subs if SITEMAP_FILE.search(urlparse(href).path) else pages).append(href)
+        return subs, pages
+    return None
+
+
+async def sitemap_candidates(root: str, c: httpx.AsyncClient, throttle: "Throttle | None" = None) -> list[str]:
+    """Sitemaps declared in robots.txt + the usual XML locations (HTML ones are tried only when these give nothing)."""
+    out: list[str] = []
     try:
-        r = await client.get(urljoin(root, "/robots.txt"))
+        if throttle:
+            await throttle.wait()
+        r = await c.get(urljoin(root, "/robots.txt"))
         if r.status_code == 200:
-            candidates += [l.split(":", 1)[1].strip() for l in r.text.splitlines() if l.lower().startswith("sitemap:")]
+            out += [l.split(":", 1)[1].strip() for l in r.text.splitlines() if l.lower().startswith("sitemap:")]
     except Exception:
         pass
-    seen: set[str] = set()
+    out += [urljoin(root, p) for p in SITEMAP_XML]
+    return list(dict.fromkeys(u for u in out if u.startswith("http") and same_site(u, root)))
 
-    async def parse(sm: str, depth: int = 0):
-        if sm in seen or depth > 3 or len(found) > MAP_MAX_PAGES:
-            return
-        seen.add(sm)
+
+async def read_sitemap(url: str, root: str, c: httpx.AsyncClient, throttle: "Throttle | None" = None) -> tuple[list[str], list[str], int] | None:
+    """(child sitemaps, normalized page URLs, how many listed URLs end with "/" minus how many do not)."""
+    try:
+        if throttle:
+            await throttle.wait()
+        r = await c.get(url)
+    except Exception:
+        return None
+    if r.status_code != 200:
+        return None
+    parsed = parse_sitemap(url, r)
+    if not parsed:
+        return None
+    subs, pages = parsed
+    subs = [s for s in subs if s.startswith("http") and same_site(s, root)]
+    paths = [urlparse(p).path for p in pages]
+    slash = sum(1 if x.endswith("/") else -1 for x in paths if x not in ("", "/") and "." not in x.rsplit("/", 1)[-1])
+    pages = [n for p in pages if (n := normalize(p, url, site=root)) and same_site(n, root)]
+    return subs, pages, slash
+
+
+async def fetch_sitemap_urls(root: str, c: httpx.AsyncClient) -> set[str]:
+    """Every page URL listed in the site's sitemaps (re-crawl seeds)."""
+    found: set[str] = set()
+    queue = await sitemap_candidates(root, c)
+    seen: set[str] = set(queue)
+    html_tried = False
+    while queue and len(seen) <= MAP_MAX_SITEMAPS and len(found) < MAP_MAX_PAGES:
+        batch, queue = queue[:4], queue[4:]
+        for res in await asyncio.gather(*(read_sitemap(u, root, c) for u in batch)):
+            if not res:
+                continue
+            subs, pages, _ = res
+            found.update(pages)
+            for s in subs:
+                if s not in seen:
+                    seen.add(s)
+                    queue.append(s)
+        if not queue and not found and not html_tried:
+            html_tried = True
+            queue = [u for u in (urljoin(root, p) for p in SITEMAP_HTML) if u not in seen]
+            seen.update(queue)
+    return found
+
+
+def _fmt_s(s: float) -> str:
+    s = int(round(s))
+    return f"{s // 60} min {s % 60:02d} s" if s >= 60 else f"{s} s"
+
+
+class MapRun:
+    """One mapping of one client, kept in memory: progress, partial results and what is left to explore."""
+
+    def __init__(self, client: dict, start_url: str, owner: str | None) -> None:
+        self.id = os.urandom(8).hex()
+        self.client_id: str = client["id"]
+        self.owner = owner
+        self.start_url = (start_url or client.get("domain") or "").strip()
+        self.inc, self.exc = client_rules(client)
+        self.off = auto_off(client)
+        self.prev_status = client.get("status") if client.get("status") not in (None, "mapping") else "new"
+        self.throttle = Throttle(client.get("crawl_rps"))
+        self.root: str | None = None
+        self.status = "running"          # running | done | stopped | time_limit | error
+        self.phase = "start"             # start | sitemap | links | done
+        self.message: str | None = None
+        self.error: str | None = None
+        self.found: dict[str, str] = {}  # url → home | sitemap | link
+        self.excluded: dict[str, tuple[str, str]] = {}  # url → (rule id, reason), first MAP_LIST_EXCLUDED
+        self.excluded_seen: set[str] = set()
+        self.rule_counts: Counter[str] = Counter()
+        self.home_links: list[str] = []
+        self.sm_queue: list[str] = []
+        self.sm_seen: set[str] = set()
+        self.sm_started = self.sm_done = self.sm_html_tried = False
+        self.sm_read = 0
+        self.queue: deque[str] = deque()  # pages to read for their links (not covered by the sitemaps)
+        self.seen: set[str] = set()       # queued, read or known alias: never queued twice
+        self.read: set[str] = set()
+        self.redirects: dict[str, str] = {}
+        self.visited = self.broken = self.failed = 0
+        self.capped = False
+        self.slash = False                # the site's URLs end with "/" (WordPress): request them in that form
+        self.slash_votes = 0
+        self.stop = False
+        self.elapsed_before = 0.0
+        self.t0 = time.monotonic()
+        self.deadline = self.t0 + MAP_MAX_SECONDS
+        self.finished_at = 0.0
+
+    # ------------------------------------------------------------------ state
+    def elapsed(self) -> float:
+        return self.elapsed_before + (time.monotonic() - self.t0 if self.status == "running" else 0.0)
+
+    def halted(self) -> bool:
+        return self.stop or time.monotonic() >= self.deadline
+
+    def pending(self) -> int:
+        return len(self.queue) + len(self.sm_queue) + (0 if self.sm_done else len(self.home_links))
+
+    def add(self, u: str | None, source: str) -> bool:
+        """A URL found in a sitemap or a link. Excluded ones are recorded (not requested); pages found by links and not
+        in the sitemaps are queued to be read for their links. True when the URL is a page of the result."""
+        if not u or not self.root or not same_site(u, self.root):
+            return False
+        if u in self.found:
+            return True
+        if u in self.excluded_seen or u in self.redirects:
+            return False
+        rule = None if forced_by_rules(u, self.inc) else auto_rule(u, self.off)
+        if rule:
+            self.excluded_seen.add(u)
+            self.rule_counts[rule[0]] += 1
+            if len(self.excluded) < MAP_LIST_EXCLUDED:
+                self.excluded[u] = rule
+            return False
+        if len(self.found) >= MAP_MAX_PAGES:
+            self.capped = True
+            return False
+        self.found[u] = source
+        if source == "link" and u not in self.seen:
+            self.seen.add(u)
+            if allowed_by_rules(u, self.inc, self.exc):  # the client's own exclude rules: listed, never read
+                self.queue.append(u)
+        return True
+
+    def snapshot(self, full: bool = False) -> dict:
+        src = Counter(self.found.values())
+        out = {
+            "id": self.id, "status": self.status, "phase": self.phase, "root": self.root, "message": self.message, "error": self.error,
+            "found": len(self.found), "from_sitemap": src["sitemap"], "from_links": src["link"] + src["home"],
+            "queued": self.pending(), "visited": self.visited, "sitemaps": self.sm_read, "excluded": len(self.excluded_seen),
+            "rule_counts": dict(self.rule_counts), "redirects": len(self.redirects), "broken": self.broken,
+            "elapsed": round(self.elapsed(), 1), "limit": MAP_MAX_SECONDS, "rps": round(1 / self.throttle.interval, 2),
+            "capped": self.capped, "max_pages": MAP_MAX_PAGES,
+        }
+        if full:
+            urls = sorted(self.found)
+            out.update({
+                "urls": urls + sorted(self.excluded), "count": len(urls),
+                "auto_excluded": {u: r[1] for u, r in self.excluded.items()},
+                "auto_rule": {u: r[0] for u, r in self.excluded.items()},
+                "rule_excluded": sum(1 for u in urls if not allowed_by_rules(u, self.inc, self.exc)),
+            })
+        return out
+
+    def finish_message(self) -> str:
+        n, q = len(self.found), self.pending()
+        src = Counter(self.found.values())
+        ex = len(self.excluded_seen)
+        tail = f" {ex} indirizzi esclusi dalle regole automatiche." if ex else ""
+        if self.capped:
+            tail += f" Raggiunto il limite di {MAP_MAX_PAGES} pagine."
+        if self.status == "time_limit":
+            return (f"Tempo massimo raggiunto ({_fmt_s(MAP_MAX_SECONDS)}): trovate {n} pagine, {q} ancora da esplorare. "
+                    f"Puoi continuare il mapping oppure indicizzare le pagine trovate finora.{tail}")
+        if self.status == "stopped":
+            more = f", {q} ancora da esplorare" if q else ""
+            return f"Mapping interrotto: trovate {n} pagine{more}. Puoi indicizzare quelle trovate o continuare.{tail}"
+        return (f"Mapping completato in {_fmt_s(self.elapsed())}: {n} pagine ({src['sitemap']} dalle sitemap, "
+                f"{src['link'] + src['home']} dai link interni, {self.visited} pagine lette).{tail}")
+
+    # ------------------------------------------------------------------ steps
+    async def home(self, c: httpx.AsyncClient) -> None:
+        """Resolves the real root (after redirects) and reads the home page once (its links are used after the sitemaps)."""
+        start = self.start_url if self.start_url.startswith("http") else f"https://{self.start_url}"
+        root, r, ok = start, None, False
+        await self.throttle.wait()
         try:
-            r = await client.get(sm)
-            if r.status_code != 200 or "xml" not in r.headers.get("content-type", "") and not r.text.lstrip().startswith("<?xml"):
-                return
-            tree = ET.fromstring(r.content)
-        except Exception:
+            r = await c.get(start)
+            self.visited += 1
+            if same_site(str(r.url), start):  # http → https, site.it → www.site.it
+                fu = urlparse(str(r.url))
+                root = f"{fu.scheme}://{fu.netloc}/"
+            ok = r.status_code == 200 and "html" in r.headers.get("content-type", "")
+        except Exception as e:  # noqa: BLE001
+            log.info("map home not readable %s: %s", start, e)
+        fu = urlparse(root)
+        self.root = root = f"{fu.scheme}://{fu.netloc}/"
+        home = normalize(root, root, site=root) or root
+        start_n = normalize(start, start, site=root)
+        final = normalize(str(r.url), root, site=root) if r is not None else None
+        if start_n and final and start_n != final:
+            self.redirects[start_n] = final
+        self.found[home] = "home"
+        self.seen.add(home)
+        if final and same_site(final, root):
+            self.seen.add(final)
+            self.read.add(final)
+            if final != home:
+                self.found[final] = "link"  # the start URL was an inner page
+        if ok and r is not None:
+            self.home_links = sorted(page_links(r.text, str(r.url), root))
+        if home not in self.read:
+            self.queue.append(home)  # read after the sitemaps, like any page found by a link
+
+    async def sitemaps(self, c: httpx.AsyncClient) -> None:
+        self.phase = "sitemap"
+        if not self.sm_started:
+            self.sm_started = True
+            self.sm_queue = await sitemap_candidates(self.root, c, self.throttle)
+            self.sm_seen.update(self.sm_queue)
+        while self.sm_queue and not self.halted():
+            batch, self.sm_queue = self.sm_queue[:4], self.sm_queue[4:]
+            for res in await asyncio.gather(*(read_sitemap(u, self.root, c, self.throttle) for u in batch)):
+                if not res:
+                    continue
+                self.sm_read += 1
+                subs, pages, slash = res
+                self.slash_votes += slash
+                for p in pages:
+                    self.add(p, "sitemap")
+                for s in subs:
+                    if s not in self.sm_seen and len(self.sm_seen) < MAP_MAX_SITEMAPS:
+                        self.sm_seen.add(s)
+                        self.sm_queue.append(s)
+            if not self.sm_queue and not self.sm_html_tried and not any(v == "sitemap" for v in self.found.values()):
+                self.sm_html_tried = True  # no XML sitemap: look for an HTML site map page
+                self.sm_queue = [u for u in (urljoin(self.root, p) for p in SITEMAP_HTML) if u not in self.sm_seen]
+                self.sm_seen.update(self.sm_queue)
+        if not self.sm_queue:
+            self.sm_done = True
+            self.slash = self.slash_votes > 0
+            for link in self.home_links:  # now that the sitemaps are known: only what they do not cover gets read
+                self.add(link, "link")
+            self.home_links = []
+
+    async def visit(self, c: httpx.AsyncClient, u: str) -> None:
+        if u in self.read:
             return
-        ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
-        for loc in tree.findall(".//s:sitemap/s:loc", ns):
-            await parse(loc.text.strip(), depth + 1)
-        for loc in tree.findall(".//s:url/s:loc", ns):
-            u = normalize(loc.text or "", root, site=root)
-            if u and same_site(u, root):
-                found.add(u)
+        self.read.add(u)
+        rq = self.request_url(u)
+        await self.throttle.wait()
+        try:
+            r = await c.get(rq)
+        except Exception:  # noqa: BLE001
+            self.failed += 1
+            return
+        self.visited += 1
+        fp, rp = urlparse(str(r.url)).path, urlparse(rq).path
+        if r.history and fp != rp and fp.rstrip("/") == rp.rstrip("/"):
+            self.slash = fp.endswith("/")  # learn the site's form (with or without final "/"): no redirect next time
+        final = normalize(str(r.url), str(r.url), site=self.root) or u
+        if final != u:  # redirect: followed once, the alias leaves the result and is never queued again
+            self.redirects[u] = final
+            source = self.found.pop(u, "link")
+            if not same_site(final, self.root) or final in self.read:
+                return
+            self.read.add(final)
+            self.seen.add(final)
+            if final not in self.found and not self.add(final, source):
+                return
+        if r.status_code in (404, 410):
+            self.found.pop(final, None)
+            self.broken += 1
+            return
+        if r.status_code != 200 or "html" not in r.headers.get("content-type", ""):
+            return
+        for link in page_links(r.text, str(r.url), self.root):
+            self.add(link, "link")
 
-    for c in candidates:
-        await parse(c)
-    return found
+    def request_url(self, u: str) -> str:
+        """The form the site answers without redirect: URLs are kept without the final "/", requested with it when
+        the site wants it (learned from the first such redirect)."""
+        p = urlparse(u)
+        if not self.slash or p.path in ("", "/") or p.path.endswith("/") or "." in p.path.rsplit("/", 1)[-1]:
+            return u
+        return urlunparse(p._replace(path=p.path + "/"))
+
+    async def links(self, c: httpx.AsyncClient) -> None:
+        self.phase = "links"
+        while self.queue and not self.halted():
+            batch = [self.queue.popleft() for _ in range(min(MAP_CONCURRENCY, len(self.queue)))]
+            await asyncio.gather(*(self.visit(c, u) for u in batch))
+
+    async def run(self) -> None:
+        """One segment of work, until done, stopped or the time limit."""
+        self.status, self.message, self.stop = "running", None, False
+        self.t0 = time.monotonic()
+        self.deadline = self.t0 + MAP_MAX_SECONDS
+        with contextlib.suppress(Exception):
+            await sb("PATCH", "wa_clients", params={"id": f"eq.{self.client_id}"}, json={"status": "mapping"})
+        try:
+            async with httpx.AsyncClient(timeout=20, follow_redirects=True, max_redirects=5,
+                                         headers={"User-Agent": BROWSER_UA, "Accept-Language": "it,en;q=0.8"}) as c:
+                if self.root is None:
+                    await self.home(c)
+                if not self.sm_done and not self.halted():
+                    await self.sitemaps(c)
+                if self.sm_done and not self.halted():
+                    await self.links(c)
+            if not self.pending():
+                status, self.phase = "done", "done"
+            else:
+                status = "stopped" if self.stop else "time_limit"
+        except Exception as e:  # noqa: BLE001
+            log.exception("map FAILED client=%s", self.client_id)
+            status, self.error = "error", (str(e) or type(e).__name__)[:300]
+        self.elapsed_before += time.monotonic() - self.t0
+        self.status = status
+        self.message = self.error or self.finish_message()
+        self.finished_at = time.monotonic()
+        log.info("map %s client=%s root=%s found=%d sitemap=%d visited=%d excluded=%d queued=%d in %.1fs", status.upper(), self.client_id,
+                 self.root, len(self.found), sum(1 for v in self.found.values() if v == "sitemap"), self.visited, len(self.excluded_seen),
+                 self.pending(), self.elapsed_before)
+        with contextlib.suppress(Exception):
+            await sb("PATCH", "wa_clients", params={"id": f"eq.{self.client_id}"}, json={"status": self.prev_status})
 
 
-async def discover_links(root: str, client: httpx.AsyncClient, seed: set[str]) -> set[str]:
-    """BFS over internal links (HTML only, HEAD-less). Stops at MAP_MAX_PAGES."""
-    from bs4 import BeautifulSoup
-
-    found: set[str] = set(seed)
-    queue: list[str] = [normalize(root, root, site=root) or root] + [u for u in seed][:500]
-    visited: set[str] = set()
-    sem = asyncio.Semaphore(8)
-
-    async def visit(u: str):
-        async with sem:
-            try:
-                r = await client.get(u, follow_redirects=True)
-                if r.status_code != 200 or "text/html" not in r.headers.get("content-type", ""):
-                    return []
-                soup = BeautifulSoup(r.text, "html.parser")
-                out = []
-                for a in soup.find_all("a", href=True):
-                    n = normalize(a["href"], str(r.url), site=root)
-                    if n and same_site(n, root):
-                        out.append(n)
-                return out
-            except Exception:
-                return []
-
-    while queue and len(found) < MAP_MAX_PAGES:
-        batch, queue = queue[:32], queue[32:]
-        batch = [u for u in batch if u not in visited]
-        visited.update(batch)
-        results = await asyncio.gather(*(visit(u) for u in batch))
-        for links in results:
-            for l in links:
-                if l not in found:
-                    found.add(l)
-                    if not auto_exclusion(l):  # listed (and flagged) but never visited: no ?action=… requests
-                        queue.append(l)
-    return found
+_map_runs: dict[str, MapRun] = {}
+_auth_cache: dict[str, tuple[float, dict]] = {}
+_access_ok: dict[tuple[str, str], float] = {}
 
 
-async def map_urls(root: str) -> tuple[str, list[str]]:
-    """Discovers every URL of a site (sitemap + internal links). Returns (resolved root, sorted URLs)."""
-    root, sitemap = await sitemap_seeds(root)
-    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "WISI-Assistant-Crawler/1.0"}) as c:
-        urls = await discover_links(root, c, set(sitemap))
-    return root, sorted(urls)
+async def require_auth_cached(authorization: str = Header(default="")):
+    """Same as require_auth, remembered for 60 s: the dashboard polls the mapping progress every second or two."""
+    token = authorization.replace("Bearer ", "").strip()
+    hit = _auth_cache.get(token)
+    if hit and hit[0] > time.monotonic():
+        return hit[1]
+    res = await require_auth(authorization)
+    if len(_auth_cache) > 500:
+        _auth_cache.clear()
+    _auth_cache[token] = (time.monotonic() + 60, res)
+    return res
 
 
-def client_rules(client: dict) -> tuple[list[str], list[str]]:
-    return client.get("include_patterns") or [], client.get("exclude_patterns") or []
+async def check_access_cached(auth: dict, client_id: str) -> None:
+    if auth.get("service"):
+        return
+    k = (auth["id"], client_id)
+    if _access_ok.get(k, 0) > time.monotonic():
+        return
+    await check_client_access(auth, client_id)
+    if len(_access_ok) > 2000:
+        _access_ok.clear()
+    _access_ok[k] = time.monotonic() + 300
+
+
+def _gc_maps() -> None:
+    t = time.monotonic()
+    for cid, run in list(_map_runs.items()):
+        if run.status != "running" and run.finished_at and t - run.finished_at > MAP_KEEP:
+            _map_runs.pop(cid, None)
+
+
+def _map_run(client_id: str) -> MapRun:
+    run = _map_runs.get(client_id)
+    if not run:
+        raise HTTPException(404, "Nessun mapping in corso per questo cliente (il servizio potrebbe essere stato riavviato): avvialo di nuovo")
+    return run
+
+
+@app.post("/map/start")
+async def map_start(req: MapReq, auth=Depends(require_auth_cached)):
+    """Starts a mapping in the background (or returns the one already running for this client)."""
+    await check_access_cached(auth, req.client_id)
+    _gc_maps()
+    run = _map_runs.get(req.client_id)
+    if run and run.status == "running":
+        return run.snapshot()
+    client = await get_client(req.client_id)
+    run = MapRun(client, req.url, auth.get("id"))
+    if not run.start_url:
+        raise HTTPException(400, "Indirizzo del sito mancante")
+    _map_runs[req.client_id] = run
+    log.info("map START client=%s url=%s rps=%.2f limit=%ds", req.client_id, run.start_url, 1 / run.throttle.interval, MAP_MAX_SECONDS)
+    spawn(run.run())
+    return run.snapshot()
+
+
+@app.get("/map/status")
+async def map_status(client_id: str, auth=Depends(require_auth_cached)):
+    """Live progress; when the mapping is not running any more, also the URLs found."""
+    await check_access_cached(auth, client_id)
+    run = _map_runs.get(client_id)
+    if not run:
+        return {"status": "none"}
+    return run.snapshot(full=run.status != "running")
+
+
+@app.post("/map/stop")
+async def map_stop(req: MapCtlReq, auth=Depends(require_auth_cached)):
+    await check_access_cached(auth, req.client_id)
+    run = _map_run(req.client_id)
+    if run.status == "running":
+        run.stop = True  # the current requests finish, then the mapping stops (a second or two)
+    elif run.status == "time_limit":
+        run.status = "stopped"
+        run.message = run.finish_message()
+    return run.snapshot()
+
+
+@app.post("/map/continue")
+async def map_continue(req: MapCtlReq, auth=Depends(require_auth_cached)):
+    """Goes on from where a stopped / timed-out mapping left off, for another MAP_MAX_SECONDS."""
+    await check_access_cached(auth, req.client_id)
+    run = _map_run(req.client_id)
+    if run.status == "running":
+        return run.snapshot()
+    if run.status not in ("time_limit", "stopped") or not run.pending():
+        raise HTTPException(409, "Non c'è nulla da continuare: avvia un nuovo mapping")
+    log.info("map CONTINUE client=%s queued=%d", req.client_id, run.pending())
+    run.status = "running"
+    spawn(run.run())
+    return run.snapshot()
 
 
 @app.post("/map")
 async def map_site(req: MapReq, auth=Depends(require_auth)):
+    """Older dashboards: the same mapping, waiting for the result (stops at the time limit)."""
     await check_client_access(auth, req.client_id)
     client = await get_client(req.client_id)
-    await sb("PATCH", "wa_clients", params={"id": f"eq.{req.client_id}"}, json={"status": "mapping"})
-    try:
-        _, urls = await map_urls(req.url)
-        # All URLs are returned; the dashboard shows which ones are excluded by the saved rules
-        # (so the admin can see what is being filtered and adjust the rules).
-        inc, exc = client_rules(client)
-        auto = {u: r for u in urls if (r := excluded_reason(u, inc))}
-        return {"urls": urls, "count": len(urls), "excluded": sum(1 for u in urls if not allowed_by_rules(u, inc, exc)),
-                "auto_excluded": auto}
-    finally:
-        prev = client["status"] if client["status"] != "mapping" else "new"
-        await sb("PATCH", "wa_clients", params={"id": f"eq.{req.client_id}"}, json={"status": prev})
+    run = MapRun(client, req.url, auth.get("id"))
+    _map_runs[req.client_id] = run
+    await run.run()
+    return run.snapshot(full=True)
+
+
+def client_rules(client: dict) -> tuple[list[str], list[str]]:
+    return client.get("include_patterns") or [], client.get("exclude_patterns") or []
 
 
 # ----------------------------------------------------------------------------- CRAWL
@@ -702,6 +1170,7 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
     reasons: Counter[str] = Counter(plan.get("reasons") or {})
     st = {"done": int(plan.get("done") or 0), "errors": int(plan.get("errors") or 0), "url": None, "last": 0.0}
     inc, exc = client_rules(client)
+    off = auto_off(client)
     root = plan.get("root")
     t_run, elapsed0 = time.monotonic(), float(plan.get("elapsed") or 0)
 
@@ -810,7 +1279,7 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
             unlinked.discard(link)
             if link in queued or len(queue) >= MAP_MAX_PAGES:
                 continue
-            if not allowed_by_rules(link, inc, exc) or excluded_reason(link, inc):
+            if not allowed_by_rules(link, inc, exc) or excluded_reason(link, inc, off):
                 continue
             queue.append(link)
             queued.add(link)
@@ -1084,9 +1553,9 @@ def recrawl_due(c: dict, at: datetime) -> bool:
 async def sitemap_seeds(domain: str) -> tuple[str, list[str]]:
     """Resolves the site's real root (scheme + host after redirects) and reads its sitemaps (a handful of requests)."""
     root = domain if domain.startswith("http") else f"https://{domain}"
-    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "WISI-Assistant-Crawler/1.0"}) as c:
+    async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": BROWSER_UA, "Accept-Language": "it,en;q=0.8"}) as c:
         try:
-            r0 = await c.get(root, follow_redirects=True)
+            r0 = await c.get(root)
             if same_site(str(r0.url), root):
                 fu = urlparse(str(r0.url))
                 root = f"{fu.scheme}://{fu.netloc}/"
@@ -1120,17 +1589,18 @@ async def recrawl_client(cid: str, trigger: str = "scheduled") -> dict:
         log.info("recrawl START client=%s (%s) job=%s trigger=%s domain=%s", cid, client.get("name"), job["id"], trigger, client.get("domain"))
         try:
             inc, exc = client_rules(client)
+            off = auto_off(client)
             root, sitemap = await sitemap_seeds(client["domain"])
-            sitemap_ok = [u for u in sitemap if allowed_by_rules(u, inc, exc) and not excluded_reason(u, inc)]
+            sitemap_ok = [u for u in sitemap if allowed_by_rules(u, inc, exc) and not excluded_reason(u, inc, off)]
             pages = await sb_all("wa_pages", {"client_id": f"eq.{cid}", "kind": "eq.page", "select": "id,url,status,enabled"})
             for p in pages:  # service pages indexed in the past: switched off with the reason, nothing deleted
-                reason = p["url"].startswith("http") and p.get("enabled") and excluded_reason(p["url"], inc)
+                reason = p["url"].startswith("http") and p.get("enabled") and excluded_reason(p["url"], inc, off)
                 if reason:
                     await sb("PATCH", "wa_pages", params={"id": f"eq.{p['id']}"}, json={"enabled": False, "status": "excluded", "error": f"Esclusa automaticamente: {reason}"})
-            known = [p for p in pages if p["url"].startswith("http") and allowed_by_rules(p["url"], inc, exc) and not excluded_reason(p["url"], inc)]
+            known = [p for p in pages if p["url"].startswith("http") and allowed_by_rules(p["url"], inc, exc) and not excluded_reason(p["url"], inc, off)]
             live_known = [p["url"] for p in known if p.get("status") in ("ok", "pending", "empty", "failed")]
             home = normalize(root, root, site=root) or root
-            home_allowed = allowed_by_rules(home, inc, exc) and not excluded_reason(home, inc)
+            home_allowed = allowed_by_rules(home, inc, exc) and not excluded_reason(home, inc, off)
             seeds = list(dict.fromkeys([home, *sitemap_ok, *live_known]))
             unlinked = set(live_known) - set(sitemap_ok) - {home}
             plan = new_plan(trigger, seeds, prev_status=client.get("status") or "new", discover=True, root=root, unlinked=unlinked,

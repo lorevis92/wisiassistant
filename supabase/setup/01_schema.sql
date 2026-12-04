@@ -1,7 +1,7 @@
 -- =====================================================================================================================
 -- Sardesk — SCHEMA COMPLETO per un progetto Supabase VUOTO (generato da scripts/build-schema.mjs, non modificare a mano)
 --
--- Contiene, nell'ordine, le migrazioni 0001 → 0016 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
+-- Contiene, nell'ordine, le migrazioni 0001 → 0017 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
 -- pg_net), tabelle wa_, funzioni, trigger, policy RLS, realtime, bucket di storage wa-documents (privato) e wa-avatars
 -- (pubblico) con le loro policy, impostazioni iniziali in wa_settings (iscrizione libera spenta, Inbox e Lead spenti) e
 -- il job pg_cron senza segreti wa_ratelimit_cleanup.
@@ -2222,6 +2222,22 @@ create policy wa_clients_select on public.wa_clients for select to authenticated
   using (public.wa_is_org_admin(org_id) or public.wa_can_access_client(id));
 
 -- =====================================================================================================================
+-- >>> 0017_map_rules.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0017: ESCLUSIONI AUTOMATICHE DEL MAPPING, ATTIVABILI PER CLIENTE. Idempotente, non tocca dati né permessi.
+--
+-- Il crawler esclude già durante il mapping (e nel crawl / re-crawl) le pagine di servizio e senza contenuto, divise in
+-- regole: shop_account, theme_demo, archives, payment_outcome, helpdesk, technical (crawler/main.py → AUTO_RULES).
+-- In "Regole include/exclude" ogni regola si può disattivare: qui si salvano quelle spente. Vuoto = tutte attive.
+-- =====================================================================================================================
+
+alter table public.wa_clients add column if not exists auto_exclude_off text[] not null default '{}';
+
+comment on column public.wa_clients.auto_exclude_off is
+  'Esclusioni automatiche del crawler disattivate per questo cliente (id delle regole, es. theme_demo). Vuoto = tutte attive.';
+
+-- =====================================================================================================================
 -- >>> verifica finale
 -- =====================================================================================================================
 do $$
@@ -2236,7 +2252,7 @@ begin
   if (select count(*) from storage.buckets where id in ('wa-documents', 'wa-avatars')) < 2 then
     raise exception 'Sardesk: bucket di storage mancanti';
   end if;
-  raise notice 'Sardesk: schema completo (fino a 0016_client_insert_returning.sql).';
+  raise notice 'Sardesk: schema completo (fino a 0017_map_rules.sql).';
 end $$;
 
 notify pgrst, 'reload schema';

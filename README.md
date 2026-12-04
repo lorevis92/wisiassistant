@@ -55,11 +55,8 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
 
 ## Crawler: robustezza (migrazione 0010)
 
-- **Pagine di servizio escluse in automatico** (mappatura, crawl, re-crawl): parametri `action=`, `endpoint=`,
-  `view_in_browser`, `mailpoet_page`, `replytocom`, `s=` (ricerca), `preview`, `share`, `print`, e percorsi di accesso,
-  carrello, checkout, account, feed, `wp-login`, `wp-admin`, `xmlrpc`. In *Scopri & crawla* compaiono come "Pagina di
-  servizio" con il motivo; per includerne una si seleziona a mano, per i re-crawl si aggiunge una regola *Includi*.
-  Quelle già indicizzate in passato vengono disattivate (non cancellate) al primo re-crawl.
+- **Pagine di servizio escluse in automatico** (mappatura, crawl, re-crawl): vedi *Mapping veloce* qui sotto per le
+  regole. Quelle già indicizzate in passato vengono disattivate (non cancellate) al primo re-crawl.
 - **Apertura di accordion/schede sicura**: solo `<details>`, pulsanti con `aria-expanded` e schede che non sono link,
   con clic sui link e invio dei form bloccati durante l'apertura; lettura dopo il caricamento completo. Se la pagina
   "naviga" mentre viene letta, si riprova senza aprire nulla.
@@ -70,6 +67,26 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   pagina mostra "Ultimo tentativo fallito" con il motivo (`last_error`, `last_failed_at`). Un job in cui la maggior
   parte delle pagine fallisce finisce in errore, non "completato".
 - Pagine indicizzate: filtro per stato (OK, con errore, escluse, vuote) e "Riprova tutte quelle in errore".
+
+## Mapping veloce e trasparente (migrazione 0017)
+
+- **Prima le sitemap**: robots.txt, `sitemap.xml`, indici, `.gz` e sitemap HTML (`sitemap.html`, `page-sitemap.html`,
+  `/mappa-del-sito/`). Le pagine elencate nelle sitemap non vengono scaricate durante il mapping; i link interni si
+  seguono solo per le pagine che le sitemap non elencano (partendo dalla home).
+- **Ogni pagina una volta sola**: indirizzi normalizzati prima della richiesta (slash finale, http/https, www, parametri
+  di tracciamento, `index.html`); i reindirizzamenti si seguono una volta e l'alias non torna in coda. Il crawler impara
+  se il sito usa lo slash finale e richiede subito la forma giusta.
+- **Esclusioni automatiche durante il mapping** (le pagine non vengono nemmeno richieste), in sei regole visibili e
+  disattivabili in *Regole include/exclude* (`wa_clients.auto_exclude_off`): carrello/checkout/account/accesso; pagine di
+  esempio del tema (layouts, typography, left/right/no-sidebar…); archivi per data, categoria, autore, tag e paginazione;
+  esiti di pagamento/ordine/donazione; ticket e help desk interni; pagine tecniche (admin, feed, ricerca, anteprime, mappe
+  del sito). Le regole stanno in `crawler/main.py` (`AUTO_RULES`) e le etichette in `src/lib/crawlRules.js`.
+- **In tempo reale** nella scheda Crawling: pagine trovate (dalle sitemap / dai link), in coda, escluse per regola, tempo
+  trascorso, pulsante *Interrompi mapping*. Rispetta "Richieste al secondo" del cliente.
+- **Limite di tempo** `MAP_MAX_SECONDS` (default 180 s): poi il mapping va in pausa con un messaggio chiaro; si può
+  continuare da dove era rimasto o indicizzare le pagine trovate. Endpoint: `POST /map/start`, `GET /map/status`,
+  `POST /map/stop`, `POST /map/continue` (`POST /map` resta per compatibilità). Lo stato è in memoria: un riavvio del
+  crawler fa perdere un mapping non finito, che si rilancia.
 
 ## Ricrawl incrementale per siti grandi (migrazione 0015)
 
