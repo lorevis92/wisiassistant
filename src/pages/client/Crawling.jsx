@@ -293,7 +293,7 @@ function Discover({ client, reload, setToast }) {
           )}
 
           <div className="table-wrap" style={{ maxHeight: 440 }}>
-            <table className="table">
+            <table className="table stack">
               <thead><tr><th style={{ width: 30 }}></th><th>URL</th><th style={{ width: 210 }}>Stato</th></tr></thead>
               <tbody>
                 {visible.slice(0, 2000).map((u) => {
@@ -301,8 +301,8 @@ function Discover({ client, reload, setToast }) {
                   return (
                     <tr key={u} style={{ opacity: ex || (svc && !selected.has(u)) ? 0.45 : 1 }}>
                       <td><input type="checkbox" className="checkbox" checked={selected.has(u)} onChange={() => toggle(u)} aria-label={svc ? `Includi comunque (${svc})` : 'Seleziona'} /></td>
-                      <td className="mono"><span className="truncate" style={{ maxWidth: 700 }}>{u}</span>{svc && <div className="small muted" style={{ fontFamily: 'var(--font-ui)' }}>Esclusa automaticamente: {svc}</div>}</td>
-                      <td className="row" style={{ gap: 4 }}>{svc ? <span className="badge muted" title={AUTO_RULE_LABEL[autoRule[u]] || svc}>Esclusa automaticamente</span> : ex ? <span className="badge muted">Escluso</span> : idx ? <span className="badge green">Indicizzato</span> : <span className="badge">Nuovo</span>}<StaleBadge year={staleYear(u)} /></td>
+                      <td className="mono cell-main"><span className="truncate" style={{ maxWidth: 'min(700px, 60vw)' }}>{u}</span>{svc && <div className="small muted" style={{ fontFamily: 'var(--font-ui)' }}>Esclusa automaticamente: {svc}</div>}</td>
+                      <td data-label="Stato"><span className="row" style={{ gap: 4, flexWrap: 'wrap' }}>{svc ? <span className="badge muted" title={AUTO_RULE_LABEL[autoRule[u]] || svc}>Esclusa automaticamente</span> : ex ? <span className="badge muted">Escluso</span> : idx ? <span className="badge green">Indicizzato</span> : <span className="badge">Nuovo</span>}<StaleBadge year={staleYear(u)} /></span></td>
                     </tr>
                   )
                 })}
@@ -531,31 +531,30 @@ function IndexedPages({ client, setToast }) {
         <EmptyState icon="pages" title="Nessuna pagina indicizzata">Apri “Scopri & crawla”, mappa il sito e scegli le pagine da cui l’assistente deve imparare.</EmptyState>
       ) : (
         <div className="table-wrap" style={{ maxHeight: 560 }}>
-          <table className="table">
-            <thead><tr><th style={{ width: 30 }}></th><th>URL / titolo</th><th>Stato</th><th>Chunk</th><th>Parole</th><th>Ultimo crawl</th><th></th></tr></thead>
+          <table className="table stack stack-wide">
+            <thead><tr><th style={{ width: 30 }}></th><th>URL / titolo</th><th>Stato</th><th>Contenuto</th><th>Ultimo crawl</th><th className="col-actions"><span className="sr-only">Azioni</span></th></tr></thead>
             <tbody>
               {visible.map((p) => (
                 <tr key={p.id} style={{ opacity: p.enabled ? 1 : 0.5 }}>
                   <td><input type="checkbox" className="checkbox" checked={sel.has(p.id)} onChange={() => toggle(p.id)} /></td>
-                  <td>
-                    <a className="mono truncate" href={p.url} target="_blank" rel="noopener" style={{ maxWidth: 520, color: 'var(--text)' }}>{p.url}</a>
-                    <div className="small secondary truncate" style={{ maxWidth: 520 }}>{staleById[p.id] ? <><StaleBadge year={staleById[p.id]} />{' '}</> : null}{p.title || ''}{p.error ? ` · ${p.error}` : ''}</div>
+                  <td className="cell-main">
+                    <a className="mono truncate" href={p.url} title={p.url} target="_blank" rel="noopener" style={{ maxWidth: 'min(480px, 24vw)', color: 'var(--text)' }}>{p.url}</a>
+                    <div className="small secondary truncate" style={{ maxWidth: 'min(480px, 24vw)' }}>{staleById[p.id] ? <><StaleBadge year={staleById[p.id]} />{' '}</> : null}{p.title || ''}{p.error ? ` · ${p.error}` : ''}</div>
                     {p.last_error && p.status !== 'failed' && (
                       <div className="small" style={{ color: 'var(--yellow)', maxWidth: 520 }}>
                         Ultimo tentativo fallito{p.last_failed_at ? ` (${fmtDateTime(p.last_failed_at)})` : ''}: {p.last_error}. Il contenuto indicizzato resta attivo.
                       </div>
                     )}
                   </td>
-                  <td>
+                  <td data-label="Stato">
                     <div className="col" style={{ gap: 4, alignItems: 'flex-start' }}>
                       {p.enabled ? <StatusBadge status={p.status} /> : ['gone', 'excluded'].includes(p.status) ? <StatusBadge status={p.status} /> : <span className="badge muted">Disattiva</span>}
                       {p.last_error && p.status !== 'failed' && <span className="badge yellow">Ultimo tentativo fallito</span>}
                     </div>
                   </td>
-                  <td className="mono">{p.chunk_count || 0}</td>
-                  <td className="mono">{p.word_count || 0}</td>
-                  <td className="mono small">{fmtDateTime(p.last_crawled_at)}</td>
-                  <td><button className="btn sm ghost" onClick={() => recrawl([p.id])}>↻</button></td>
+                  <td className="mono nowrap" data-label="Contenuto">{p.chunk_count || 0} chunk<div className="cell-meta">{(p.word_count || 0).toLocaleString('it-IT')} parole</div></td>
+                  <td className="mono small nowrap" data-label="Ultimo crawl">{fmtDateTime(p.last_crawled_at)}</td>
+                  <td className="col-actions"><button className="btn sm ghost" aria-label={`Ri-crawla ${p.url}`} title="Ri-crawla questa pagina" onClick={() => recrawl([p.id])}>↻</button></td>
                 </tr>
               ))}
             </tbody>
@@ -586,16 +585,16 @@ function CrawlHistory({ client }) {
     <div className="card">
       <div className="card-title">Storico esecuzioni</div>
       <div style={{ maxHeight: 320, overflow: 'auto' }}>
-        <table className="table">
+        <table className="table stack">
           <thead><tr><th>Avvio</th><th>Tipo</th><th>Esito</th><th>Durata</th><th>Dettaglio</th></tr></thead>
           <tbody>
             {jobs.map((j) => (
               <tr key={j.id}>
-                <td className="mono small">{fmtDateTime(j.started_at || j.created_at)}</td>
-                <td className="small">{TRIGGER_LABEL[j.trigger] || 'Manuale'}</td>
-                <td>{j.status === 'error' ? <StatusBadge status="failed" /> : j.status === 'done' ? <StatusBadge status="ok" /> : <StatusBadge status={j.status} />}</td>
-                <td className="mono small">{['done', 'error'].includes(j.status) ? jobDuration(j) : ''}</td>
-                <td className="small">
+                <td className="mono small nowrap cell-main">{fmtDateTime(j.started_at || j.created_at)}</td>
+                <td className="small" data-label="Tipo">{TRIGGER_LABEL[j.trigger] || 'Manuale'}</td>
+                <td data-label="Esito">{j.status === 'error' ? <StatusBadge status="failed" /> : j.status === 'done' ? <StatusBadge status="ok" /> : <StatusBadge status={j.status} />}</td>
+                <td className="mono small" data-label="Durata">{['done', 'error'].includes(j.status) ? jobDuration(j) : ''}</td>
+                <td className="small" data-label="Dettaglio">
                   {j.summary || (j.status === 'done' ? `${j.done_count} ok · ${j.error_count} errori` : '')}
                   {j.mapped_count != null ? <span className="secondary"> · {j.mapped_count} URL {j.status === 'done' || j.status === 'error' ? 'trovati' : 'nella sitemap'}</span> : null}
                   {j.resumed_count > 0 ? <span className="secondary"> · ripreso dopo un riavvio</span> : null}

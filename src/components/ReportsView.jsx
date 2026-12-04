@@ -3,7 +3,7 @@ import { supabase, callFunction, callFunctionFile } from '../lib/supabase'
 import { reportPlainText, contentToMarkdown } from '../lib/reportText'
 import { KIND_LABEL, periodLabel, periodOptions } from '../lib/periods'
 import ReportExamples from './ReportExamples'
-import { StatusBadge, Toast, useToast, Modal, EmptyState } from './ui'
+import { StatusBadge, Toast, useToast, Modal, EmptyState, ConfirmModal, RowMenu } from './ui'
 import { fmtDate, fmtDateTime, daysAgo, todayIso } from '../lib/utils'
 
 /**
@@ -96,11 +96,26 @@ export default function ReportsView({ client }) {
     try { await navigator.clipboard.writeText(text); setToast('Testo del report copiato') } catch { setToast('Copia non riuscita: seleziona il testo e copialo a mano') }
   }
 
-  const generate = async () => {
-    setBusy(true)
+  const [dup, setDup] = useState(null) // reports already there for the chosen period and type
+  useEffect(() => { setDup(null) }, [kind, pick?.start, range.from, range.to, genOpen])
+  /** mode: undefined → check for an existing report of the same period and type first; 'replace' → delete the existing
+   *  drafts, then generate; 'anyway' → generate one more */
+  const generate = async (mode) => {
     const p = kind === 'custom' ? { start: range.from, end: range.to } : pick
-    if (!p) { setBusy(false); return setToast('Scegli il periodo') }
-    try { await callFunction('generate-report', { client_id: client.id, period_start: p.start, period_end: p.end, kind }); setToast('Report generato come bozza da approvare'); setGenOpen(false); load() } catch (e) { setToast(e.message) }
+    if (!p) return setToast('Scegli il periodo')
+    if (!mode) {
+      const same = (reports || []).filter((r) => r.period_start === p.start && r.period_end === p.end && (r.kind || 'custom') === kind)
+      if (same.length) return setDup(same)
+    }
+    setBusy(true)
+    try {
+      if (mode === 'replace') {
+        const drafts = (dup || []).filter((r) => r.status !== 'sent').map((r) => r.id)
+        if (drafts.length) { const { error } = await supabase.from('wa_reports').delete().in('id', drafts); if (error) throw new Error(error.message) }
+      }
+      await callFunction('generate-report', { client_id: client.id, period_start: p.start, period_end: p.end, kind })
+      setToast(mode === 'replace' ? 'Bozza sostituita con un report nuovo' : 'Report generato come bozza da approvare'); setGenOpen(false); setDup(null); load()
+    } catch (e) { setToast(e.message) }
     setBusy(false)
   }
   const save = async () => {
@@ -118,7 +133,12 @@ export default function ReportsView({ client }) {
     } catch (e) { setToast(e.message); load() }
     setBusy(false)
   }
-  const del = async (id) => { if (confirm('Eliminare il report?')) { await supabase.from('wa_reports').delete().eq('id', id); load() } }
+  const [toDelete, setToDelete] = useState(null) // report waiting for the confirmation
+  const del = async (r) => {
+    const { error } = await supabase.from('wa_reports').delete().eq('id', r.id)
+    if (error) throw new Error(error.message)
+    setToDelete(null); setToast('Report eliminato'); load()
+  }
 
   return (
     <div className="col" style={{ gap: 16 }}>
@@ -126,43 +146,65 @@ export default function ReportsView({ client }) {
       {client && (
         <div className="card tight row between wrap">
           <dl className="report-kv">
-            <div><dt>Cadenza</dt><dd>{{ weekly: 'Settimanale', biweekly: 'Ogni 2 settimane', monthly: 'Mensile' }[client.report_frequency] || 'Nessuna'}</dd></div>
+            <div><dt>Cadenza</dt><dd>{{ weekly: 'Settimanale', biweekly: 'Ogni 2 settimane', monthly: 'Mensile', quarterly: 'Trimestrale', semiannual: 'Semestrale', annual: 'Annuale' }[client.report_frequency] || 'Nessuna'}</dd></div>
             <div><dt>Destinatari</dt><dd className="mono">{(client.report_recipients || []).join(', ') || '–'}</dd></div>
             <div><dt>Invio</dt><dd>{client.report_auto_send ? 'Automatico' : 'Dopo la tua approvazione'}</dd></div>
           </dl>
-          <style>{`.report-kv{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0;font-size:var(--fs-sm)}.report-kv dt{color:var(--textMuted);font-size:var(--fs-xs)}.report-kv dd{margin:2px 0 0;font-weight:500}`}</style>
+          <style>{`.report-kv{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0;font-size:var(--fs-sm)}.report-kv dt{color:var(--textMuted);font-size:var(--fs-xs)}.report-kv{min-width:0}.report-kv>div{min-width:0}.report-kv dd{margin:2px 0 0;font-weight:500;overflow-wrap:anywhere}`}</style>
           <button className="btn primary" onClick={() => setGenOpen(true)}>Genera report ora</button>
         </div>
       )}
       <div className="card flush">
         {reports?.length === 0 ? <EmptyState icon="chart" title="Nessun report ancora">I report arrivano qui come bozze secondo la cadenza scelta in Impostazioni{client ? ', oppure generane uno adesso.' : '.'}</EmptyState> : (
-        <table className="table">
-          <thead><tr><th>Periodo</th><th>Tipo</th><th>Oggetto</th><th>Vocali</th><th>Stato</th><th>Creato</th><th>Inviato</th><th></th></tr></thead>
+        <div className="table-scroll">
+        <table className="table stack reports-table">
+          <thead><tr><th>Periodo</th><th>Oggetto</th><th>Stato</th><th className="col-actions"><span className="sr-only">Azioni</span></th></tr></thead>
           <tbody>
-            {reports === null && <tr><td colSpan={7} className="empty">Caricamento…</td></tr>}
-            {reports?.map((r) => (
-              <tr key={r.id}>
-                <td className="small">{r.content?.period?.label || periodLabel(r.kind, r.period_start, r.period_end)}<div className="mono secondary" style={{ fontSize: 11 }}>{fmtDate(r.period_start)} → {fmtDate(r.period_end)}</div></td>
-                <td className="small">{KIND_LABEL[r.kind] || (r.content ? '' : 'Precedente')}</td>
-                <td><span className="truncate" style={{ maxWidth: 360 }}>{r.subject}</span></td>
-                <td className="mono small" title="Messaggi vocali trascritti e minuti di audio nel periodo">{voiceStat(r.stats)}</td>
-                <td><StatusBadge status={r.status} /></td>
-                <td className="mono small">{fmtDateTime(r.created_at)}</td>
-                <td className="mono small">{fmtDateTime(r.sent_at)}</td>
-                <td>
-                  <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                    <button className="btn sm" onClick={() => open(r, 'preview')}>Anteprima</button>
-                    <button className="btn sm" disabled={downloading === r.id} onClick={() => download(r)}>{downloading === r.id ? 'PDF…' : 'Scarica PDF'}</button>
-                    <button className="btn sm" onClick={() => open(r)}>{r.status === 'sent' ? 'Apri' : 'Rivedi e invia'}</button>
-                    <button className="btn sm danger" aria-label="Elimina il report" title="Elimina" onClick={() => del(r.id)}>Elimina</button>
-                  </div>
-                </td>
-              </tr>
-            ))}
+            {reports === null && <tr><td colSpan={4} className="empty">Caricamento…</td></tr>}
+            {reports?.map((r) => {
+              const sent = r.status === 'sent'
+              const voice = Number(r.stats?.voice_messages) || 0
+              const primary = sent
+                ? <button className="btn sm" disabled={downloading === r.id} onClick={() => download(r)}>{downloading === r.id ? 'PDF…' : 'Scarica PDF'}</button>
+                : <button className="btn sm primary" onClick={() => open(r)}>Rivedi e invia</button>
+              return (
+                <tr key={r.id}>
+                  <td className="cell-main">
+                    <b style={{ color: 'var(--heading)' }}>{r.content?.period?.label || periodLabel(r.kind, r.period_start, r.period_end)}</b>
+                    <div className="cell-meta">{[KIND_LABEL[r.kind] || (r.content ? '' : 'Formato precedente'), `${fmtDate(r.period_start)} → ${fmtDate(r.period_end)}`].filter(Boolean).join(' · ')}</div>
+                  </td>
+                  <td data-label="Oggetto">
+                    <span className="clamp-2">{r.subject}</span>
+                    {voice > 0 && <div className="cell-meta" title="Messaggi vocali trascritti e minuti di audio nel periodo">Vocali: {voiceStat(r.stats)}</div>}
+                  </td>
+                  <td data-label="Stato" className="nowrap">
+                    <StatusBadge status={r.status} />
+                    <div className="cell-meta">{sent && r.sent_at ? `Inviato ${fmtDateTime(r.sent_at)}` : `Creato ${fmtDateTime(r.created_at)}`}</div>
+                  </td>
+                  <td className="col-actions">
+                    <div className="row">
+                      {primary}
+                      <RowMenu label={`Altre azioni per il report ${r.content?.period?.label || ''}`.trim()} items={[
+                        { label: 'Anteprima', onClick: () => open(r, 'preview') },
+                        { label: sent ? 'Apri' : 'Rivedi e invia', onClick: () => open(r), hidden: !sent },
+                        { label: downloading === r.id ? 'Preparazione PDF…' : 'Scarica PDF', onClick: () => download(r), disabled: downloading === r.id, hidden: sent },
+                        { label: 'Copia testo', onClick: () => copyText(r) },
+                        { label: 'Elimina', danger: true, onClick: () => setToDelete(r) },
+                      ]} />
+                    </div>
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
+        </div>
         )}
       </div>
+
+      <ConfirmModal open={!!toDelete} title="Eliminare il report?" confirmLabel="Elimina" onClose={() => setToDelete(null)} onConfirm={() => del(toDelete)}>
+        {toDelete && <p style={{ margin: 0 }}>Il report <b>{toDelete.content?.period?.label || periodLabel(toDelete.kind, toDelete.period_start, toDelete.period_end)}</b>{toDelete.status === 'sent' ? ', già inviato,' : ''} viene eliminato definitivamente, con i testi modificati e gli esempi approvati. Non si può annullare.</p>}
+      </ConfirmModal>
 
       <Modal open={genOpen} title="Genera report" onClose={() => setGenOpen(false)} width={640}>
         <div className="row wrap" role="radiogroup" aria-label="Tipo di report" style={{ gap: 6, marginBottom: 12 }}>
@@ -197,7 +239,16 @@ export default function ReportsView({ client }) {
           </div>
         )}
         {volume && volume.conversations === 0 && <div className="callout small" role="note" style={{ marginTop: 10 }}>Nel periodo non ci sono conversazioni.</div>}
-        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}><button className="btn primary" disabled={busy || !chosen} onClick={generate}>{busy ? 'Generazione…' : volume?.low ? 'Genera comunque' : 'Genera bozza'}</button></div>
+        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>{dup ? (
+          <div className="callout warn small" role="alert" style={{ flex: 1 }}>
+            <div><b>Esiste già un report per questo periodo e tipo</b> ({dup.map((r) => `${r.status === 'sent' ? 'inviato' : r.status === 'approved' ? 'approvato' : 'bozza'} del ${fmtDate(r.created_at)}`).join(', ')}).</div>
+            <div className="row wrap" style={{ gap: 6, marginTop: 8, justifyContent: 'flex-end' }}>
+              <button type="button" className="btn sm ghost" onClick={() => setDup(null)} disabled={busy}>Annulla</button>
+              <button type="button" className="btn sm" onClick={() => generate('anyway')} disabled={busy}>Genera comunque</button>
+              {dup.some((r) => r.status !== 'sent') && <button type="button" className="btn sm primary" onClick={() => generate('replace')} disabled={busy}>{busy ? 'Generazione…' : dup.every((r) => r.status !== 'sent') ? 'Sostituisci la bozza' : 'Sostituisci le bozze'}</button>}
+            </div>
+          </div>
+        ) : <button className="btn primary" disabled={busy || !chosen} onClick={() => generate()}>{busy ? 'Generazione…' : volume?.low ? 'Genera comunque' : 'Genera bozza'}</button>}</div>
       </Modal>
 
       <Modal open={!!edit} title="Report" onClose={() => setEdit(null)} width={920}>

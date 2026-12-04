@@ -82,18 +82,19 @@ export default function Knowledge({ client }) {
         {docs === null ? <Spinner /> : docs.length === 0 ? (
           <EmptyState icon="doc" title="Nessun contenuto aggiunto a mano">Carica un documento o scrivi una FAQ: l’assistente lo userà subito nelle risposte.</EmptyState>
         ) : (
-        <table className="table">
-          <thead><tr><th>Titolo</th><th>Tipo</th><th>Stato</th><th>Sezioni</th><th>Aggiunto</th><th></th></tr></thead>
+        <div className="table-scroll">
+        <table className="table stack">
+          <thead><tr><th>Titolo</th><th>Tipo</th><th>Stato</th><th>Sezioni</th><th>Aggiunto</th><th className="col-actions"><span className="sr-only">Azioni</span></th></tr></thead>
           <tbody>
             {docs.map((d) => (
               <tr key={d.id} style={{ opacity: d.enabled ? 1 : 0.5 }}>
-                <td><span className="truncate" style={{ maxWidth: 420, fontWeight: 500 }}>{d.title}</span>{d.error && <div className="small" style={{ color: 'var(--danger)' }}>{d.error}</div>}</td>
-                <td><span className="badge">{KIND[d.kind] || d.kind}</span></td>
-                <td><StatusBadge status={d.status} /></td>
-                <td className="mono">{d.chunk_count || 0}</td>
-                <td className="mono small">{fmtDateTime(d.created_at)}</td>
-                <td>
-                  <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                <td className="cell-main"><span className="clamp-2" style={{ fontWeight: 500 }}>{d.title}</span>{d.error && <div className="small" style={{ color: 'var(--danger)' }}>{d.error}</div>}</td>
+                <td data-label="Tipo"><span className="badge">{KIND[d.kind] || d.kind}</span></td>
+                <td data-label="Stato"><StatusBadge status={d.status} /></td>
+                <td className="mono" data-label="Sezioni">{d.chunk_count || 0}</td>
+                <td className="mono small nowrap" data-label="Aggiunto">{fmtDateTime(d.created_at)}</td>
+                <td className="col-actions">
+                  <div className="row">
                     <button className="btn sm ghost" onClick={() => toggle(d)}>{d.enabled ? 'Disattiva' : 'Attiva'}</button>
                     <button className="btn sm danger" onClick={() => del(d.id)}>Elimina</button>
                   </div>
@@ -102,6 +103,7 @@ export default function Knowledge({ client }) {
             ))}
           </tbody>
         </table>
+        </div>
         )}
       </div>
 

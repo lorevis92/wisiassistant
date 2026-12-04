@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 export function Toast({ msg }) {
   if (!msg) return null
@@ -150,5 +151,48 @@ export function EmptyState({ icon = 'chat', title, children, action }) {
       {children && <p>{children}</p>}
       {action && <div style={{ marginTop: 12 }}>{action}</div>}
     </div>
+  )
+}
+
+/**
+ * "⋯" menu for the secondary actions of a row or card. Rendered in a portal with fixed positioning, so a scrolling
+ * table or a card with overflow never clips it. items: [{ label, onClick, danger?, disabled?, hidden? }]
+ */
+export function RowMenu({ items, label = 'Altre azioni' }) {
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState(null)
+  const btn = useRef(null)
+  const menu = useRef(null)
+  const list = (items || []).filter((i) => i && !i.hidden)
+  useEffect(() => {
+    if (!open) return
+    const place = () => {
+      const r = btn.current?.getBoundingClientRect()
+      if (!r) return
+      const h = menu.current?.offsetHeight || 40 * list.length
+      const up = r.bottom + h + 8 > window.innerHeight && r.top > h + 8
+      setPos({ top: up ? r.top - h - 4 : r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) })
+    }
+    place()
+    const close = (e) => { if (!menu.current?.contains(e.target) && !btn.current?.contains(e.target)) setOpen(false) }
+    const key = (e) => { if (e.key === 'Escape') { setOpen(false); btn.current?.focus() } }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', key)
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', key); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true) }
+  }, [open])
+  useEffect(() => { if (open && pos) menu.current?.querySelector('button:not(:disabled)')?.focus() }, [open, !!pos])
+  if (!list.length) return null
+  return (
+    <>
+      <button ref={btn} type="button" className="btn sm ghost row-menu-btn" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>⋯</button>
+      {open && createPortal(
+        <div ref={menu} role="menu" className="row-menu" style={pos ? { top: pos.top, right: pos.right } : { visibility: 'hidden' }}>
+          {list.map((i, k) => (
+            <button key={k} type="button" role="menuitem" className={i.danger ? 'danger' : ''} disabled={i.disabled} onClick={() => { setOpen(false); i.onClick?.() }}>{i.label}</button>
+          ))}
+        </div>, document.body)}
+    </>
   )
 }

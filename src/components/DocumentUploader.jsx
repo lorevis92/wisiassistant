@@ -149,7 +149,7 @@ export default function DocumentUploader({ clientId, onUploaded }) {
       {items.length > 0 && (
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>File</th><th style={{ width: 90 }}>Dimensione</th><th style={{ width: 150 }}>Stato</th><th style={{ width: 40 }}></th></tr></thead>
+            <thead><tr><th>File</th><th style={{ width: 90 }}>Dimensione</th><th style={{ width: 150 }}>Stato</th><th className="col-actions" style={{ width: 40 }}><span className="sr-only">Azioni</span></th></tr></thead>
             <tbody>
               {items.map((i) => {
                 const [cls, label] = STATUS[i.status]
@@ -157,7 +157,7 @@ export default function DocumentUploader({ clientId, onUploaded }) {
                 return (
                   <tr key={i.id}>
                     <td>
-                      <span className="mono truncate" style={{ maxWidth: 420 }}>{i.file.name}</span>
+                      <span className="mono truncate" style={{ maxWidth: 'min(420px, 50vw)' }}>{i.file.name}</span>
                       {i.error && <div className="small" style={{ color: 'var(--danger)' }}>{i.error}</div>}
                     </td>
                     <td className="mono small">{fmtSize(i.file.size)}</td>
@@ -165,7 +165,7 @@ export default function DocumentUploader({ clientId, onUploaded }) {
                       <span className={`badge ${cls}`}>{label}</span>
                       {busy && <div className="progress" style={{ marginTop: 6 }}><div style={{ width: i.status === 'uploading' ? '40%' : '80%' }} /></div>}
                     </td>
-                    <td>
+                    <td className="col-actions">
                       {!busy && i.status !== 'done' && (
                         <button type="button" className="btn sm ghost" aria-label={`Rimuovi ${i.file.name}`} title="Rimuovi" onClick={() => remove(i.id)}>✕</button>
                       )}

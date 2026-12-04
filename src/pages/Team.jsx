@@ -121,19 +121,20 @@ export default function Team() {
           <div className="card flush">
             <div className="pane-head"><span className="section-label">Membri{members ? ` (${members.length})` : ''}</span></div>
             {members === null ? <Spinner /> : (
-              <table className="table">
-                <thead><tr><th>Persona</th><th style={{ width: 190 }}>Ruolo</th><th>Clienti</th><th>Dal</th><th></th></tr></thead>
+              <div className="table-scroll">
+              <table className="table stack">
+                <thead><tr><th>Persona</th><th style={{ width: 190 }}>Ruolo</th><th>Clienti</th><th>Dal</th><th className="col-actions"><span className="sr-only">Azioni</span></th></tr></thead>
                 <tbody>
                   {members.map((m) => {
                     const mine = m.user_id === session.user.id
                     const ids = assignedTo(m.user_id)
                     return (
                       <tr key={m.user_id}>
-                        <td>
+                        <td className="cell-main">
                           <span style={{ fontWeight: 600, color: 'var(--heading)' }}>{m.name || (m.email ? m.email.split('@')[0] : m.user_id.slice(0, 8))}</span>{mine && <span className="small muted"> (tu)</span>}
                           {m.email && <div className="small secondary">{m.email}</div>}
                         </td>
-                        <td>
+                        <td data-label="Ruolo">
                           {m.role === 'owner' ? <span className="badge green">Owner</span> : (
                             <select className="select" aria-label={`Ruolo di ${m.email}`} value={m.role} style={{ padding: '6px 30px 6px 10px', fontSize: 13 }}
                               onChange={(e) => rpc('wa_set_member_role', { p_org: org.id, p_user: m.user_id, p_role: e.target.value }, 'Ruolo aggiornato')}>
@@ -141,17 +142,17 @@ export default function Team() {
                             </select>
                           )}
                         </td>
-                        <td>
+                        <td data-label="Clienti">
                           {m.role === 'collaborator' ? (
                             <button className="btn sm" onClick={() => setEditAssign(m)} title={ids.map((id) => clientName[id]).filter(Boolean).join(', ')}>
                               {ids.length ? `${ids.length} ${ids.length === 1 ? 'cliente' : 'clienti'}` : 'Nessuno'} · Modifica
                             </button>
                           ) : <span className="small muted">Tutti</span>}
                         </td>
-                        <td className="mono">{fmtDate(m.created_at)}</td>
-                        <td>
+                        <td className="mono nowrap" data-label="Dal">{fmtDate(m.created_at)}</td>
+                        <td className={m.role !== 'owner' && !mine ? 'col-actions' : 'col-actions hide-stack'}>
                           {m.role !== 'owner' && !mine && (
-                            <div className="row" style={{ justifyContent: 'flex-end' }}>
+                            <div className="row">
                               <button className="btn sm danger" onClick={() => setConfirm({ kind: 'remove', member: m })}>Rimuovi</button>
                             </div>
                           )}
@@ -161,6 +162,7 @@ export default function Team() {
                   })}
                 </tbody>
               </table>
+              </div>
             )}
           </div>
         )}
@@ -170,21 +172,22 @@ export default function Team() {
           {invites === null ? <Spinner /> : list.length === 0 ? (
             <EmptyState icon="people" title="Nessun invito">Gli inviti che crei compaiono qui con il loro stato: inviato, in attesa, accettato, rifiutato, scaduto o revocato.</EmptyState>
           ) : (
-            <table className="table">
-              <thead><tr><th>Email</th><th>Ruolo</th><th>Clienti</th><th>Stato</th><th>Scadenza</th><th></th></tr></thead>
+            <div className="table-scroll">
+            <table className="table stack">
+              <thead><tr><th>Email</th><th>Ruolo</th><th>Clienti</th><th>Stato</th><th>Scadenza</th><th className="col-actions"><span className="sr-only">Azioni</span></th></tr></thead>
               <tbody>
                 {list.map((i) => {
                   const st = inviteStatus(i)
                   const open = st.key.startsWith('pending')
                   return (
                     <tr key={i.id} style={{ opacity: open ? 1 : 0.65 }}>
-                      <td style={{ fontWeight: 600, color: 'var(--heading)' }}>{i.email}</td>
-                      <td>{ROLE_LABEL[i.role]}</td>
-                      <td className="small secondary">{i.role === 'admin' ? 'Tutti' : (i.client_ids || []).map((id) => clientName[id]).filter(Boolean).join(', ') || '–'}</td>
-                      <td><span className={`badge ${st.cls}`} title={st.hint}>{st.label}</span>{i.email_error && open ? <div className="small muted" style={{ marginTop: 4 }}>Email: {i.email_error}</div> : null}</td>
-                      <td className="mono">{fmtDateTime(i.expires_at)}</td>
-                      <td>
-                        <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                      <td className="cell-main" style={{ fontWeight: 600, color: 'var(--heading)' }}>{i.email}</td>
+                      <td data-label="Ruolo">{ROLE_LABEL[i.role]}</td>
+                      <td data-label="Clienti" className="small secondary">{i.role === 'admin' ? 'Tutti' : (i.client_ids || []).map((id) => clientName[id]).filter(Boolean).join(', ') || '–'}</td>
+                      <td data-label="Stato"><span className={`badge ${st.cls}`} title={st.hint}>{st.label}</span>{i.email_error && open ? <div className="small muted" style={{ marginTop: 4 }}>Email: {i.email_error}</div> : null}</td>
+                      <td className="mono nowrap" data-label="Scadenza">{fmtDateTime(i.expires_at)}</td>
+                      <td className={open || st.key === 'expired' ? 'col-actions' : 'col-actions hide-stack'}>
+                        <div className="row">
                           {(open || st.key === 'expired') && <button className="btn sm" onClick={() => renew(i)}>{st.key === 'expired' ? 'Rinnova' : 'Nuovo link'}</button>}
                           {open && <button className="btn sm danger" onClick={() => rpc('wa_revoke_invite', { p_invite: i.id }, 'Invito revocato')}>Revoca</button>}
                         </div>
@@ -194,6 +197,7 @@ export default function Team() {
                 })}
               </tbody>
             </table>
+            </div>
           )}
           <div className="hint" style={{ padding: '0 18px 14px' }}>Per sicurezza il link si vede solo quando lo crei: se l’hai perso, genera un nuovo link (quello vecchio smette di funzionare).</div>
         </div>

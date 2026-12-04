@@ -81,7 +81,8 @@ export default function Clients() {
             <EmptyState icon="people" title="Nessun cliente assegnato">Quando un amministratore ti assegna un cliente, lo trovi qui.</EmptyState>
           )
         ) : (
-        <table className="table">
+        <div className="table-scroll">
+        <table className="table stack stack-wide">
           <thead>
             <tr>
               <th>Cliente</th><th>Dominio</th><th>Stato</th><th>Pagine</th><th>Modello</th><th>Conv. 30gg</th><th>Canali</th><th>Creato</th>
@@ -93,19 +94,20 @@ export default function Clients() {
               const s = stats[c.id] || {}
               return (
                 <tr key={c.id}>
-                  <td><Link to={`/clients/${c.id}`} style={{ color: 'var(--text)', fontWeight: 600 }}>{c.name}</Link></td>
-                  <td className="mono"><span className="truncate" style={{ maxWidth: 220 }}>{c.domain?.replace(/^https?:\/\//, '')}</span></td>
-                  <td><StatusBadge status={c.status} /></td>
-                  <td className="mono">{s.pages_indexed || 0}</td>
-                  <td>{modelLabel(c.model)}</td>
-                  <td className="mono">{s.conversations_30d || 0}</td>
-                  <td><span className="row" style={{ gap: 4, flexWrap: 'wrap' }}>{(c.channels || ['web']).map((ch) => <span key={ch} className="badge">{ch}</span>)}</span></td>
-                  <td className="mono">{fmtDate(c.created_at)}</td>
+                  <td className="cell-main"><Link to={`/clients/${c.id}`} style={{ color: 'var(--text)', fontWeight: 600 }}>{c.name}</Link></td>
+                  <td className="mono" data-label="Dominio"><span className="truncate" style={{ maxWidth: 220 }}>{c.domain?.replace(/^https?:\/\//, '')}</span></td>
+                  <td data-label="Stato"><StatusBadge status={c.status} /></td>
+                  <td className="mono" data-label="Pagine">{s.pages_indexed || 0}</td>
+                  <td data-label="Modello">{modelLabel(c.model)}</td>
+                  <td className="mono" data-label="Conv. 30gg">{s.conversations_30d || 0}</td>
+                  <td data-label="Canali"><span className="row" style={{ gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>{(c.channels || ['web']).map((ch) => <span key={ch} className="badge">{ch}</span>)}</span></td>
+                  <td className="mono nowrap" data-label="Creato">{fmtDate(c.created_at)}</td>
                 </tr>
               )
             })}
           </tbody>
         </table>
+        </div>
         )}
       </div>
 
