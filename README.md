@@ -32,38 +32,24 @@ wisiassistant/
 ## Setup (una volta sola)
 
 ### 1. Supabase
-1. Il progetto è il Supabase condiviso **wisinvaders** (vedi *Database condiviso* sotto). Assicurati che l'utente admin
-   (`lorewhiskey@gmail.com`) esista in Authentication → Users, poi SQL Editor → esegui `supabase/migrations/0001_init.sql`
-   (lo inserisce in `wa_admins`). Per aggiungere altri admin: `insert into public.wa_admins(user_id) select id from auth.users where email = '...';`
-2. Solo gli utenti in `wa_admins` possono entrare nel pannello: gli altri utenti del progetto (di altre app) vedono "Accesso non autorizzato".
-3. Project Settings → API: copia `URL`, `anon key`, `service_role key`.
-4. Installa la CLI (`npm i -g supabase`), poi:
-   ```bash
-   supabase login
-   supabase link --project-ref <PROJECT_REF>
-   supabase secrets set OPENAI_API_KEY=sk-... ANTHROPIC_API_KEY=sk-ant-... RESEND_API_KEY=re_... \
-     REPORT_FROM_EMAIL="Sardesk <assistant@tuodominio.com>" PUBLIC_APP_URL=https://sardesk.ai \
-     TELEGRAM_WEBHOOK_SECRET=<stringa-casuale> META_VERIFY_TOKEN=<stringa-casuale>
-   supabase functions deploy chat --no-verify-jwt
-   supabase functions deploy ingest
-   supabase functions deploy generate-report --no-verify-jwt
-   supabase functions deploy send-report
-   supabase functions deploy send-invite
-   supabase functions deploy check-email
-   supabase functions deploy account
-   supabase functions deploy telegram-webhook --no-verify-jwt
-   supabase functions deploy whatsapp-webhook --no-verify-jwt
-   ```
-   `OPENAI_API_KEY` serve sempre (embedding `text-embedding-3-small`). Le altre chiavi solo per i provider che userai.
-5. Report automatici: apri `supabase/migrations/0002_cron.sql`, sostituisci `<PROJECT_REF>` e `<SERVICE_ROLE_KEY>`, esegui nel SQL Editor.
+Sardesk usa un **progetto Supabase dedicato**. Per crearlo da zero segui, in ordine,
+**[docs/nuovo-progetto-supabase.md](docs/nuovo-progetto-supabase.md)**. In breve:
+1. SQL Editor → `supabase/setup/01_schema.sql`: lo schema completo, con estensioni, policy, bucket e `wa_settings`.
+2. Crea il tuo utente (Authentication → Users), poi esegui `supabase/setup/03_first_admin.sql`: diventi amministratore
+   della piattaforma e owner della prima organizzazione.
+3. `supabase secrets set …` e `supabase functions deploy …` (l'elenco esatto è nella checklist).
+4. `supabase/setup/02_cron.sql`, con i segnaposto sostituiti: report e ricrawl automatici.
+
+Le migrazioni in `supabase/migrations/` restano la storia dello schema. `01_schema.sql` le contiene tutte e si
+rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
 
 ### 2. Crawler su Railway
 1. Railway → New project → **Deploy from GitHub repo** → seleziona questo repo, Root Directory = `crawler`.
-2. Variables: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `OPENAI_API_KEY`, `CRAWLER_SECRET` (opzionale), `CRAWL_CONCURRENCY=4`.
+2. Variables: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (service_role legacy), `OPENAI_API_KEY`, `CRAWLER_SECRET`, `CRAWL_CONCURRENCY=4`.
 3. Settings → Networking → Generate domain. Copia l'URL (es. `https://wisiassistant-crawler.up.railway.app`).
    Render funziona uguale (Docker, root `crawler`). Il primo build scarica Chromium (~3 minuti).
-4. Re-crawl automatico: imposta `CRAWLER_SECRET` (obbligatorio per il cron), poi apri `supabase/migrations/0003_recrawl.sql`,
-   sostituisci `<CRAWLER_URL>` e `<CRAWLER_SECRET>` ed eseguilo nel SQL Editor. Il job `wa_recrawl` (02:30 UTC) chiama
+4. Re-crawl automatico: imposta `CRAWLER_SECRET` (obbligatorio per il cron), poi esegui `supabase/setup/02_cron.sql`
+   con i segnaposto sostituiti. Il job `wa_recrawl` (02:30 UTC) chiama
    `POST /recrawl/scheduled`; in più il crawler controlla da solo ogni 10 minuti. La frequenza si sceglie per cliente in
    Impostazioni → Crawling. Dettagli nella sezione "Ricrawl incrementale (migrazione 0015)".
 
@@ -198,10 +184,9 @@ Crawler locale: `cd crawler && pip install -r requirements.txt && playwright ins
 - `wa_match_chunks` usa similarità coseno su HNSW; la soglia di confidenza per cliente decide quando il bot "non sa".
 - Per aggiungere un modello: una riga in `src/lib/models.js` (provider/id). Provider supportati in `supabase/functions/_shared/common.ts`.
 
-## Database condiviso
-Sardesk vive nel progetto Supabase **wisinvaders**, insieme ad altre app. Per isolarlo:
-- tutto ciò che crea ha prefisso `wa_`: tabelle (`wa_clients`, `wa_pages`, `wa_chunks`, `wa_crawl_jobs`, `wa_conversations`, `wa_messages`,
-  `wa_leads`, `wa_reports`, `wa_rate_limits`, `wa_admins`), vista `wa_client_stats`, funzioni `wa_match_chunks`, `wa_check_rate_limit`,
-  `wa_is_admin`, `wa_touch_updated_at`, `wa_on_message_insert`, trigger, indici, policy, job cron (`wa_reports`, `wa_ratelimit_cleanup`, `wa_recrawl`)
-  e bucket storage `wa-documents` (privato) e `wa-avatars` (pubblico in lettura, immagini del widget);
-- le migration creano/sostituiscono/eliminano **solo** oggetti `wa_`: mai toccare tabelle, funzioni o policy di altre app.
+## Prefisso wa_
+Sardesk è nato in un progetto Supabase condiviso con altre app. Per questo tutti i suoi oggetti hanno il prefisso
+`wa_` (tabelle, funzioni, policy, job cron) o `wa-` (bucket `wa-documents` privato, `wa-avatars` pubblico in lettura).
+Ora il progetto è dedicato (vedi `docs/nuovo-progetto-supabase.md`), ma il prefisso resta: le nuove migrazioni lo
+mantengono.
+

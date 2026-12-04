@@ -1,0 +1,2242 @@
+-- =====================================================================================================================
+-- Sardesk — SCHEMA COMPLETO per un progetto Supabase VUOTO (generato da scripts/build-schema.mjs, non modificare a mano)
+--
+-- Contiene, nell'ordine, le migrazioni 0001 → 0016 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
+-- pg_net), tabelle wa_, funzioni, trigger, policy RLS, realtime, bucket di storage wa-documents (privato) e wa-avatars
+-- (pubblico) con le loro policy, impostazioni iniziali in wa_settings (iscrizione libera spenta, Inbox e Lead spenti) e
+-- il job pg_cron senza segreti wa_ratelimit_cleanup.
+-- NON contiene: i job pg_cron con segreti (setup/02_cron.sql) e il primo amministratore (setup/03_first_admin.sql).
+--
+-- Uso: SQL Editor del nuovo progetto → incolla tutto → Run. Idempotente: si può rieseguire.
+-- Nota: crea anche l'organizzazione "Sardesk" (vuota, senza membri): 03_first_admin.sql ti rende owner.
+-- =====================================================================================================================
+
+-- =====================================================================================================================
+-- >>> 0001_init.sql
+-- =====================================================================================================================
+-- WISI Assistant — schema iniziale
+-- Eseguire in Supabase → SQL Editor (oppure `supabase db push`). Idempotente.
+--
+-- DB CONDIVISO ("wisinvaders"): tutti gli oggetti di questa app hanno prefisso wa_ (bucket: wa-documents).
+-- Questa migration crea/sostituisce/elimina SOLO oggetti con prefisso wa_ e non tocca tabelle, funzioni
+-- o policy di altre app. Le estensioni sono solo "create if not exists".
+
+create extension if not exists vector;
+create extension if not exists pgcrypto;
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+
+-- ============================================================ CLIENTS
+create table if not exists public.wa_clients (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  name text not null,
+  slug text not null unique,
+  domain text,
+  status text not null default 'new', -- new | mapping | crawling | indexing | ready | paused | error
+  -- AI
+  model text not null default 'anthropic/claude-haiku-5-5', -- provider/model-id (vedi src/lib/models.js)
+  language text not null default 'auto',
+  instructions text,
+  confidence_threshold numeric not null default 0.35,
+  temperature numeric not null default 0.2,
+  -- crawling
+  include_patterns text[] not null default '{}',
+  exclude_patterns text[] not null default '{}',
+  last_crawl_at timestamptz,
+  -- channels & widget
+  channels text[] not null default '{web,standalone}',
+  allowed_domains text[] not null default '{}',
+  widget jsonb not null default '{}'::jsonb,
+  rate_limit_per_hour int not null default 60,
+  escalation_email text,
+  telegram_bot_token text,
+  whatsapp_phone_id text,
+  whatsapp_token text,
+  -- reports
+  report_frequency text not null default 'none', -- none | weekly | biweekly | monthly
+  report_recipients text[] not null default '{}',
+  report_auto_send boolean not null default false,
+  last_report_at timestamptz
+);
+
+-- ============================================================ PAGES (site pages + manual docs/faq/text)
+create table if not exists public.wa_pages (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  url text not null,            -- page URL, or wisi://doc/<id> for manual content
+  title text,
+  kind text not null default 'page', -- page | document | faq | text
+  status text not null default 'pending', -- pending | ok | failed | empty
+  enabled boolean not null default true,
+  chunk_count int not null default 0,
+  word_count int not null default 0,
+  content_hash text,
+  error text,
+  storage_path text,
+  link text,                    -- link to propose for manual content
+  last_crawled_at timestamptz,
+  unique (client_id, url)
+);
+create index if not exists wa_pages_client_idx on public.wa_pages(client_id);
+
+-- ============================================================ CHUNKS (pgvector)
+create table if not exists public.wa_chunks (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  page_id uuid not null references public.wa_pages(id) on delete cascade,
+  idx int not null,
+  content text not null,
+  url text not null,           -- page URL
+  anchor text,                 -- #section-id when available → url#anchor
+  heading_path text,           -- "H1 > H2 > H3"
+  title text,
+  embedding vector(1536),
+  token_count int
+);
+create index if not exists wa_chunks_client_idx on public.wa_chunks(client_id);
+create index if not exists wa_chunks_page_idx on public.wa_chunks(page_id);
+-- HNSW works well up to millions of rows; cosine distance
+create index if not exists wa_chunks_embedding_idx on public.wa_chunks using hnsw (embedding vector_cosine_ops);
+
+-- ============================================================ CRAWL JOBS
+create table if not exists public.wa_crawl_jobs (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  started_at timestamptz,
+  finished_at timestamptz,
+  status text not null default 'queued', -- queued | running | done | error | cancelled
+  total_count int not null default 0,
+  done_count int not null default 0,
+  error_count int not null default 0,
+  current_url text,
+  error text
+);
+create index if not exists wa_crawl_jobs_client_idx on public.wa_crawl_jobs(client_id, created_at desc);
+
+-- ============================================================ CONVERSATIONS / MESSAGES
+create table if not exists public.wa_conversations (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  channel text not null default 'web', -- web | standalone | telegram | whatsapp | instagram | messenger | email
+  external_id text,            -- telegram chat id / whatsapp wa_id / ...
+  status text not null default 'open', -- open | resolved | escalated | human
+  escalation_reason text,
+  visitor_id text,
+  visitor_label text,
+  page_url text,
+  lead_name text,
+  lead_email text,
+  lead_phone text,
+  last_message text,
+  message_count int not null default 0,
+  language text
+);
+create index if not exists wa_conversations_client_idx on public.wa_conversations(client_id, created_at desc);
+create index if not exists wa_conversations_status_idx on public.wa_conversations(status);
+create index if not exists wa_conversations_external_idx on public.wa_conversations(client_id, channel, external_id);
+
+create table if not exists public.wa_messages (
+  id uuid primary key default gen_random_uuid(),
+  conversation_id uuid not null references public.wa_conversations(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  role text not null, -- user | assistant | human
+  content text not null,
+  sources jsonb,       -- [{url, anchor, title, heading_path, score}]
+  no_answer boolean not null default false, -- set on the USER message when the bot had no confident answer
+  feedback smallint,   -- 1 | -1
+  model text,
+  tokens_in int,
+  tokens_out int
+);
+create index if not exists wa_messages_conv_idx on public.wa_messages(conversation_id, created_at);
+
+-- keep conversation summary fields in sync
+create or replace function public.wa_on_message_insert() returns trigger language plpgsql as $$
+begin
+  update public.wa_conversations
+     set last_message = left(new.content, 200),
+         message_count = message_count + 1,
+         updated_at = now()
+   where id = new.conversation_id;
+  return new;
+end $$;
+drop trigger if exists wa_messages_after_insert on public.wa_messages;
+create trigger wa_messages_after_insert after insert on public.wa_messages for each row execute function public.wa_on_message_insert();
+
+-- ============================================================ LEADS
+create table if not exists public.wa_leads (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  conversation_id uuid references public.wa_conversations(id) on delete set null,
+  created_at timestamptz not null default now(),
+  name text, email text, phone text, channel text
+);
+create index if not exists wa_leads_client_idx on public.wa_leads(client_id, created_at desc);
+
+-- ============================================================ REPORTS
+create table if not exists public.wa_reports (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  period_start date not null,
+  period_end date not null,
+  subject text,
+  body_md text,
+  stats jsonb,
+  recipients text[] not null default '{}',
+  status text not null default 'draft', -- draft | approved | sent | error
+  sent_at timestamptz,
+  error text
+);
+create index if not exists wa_reports_client_idx on public.wa_reports(client_id, created_at desc);
+
+-- ============================================================ RATE LIMIT (per visitor / hour)
+create table if not exists public.wa_rate_limits (
+  key text primary key,
+  window_start timestamptz not null,
+  count int not null default 0
+);
+
+-- ============================================================ RPC: vector search
+create or replace function public.wa_match_chunks(
+  p_client_id uuid,
+  p_embedding vector(1536),
+  p_match_count int default 8,
+  p_min_similarity float default 0.0
+) returns table (
+  id uuid, page_id uuid, content text, url text, anchor text, heading_path text, title text, similarity float
+) language sql stable as $$
+  select c.id, c.page_id, c.content, c.url, c.anchor, c.heading_path, c.title,
+         1 - (c.embedding <=> p_embedding) as similarity
+    from public.wa_chunks c
+    join public.wa_pages p on p.id = c.page_id
+   where c.client_id = p_client_id
+     and p.enabled = true
+     and 1 - (c.embedding <=> p_embedding) >= p_min_similarity
+   order by c.embedding <=> p_embedding
+   limit p_match_count;
+$$;
+
+-- ============================================================ RPC: rate limit check (returns true if allowed)
+create or replace function public.wa_check_rate_limit(p_key text, p_limit int) returns boolean language plpgsql as $$
+declare r record;
+begin
+  select * into r from public.wa_rate_limits where key = p_key for update;
+  if not found then
+    insert into public.wa_rate_limits(key, window_start, count) values (p_key, now(), 1);
+    return true;
+  end if;
+  if r.window_start < now() - interval '1 hour' then
+    update public.wa_rate_limits set window_start = now(), count = 1 where key = p_key;
+    return true;
+  end if;
+  if r.count >= p_limit then return false; end if;
+  update public.wa_rate_limits set count = count + 1 where key = p_key;
+  return true;
+end $$;
+
+-- ============================================================ VIEW: stats per client (dashboard)
+-- security_invoker: la vista rispetta le RLS delle tabelle sottostanti (solo admin)
+create or replace view public.wa_client_stats with (security_invoker = true) as
+select c.id as client_id,
+  (select count(*) from public.wa_pages p where p.client_id = c.id and p.status = 'ok' and p.enabled) as pages_indexed,
+  (select coalesce(sum(p.chunk_count),0) from public.wa_pages p where p.client_id = c.id and p.enabled) as chunks,
+  (select count(*) from public.wa_conversations v where v.client_id = c.id and v.created_at > now() - interval '30 days') as conversations_30d,
+  (select count(*) from public.wa_messages m join public.wa_conversations v on v.id = m.conversation_id where v.client_id = c.id and m.created_at > now() - interval '30 days') as messages_30d,
+  (select count(*) from public.wa_conversations v where v.client_id = c.id and v.status in ('escalated','human')) as open_escalations,
+  (select count(*) from public.wa_leads l where l.client_id = c.id) as leads,
+  (select case when count(*) = 0 then null else round(100.0 * count(*) filter (where v.status not in ('escalated','human')) / count(*)) end
+     from public.wa_conversations v where v.client_id = c.id and v.created_at > now() - interval '30 days') as resolution_rate
+from public.wa_clients c;
+
+-- ============================================================ updated_at
+create or replace function public.wa_touch_updated_at() returns trigger language plpgsql as $$
+begin new.updated_at = now(); return new; end $$;
+drop trigger if exists wa_clients_touch on public.wa_clients;
+create trigger wa_clients_touch before update on public.wa_clients for each row execute function public.wa_touch_updated_at();
+
+-- ============================================================ ADMINS
+-- Solo gli utenti in wa_admins accedono ai dati di WISI Assistant. Gli altri utenti di auth.users
+-- (che appartengono ad altre app del DB condiviso) non vedono nulla.
+create table if not exists public.wa_admins (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.wa_admins enable row level security; -- nessuna policy: si legge solo via wa_is_admin() o service role
+
+create or replace function public.wa_is_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.wa_admins where user_id = auth.uid());
+$$;
+revoke execute on function public.wa_is_admin() from public, anon;
+grant execute on function public.wa_is_admin() to authenticated, service_role;
+
+
+-- RPC usate solo dalle edge functions (service role): niente accesso anonimo
+revoke execute on function public.wa_match_chunks(uuid, vector, int, float) from public, anon;
+revoke execute on function public.wa_check_rate_limit(text, int) from public, anon;
+
+-- ============================================================ RLS
+-- Accesso completo solo agli admin (wa_is_admin()). Public (anon) has NO direct table access:
+-- the widget / standalone page / channels go only through the edge functions (service role).
+alter table public.wa_clients enable row level security;
+alter table public.wa_pages enable row level security;
+alter table public.wa_chunks enable row level security;
+alter table public.wa_crawl_jobs enable row level security;
+alter table public.wa_conversations enable row level security;
+alter table public.wa_messages enable row level security;
+alter table public.wa_leads enable row level security;
+alter table public.wa_reports enable row level security;
+alter table public.wa_rate_limits enable row level security;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['wa_clients','wa_pages','wa_chunks','wa_crawl_jobs','wa_conversations','wa_messages','wa_leads','wa_reports','wa_rate_limits'] loop
+    execute format('drop policy if exists wa_admin_all on public.%I', t);
+    execute format('create policy wa_admin_all on public.%I for all to authenticated using (public.wa_is_admin()) with check (public.wa_is_admin())', t);
+  end loop;
+end $$;
+
+-- ============================================================ REALTIME
+do $$ begin
+  alter publication supabase_realtime add table public.wa_clients;
+exception when others then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.wa_pages;
+exception when others then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.wa_crawl_jobs;
+exception when others then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.wa_conversations;
+exception when others then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.wa_messages;
+exception when others then null; end $$;
+
+-- ============================================================ STORAGE (wa-documents bucket, private)
+insert into storage.buckets (id, name, public) values ('wa-documents', 'wa-documents', false) on conflict (id) do nothing;
+drop policy if exists wa_documents_admin on storage.objects;
+create policy wa_documents_admin on storage.objects for all to authenticated
+  using (bucket_id = 'wa-documents' and public.wa_is_admin())
+  with check (bucket_id = 'wa-documents' and public.wa_is_admin());
+
+-- =====================================================================================================================
+-- >>> 0003_recrawl.sql
+-- =====================================================================================================================
+-- Re-crawl automatico dei siti dei clienti.
+-- Idempotente. DB condiviso: tocca solo oggetti con prefisso wa_.
+--
+-- Ogni cliente ha una frequenza (none | daily | weekly | monthly) impostabile in Impostazioni → Crawling.
+-- Ogni giorno alle 02:30 UTC pg_cron chiama il crawler (POST /recrawl/scheduled): il crawler decide quali clienti
+-- sono da aggiornare, rimappa il sito, applica le regole include/exclude, indicizza le pagine nuove, ri-embedda solo
+-- quelle cambiate (content_hash) e disattiva quelle sparite (status 'gone'). Documenti, FAQ e testi manuali
+-- (kind <> 'page') non vengono mai toccati.
+--
+-- PRIMA di eseguire la parte cron: sostituisci <CRAWLER_URL> (es. https://wisi-crawler.up.railway.app)
+-- e <CRAWLER_SECRET> (lo stesso valore della variabile CRAWLER_SECRET del servizio crawler su Railway).
+
+-- ------------------------------------------------------------ clients: frequenza ed esito ultimo re-crawl
+alter table public.wa_clients add column if not exists recrawl_frequency text not null default 'none'; -- none | daily | weekly | monthly
+alter table public.wa_clients add column if not exists last_recrawl_at timestamptz;
+alter table public.wa_clients add column if not exists last_recrawl_status text;   -- running | done | error | skipped
+alter table public.wa_clients add column if not exists last_recrawl_error text;
+alter table public.wa_clients add column if not exists last_recrawl_job_id uuid;
+
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'wa_clients_recrawl_frequency_chk') then
+    alter table public.wa_clients add constraint wa_clients_recrawl_frequency_chk
+      check (recrawl_frequency in ('none', 'daily', 'weekly', 'monthly'));
+  end if;
+end $$;
+
+-- ------------------------------------------------------------ crawl jobs: storico esecuzioni con esito
+alter table public.wa_crawl_jobs add column if not exists trigger text not null default 'manual'; -- manual | scheduled | manual_recrawl
+alter table public.wa_crawl_jobs add column if not exists mapped_count int;
+alter table public.wa_crawl_jobs add column if not exists new_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists updated_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists unchanged_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists removed_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists summary text;
+-- status ora può valere anche: mapping | skipped
+
+-- =====================================================================================================================
+-- >>> 0004_widget_avatars.sql
+-- =====================================================================================================================
+-- Immagini profilo del widget (pallino + testata), caricate da Impostazioni → Aspetto.
+-- Idempotente. DB condiviso: tocca solo il bucket wa-avatars e le sue policy (prefisso wa_).
+--
+-- Bucket pubblico in lettura: il widget sui siti dei clienti mostra l'immagine tramite URL pubblico
+-- (/storage/v1/object/public/wa-avatars/<client_id>/avatar-<timestamp>.webp), senza login.
+-- Scrittura, modifica e cancellazione solo per gli admin (public.wa_is_admin()).
+-- Le immagini vengono già ritagliate quadrate e ridimensionate a 256 px nel pannello admin.
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('wa-avatars', 'wa-avatars', true, 2097152, array['image/webp', 'image/png', 'image/jpeg'])
+on conflict (id) do update
+  set public = true,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists wa_avatars_admin_select on storage.objects;
+create policy wa_avatars_admin_select on storage.objects for select to authenticated
+  using (bucket_id = 'wa-avatars' and public.wa_is_admin());
+
+drop policy if exists wa_avatars_admin_insert on storage.objects;
+create policy wa_avatars_admin_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'wa-avatars' and public.wa_is_admin());
+
+drop policy if exists wa_avatars_admin_update on storage.objects;
+create policy wa_avatars_admin_update on storage.objects for update to authenticated
+  using (bucket_id = 'wa-avatars' and public.wa_is_admin())
+  with check (bucket_id = 'wa-avatars' and public.wa_is_admin());
+
+drop policy if exists wa_avatars_admin_delete on storage.objects;
+create policy wa_avatars_admin_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'wa-avatars' and public.wa_is_admin());
+
+-- =====================================================================================================================
+-- >>> 0005_schema_recovery.sql
+-- =====================================================================================================================
+-- =====================================================================================================
+-- WISI Assistant — RECUPERO SCHEMA (allinea il database al codice in un solo passaggio)
+--
+-- Quando usarlo: se in produzione mancano migrazioni (es. errore "Could not find the 'recrawl_frequency'
+-- column of 'wa_clients' in the schema cache"). Riunisce 0001 + 0003 + 0004 (e la parte di 0002 che non
+-- richiede segreti) in forma idempotente: si può eseguire anche più volte, su un DB vuoto, parziale o già a posto.
+--
+-- Come: Supabase → SQL Editor → incolla tutto → Run.
+--
+-- Sicurezza dati: non cancella né riscrive dati. Crea solo ciò che manca (IF NOT EXISTS), aggiunge colonne
+-- mancanti con valori di default, sostituisce funzioni / viste / policy / trigger con la versione attuale.
+-- DB condiviso: tocca solo oggetti con prefisso wa_ (bucket wa-documents, wa-avatars).
+--
+-- NON incluso (richiede valori segreti, vedi 0002_cron.sql e 0003_recrawl.sql): i job pg_cron `wa_reports`
+-- (report automatici) e `wa_recrawl` (re-crawl automatico). Senza di essi l'app funziona; mancano solo le
+-- esecuzioni pianificate.
+-- =====================================================================================================
+
+-- ------------------------------------------------------------------------------ estensioni
+create extension if not exists vector;
+create extension if not exists pgcrypto;
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+
+-- ------------------------------------------------------------------------------ tabelle (forma minima)
+-- Se una tabella esiste già non viene toccata qui; le colonne mancanti si aggiungono più sotto.
+create table if not exists public.wa_clients (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  slug text not null unique
+);
+create table if not exists public.wa_pages (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  url text not null
+);
+create table if not exists public.wa_chunks (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  page_id uuid not null references public.wa_pages(id) on delete cascade,
+  idx int not null default 0,
+  content text not null default '',
+  url text not null default ''
+);
+create table if not exists public.wa_crawl_jobs (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade
+);
+create table if not exists public.wa_conversations (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade
+);
+create table if not exists public.wa_messages (
+  id uuid primary key default gen_random_uuid(),
+  conversation_id uuid not null references public.wa_conversations(id) on delete cascade,
+  role text not null default 'user',
+  content text not null default ''
+);
+create table if not exists public.wa_leads (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade
+);
+create table if not exists public.wa_reports (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  period_start date not null default current_date,
+  period_end date not null default current_date
+);
+create table if not exists public.wa_rate_limits (
+  key text primary key,
+  window_start timestamptz not null default now(),
+  count int not null default 0
+);
+create table if not exists public.wa_admins (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+-- ------------------------------------------------------------------------------ colonne (tutte quelle usate dal codice)
+-- wa_clients
+alter table public.wa_clients add column if not exists created_at timestamptz not null default now();
+alter table public.wa_clients add column if not exists updated_at timestamptz not null default now();
+alter table public.wa_clients add column if not exists domain text;
+alter table public.wa_clients add column if not exists status text not null default 'new';
+alter table public.wa_clients add column if not exists model text not null default 'anthropic/claude-haiku-5-5';
+alter table public.wa_clients add column if not exists language text not null default 'auto';
+alter table public.wa_clients add column if not exists instructions text;
+alter table public.wa_clients add column if not exists confidence_threshold numeric not null default 0.35;
+alter table public.wa_clients add column if not exists temperature numeric not null default 0.2;
+alter table public.wa_clients add column if not exists include_patterns text[] not null default '{}';
+alter table public.wa_clients add column if not exists exclude_patterns text[] not null default '{}';
+alter table public.wa_clients add column if not exists last_crawl_at timestamptz;
+alter table public.wa_clients add column if not exists channels text[] not null default '{web,standalone}';
+alter table public.wa_clients add column if not exists allowed_domains text[] not null default '{}';
+alter table public.wa_clients add column if not exists widget jsonb not null default '{}'::jsonb;
+alter table public.wa_clients add column if not exists rate_limit_per_hour int not null default 60;
+alter table public.wa_clients add column if not exists escalation_email text;
+alter table public.wa_clients add column if not exists telegram_bot_token text;
+alter table public.wa_clients add column if not exists whatsapp_phone_id text;
+alter table public.wa_clients add column if not exists whatsapp_token text;
+alter table public.wa_clients add column if not exists report_frequency text not null default 'none';
+alter table public.wa_clients add column if not exists report_recipients text[] not null default '{}';
+alter table public.wa_clients add column if not exists report_auto_send boolean not null default false;
+alter table public.wa_clients add column if not exists last_report_at timestamptz;
+-- (0003) re-crawl automatico
+alter table public.wa_clients add column if not exists recrawl_frequency text not null default 'none';
+alter table public.wa_clients add column if not exists last_recrawl_at timestamptz;
+alter table public.wa_clients add column if not exists last_recrawl_status text;
+alter table public.wa_clients add column if not exists last_recrawl_error text;
+alter table public.wa_clients add column if not exists last_recrawl_job_id uuid;
+-- widget: mai NULL (il widget legge colori, avatar, testi da qui)
+update public.wa_clients set widget = '{}'::jsonb where widget is null or jsonb_typeof(widget) <> 'object';
+
+-- wa_pages
+alter table public.wa_pages add column if not exists created_at timestamptz not null default now();
+alter table public.wa_pages add column if not exists title text;
+alter table public.wa_pages add column if not exists kind text not null default 'page';
+alter table public.wa_pages add column if not exists status text not null default 'pending';
+alter table public.wa_pages add column if not exists enabled boolean not null default true;
+alter table public.wa_pages add column if not exists chunk_count int not null default 0;
+alter table public.wa_pages add column if not exists word_count int not null default 0;
+alter table public.wa_pages add column if not exists content_hash text;
+alter table public.wa_pages add column if not exists error text;
+alter table public.wa_pages add column if not exists storage_path text;
+alter table public.wa_pages add column if not exists link text;
+alter table public.wa_pages add column if not exists last_crawled_at timestamptz;
+
+-- wa_chunks
+alter table public.wa_chunks add column if not exists anchor text;
+alter table public.wa_chunks add column if not exists heading_path text;
+alter table public.wa_chunks add column if not exists title text;
+alter table public.wa_chunks add column if not exists embedding vector(1536);
+alter table public.wa_chunks add column if not exists token_count int;
+
+-- wa_crawl_jobs
+alter table public.wa_crawl_jobs add column if not exists created_at timestamptz not null default now();
+alter table public.wa_crawl_jobs add column if not exists started_at timestamptz;
+alter table public.wa_crawl_jobs add column if not exists finished_at timestamptz;
+alter table public.wa_crawl_jobs add column if not exists status text not null default 'queued';
+alter table public.wa_crawl_jobs add column if not exists total_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists done_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists error_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists current_url text;
+alter table public.wa_crawl_jobs add column if not exists error text;
+-- (0003) storico esecuzioni
+alter table public.wa_crawl_jobs add column if not exists trigger text not null default 'manual';
+alter table public.wa_crawl_jobs add column if not exists mapped_count int;
+alter table public.wa_crawl_jobs add column if not exists new_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists updated_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists unchanged_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists removed_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists summary text;
+
+-- wa_conversations
+alter table public.wa_conversations add column if not exists created_at timestamptz not null default now();
+alter table public.wa_conversations add column if not exists updated_at timestamptz not null default now();
+alter table public.wa_conversations add column if not exists channel text not null default 'web';
+alter table public.wa_conversations add column if not exists external_id text;
+alter table public.wa_conversations add column if not exists status text not null default 'open';
+alter table public.wa_conversations add column if not exists escalation_reason text;
+alter table public.wa_conversations add column if not exists visitor_id text;
+alter table public.wa_conversations add column if not exists visitor_label text;
+alter table public.wa_conversations add column if not exists page_url text;
+alter table public.wa_conversations add column if not exists lead_name text;
+alter table public.wa_conversations add column if not exists lead_email text;
+alter table public.wa_conversations add column if not exists lead_phone text;
+alter table public.wa_conversations add column if not exists last_message text;
+alter table public.wa_conversations add column if not exists message_count int not null default 0;
+alter table public.wa_conversations add column if not exists language text;
+
+-- wa_messages
+alter table public.wa_messages add column if not exists created_at timestamptz not null default now();
+alter table public.wa_messages add column if not exists sources jsonb;
+alter table public.wa_messages add column if not exists no_answer boolean not null default false;
+alter table public.wa_messages add column if not exists feedback smallint;
+alter table public.wa_messages add column if not exists model text;
+alter table public.wa_messages add column if not exists tokens_in int;
+alter table public.wa_messages add column if not exists tokens_out int;
+
+-- wa_leads
+alter table public.wa_leads add column if not exists conversation_id uuid references public.wa_conversations(id) on delete set null;
+alter table public.wa_leads add column if not exists created_at timestamptz not null default now();
+alter table public.wa_leads add column if not exists name text;
+alter table public.wa_leads add column if not exists email text;
+alter table public.wa_leads add column if not exists phone text;
+alter table public.wa_leads add column if not exists channel text;
+
+-- wa_reports
+alter table public.wa_reports add column if not exists created_at timestamptz not null default now();
+alter table public.wa_reports add column if not exists subject text;
+alter table public.wa_reports add column if not exists body_md text;
+alter table public.wa_reports add column if not exists stats jsonb;
+alter table public.wa_reports add column if not exists recipients text[] not null default '{}';
+alter table public.wa_reports add column if not exists status text not null default 'draft';
+alter table public.wa_reports add column if not exists sent_at timestamptz;
+alter table public.wa_reports add column if not exists error text;
+
+-- ------------------------------------------------------------------------------ vincoli e indici
+-- unicità (client_id, url): serve all'upsert del crawler (on_conflict=client_id,url)
+do $$ begin
+  if not exists (
+    select 1 from pg_index i
+    where i.indrelid = 'public.wa_pages'::regclass and i.indisunique
+      and (select array_agg(a.attname::text order by a.attname) from pg_attribute a
+           where a.attrelid = i.indrelid and a.attnum = any(i.indkey)) = array['client_id', 'url']
+  ) then
+    create unique index wa_pages_client_url_uniq on public.wa_pages(client_id, url);
+  end if;
+end $$;
+
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'wa_clients_recrawl_frequency_chk') then
+    update public.wa_clients set recrawl_frequency = 'none' where recrawl_frequency not in ('none', 'daily', 'weekly', 'monthly');
+    alter table public.wa_clients add constraint wa_clients_recrawl_frequency_chk
+      check (recrawl_frequency in ('none', 'daily', 'weekly', 'monthly'));
+  end if;
+end $$;
+
+create index if not exists wa_pages_client_idx on public.wa_pages(client_id);
+create index if not exists wa_chunks_client_idx on public.wa_chunks(client_id);
+create index if not exists wa_chunks_page_idx on public.wa_chunks(page_id);
+create index if not exists wa_chunks_embedding_idx on public.wa_chunks using hnsw (embedding vector_cosine_ops);
+create index if not exists wa_crawl_jobs_client_idx on public.wa_crawl_jobs(client_id, created_at desc);
+create index if not exists wa_conversations_client_idx on public.wa_conversations(client_id, created_at desc);
+create index if not exists wa_conversations_status_idx on public.wa_conversations(status);
+create index if not exists wa_conversations_external_idx on public.wa_conversations(client_id, channel, external_id);
+create index if not exists wa_messages_conv_idx on public.wa_messages(conversation_id, created_at);
+create index if not exists wa_leads_client_idx on public.wa_leads(client_id, created_at desc);
+create index if not exists wa_reports_client_idx on public.wa_reports(client_id, created_at desc);
+
+-- ------------------------------------------------------------------------------ funzioni e trigger
+create or replace function public.wa_on_message_insert() returns trigger language plpgsql as $$
+begin
+  update public.wa_conversations
+     set last_message = left(new.content, 200),
+         message_count = message_count + 1,
+         updated_at = now()
+   where id = new.conversation_id;
+  return new;
+end $$;
+drop trigger if exists wa_messages_after_insert on public.wa_messages;
+create trigger wa_messages_after_insert after insert on public.wa_messages for each row execute function public.wa_on_message_insert();
+
+create or replace function public.wa_touch_updated_at() returns trigger language plpgsql as $$
+begin new.updated_at = now(); return new; end $$;
+drop trigger if exists wa_clients_touch on public.wa_clients;
+create trigger wa_clients_touch before update on public.wa_clients for each row execute function public.wa_touch_updated_at();
+
+create or replace function public.wa_match_chunks(
+  p_client_id uuid,
+  p_embedding vector(1536),
+  p_match_count int default 8,
+  p_min_similarity float default 0.0
+) returns table (
+  id uuid, page_id uuid, content text, url text, anchor text, heading_path text, title text, similarity float
+) language sql stable as $$
+  select c.id, c.page_id, c.content, c.url, c.anchor, c.heading_path, c.title,
+         1 - (c.embedding <=> p_embedding) as similarity
+    from public.wa_chunks c
+    join public.wa_pages p on p.id = c.page_id
+   where c.client_id = p_client_id
+     and p.enabled = true
+     and 1 - (c.embedding <=> p_embedding) >= p_min_similarity
+   order by c.embedding <=> p_embedding
+   limit p_match_count;
+$$;
+
+create or replace function public.wa_check_rate_limit(p_key text, p_limit int) returns boolean language plpgsql as $$
+declare r record;
+begin
+  select * into r from public.wa_rate_limits where key = p_key for update;
+  if not found then
+    insert into public.wa_rate_limits(key, window_start, count) values (p_key, now(), 1);
+    return true;
+  end if;
+  if r.window_start < now() - interval '1 hour' then
+    update public.wa_rate_limits set window_start = now(), count = 1 where key = p_key;
+    return true;
+  end if;
+  if r.count >= p_limit then return false; end if;
+  update public.wa_rate_limits set count = count + 1 where key = p_key;
+  return true;
+end $$;
+
+alter table public.wa_admins enable row level security;
+create or replace function public.wa_is_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.wa_admins where user_id = auth.uid());
+$$;
+
+revoke execute on function public.wa_is_admin() from public, anon;
+grant execute on function public.wa_is_admin() to authenticated, service_role;
+revoke execute on function public.wa_match_chunks(uuid, vector, int, float) from public, anon;
+revoke execute on function public.wa_check_rate_limit(text, int) from public, anon;
+grant execute on function public.wa_match_chunks(uuid, vector, int, float) to service_role;
+grant execute on function public.wa_check_rate_limit(text, int) to service_role;
+
+
+-- ------------------------------------------------------------------------------ vista statistiche (dashboard)
+create or replace view public.wa_client_stats with (security_invoker = true) as
+select c.id as client_id,
+  (select count(*) from public.wa_pages p where p.client_id = c.id and p.status = 'ok' and p.enabled) as pages_indexed,
+  (select coalesce(sum(p.chunk_count),0) from public.wa_pages p where p.client_id = c.id and p.enabled) as chunks,
+  (select count(*) from public.wa_conversations v where v.client_id = c.id and v.created_at > now() - interval '30 days') as conversations_30d,
+  (select count(*) from public.wa_messages m join public.wa_conversations v on v.id = m.conversation_id where v.client_id = c.id and m.created_at > now() - interval '30 days') as messages_30d,
+  (select count(*) from public.wa_conversations v where v.client_id = c.id and v.status in ('escalated','human')) as open_escalations,
+  (select count(*) from public.wa_leads l where l.client_id = c.id) as leads,
+  (select case when count(*) = 0 then null else round(100.0 * count(*) filter (where v.status not in ('escalated','human')) / count(*)) end
+     from public.wa_conversations v where v.client_id = c.id and v.created_at > now() - interval '30 days') as resolution_rate
+from public.wa_clients c;
+
+-- ------------------------------------------------------------------------------ RLS: accesso solo agli admin
+-- (widget, pagina standalone e canali passano dalle Edge Functions con service role)
+do $$
+declare t text;
+begin
+  foreach t in array array['wa_clients','wa_pages','wa_chunks','wa_crawl_jobs','wa_conversations','wa_messages','wa_leads','wa_reports','wa_rate_limits'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists wa_admin_all on public.%I', t);
+    execute format('create policy wa_admin_all on public.%I for all to authenticated using (public.wa_is_admin()) with check (public.wa_is_admin())', t);
+  end loop;
+end $$;
+
+-- ------------------------------------------------------------------------------ realtime (aggiornamenti live in dashboard)
+do $$
+declare t text;
+begin
+  foreach t in array array['wa_clients','wa_pages','wa_crawl_jobs','wa_conversations','wa_messages'] loop
+    if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+      begin
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      exception when others then raise notice 'realtime: % non aggiunta (%)', t, sqlerrm;
+      end;
+    end if;
+  end loop;
+end $$;
+
+-- ------------------------------------------------------------------------------ storage
+-- wa-documents: privato, documenti caricati in Knowledge
+insert into storage.buckets (id, name, public) values ('wa-documents', 'wa-documents', false) on conflict (id) do nothing;
+drop policy if exists wa_documents_admin on storage.objects;
+create policy wa_documents_admin on storage.objects for all to authenticated
+  using (bucket_id = 'wa-documents' and public.wa_is_admin())
+  with check (bucket_id = 'wa-documents' and public.wa_is_admin());
+
+-- (0004) wa-avatars: pubblico in lettura (immagini del widget), scrittura solo admin
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('wa-avatars', 'wa-avatars', true, 2097152, array['image/webp', 'image/png', 'image/jpeg'])
+on conflict (id) do update
+  set public = true, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+drop policy if exists wa_avatars_admin_select on storage.objects;
+create policy wa_avatars_admin_select on storage.objects for select to authenticated
+  using (bucket_id = 'wa-avatars' and public.wa_is_admin());
+drop policy if exists wa_avatars_admin_insert on storage.objects;
+create policy wa_avatars_admin_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'wa-avatars' and public.wa_is_admin());
+drop policy if exists wa_avatars_admin_update on storage.objects;
+create policy wa_avatars_admin_update on storage.objects for update to authenticated
+  using (bucket_id = 'wa-avatars' and public.wa_is_admin())
+  with check (bucket_id = 'wa-avatars' and public.wa_is_admin());
+drop policy if exists wa_avatars_admin_delete on storage.objects;
+create policy wa_avatars_admin_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'wa-avatars' and public.wa_is_admin());
+
+-- ------------------------------------------------------------------------------ cron senza segreti (0002)
+do $$ begin
+  if exists (select 1 from cron.job where jobname = 'wa_ratelimit_cleanup') then
+    perform cron.unschedule('wa_ratelimit_cleanup');
+  end if;
+  perform cron.schedule('wa_ratelimit_cleanup', '15 3 * * *', $c$ delete from public.wa_rate_limits where window_start < now() - interval '2 hours'; $c$);
+exception when others then raise notice 'pg_cron non disponibile: %', sqlerrm;
+end $$;
+
+-- ------------------------------------------------------------------------------ verifica + cache dello schema
+do $$
+declare missing text;
+begin
+  select string_agg(c, ', ') into missing from unnest(array['recrawl_frequency','last_recrawl_at','last_recrawl_status','last_recrawl_error','last_recrawl_job_id','widget']) c
+  where not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'wa_clients' and column_name = c);
+  if missing is not null then raise exception 'Colonne ancora mancanti in wa_clients: %', missing; end if;
+  raise notice 'WISI Assistant: schema allineato.';
+end $$;
+
+-- PostgREST (API di Supabase) ricarica lo schema: sparisce l'errore "... in the schema cache"
+
+-- =====================================================================================================================
+-- >>> 0006_organizations.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0006: ORGANIZZAZIONI, RUOLI, INVITI E CONTROLLI DI ACCESSO
+--
+-- Cosa fa (idempotente: si può eseguire più volte, non cancella dati):
+--   1. nuove tabelle: wa_organizations, wa_org_members (owner / admin / collaborator), wa_client_assignments,
+--      wa_invites, wa_settings (impostazioni globali, es. iscrizione libera)
+--   2. wa_clients.org_id: ogni cliente appartiene a un'organizzazione
+--   3. funzioni di accesso (security definer, senza ricorsioni): wa_is_member, wa_org_role, wa_is_org_admin,
+--      wa_can_access_client, wa_can_access_conversation, wa_can_access_storage_path
+--   4. RLS riscritta su TUTTE le tabelle wa_ e sui bucket wa-documents / wa-avatars
+--   5. funzioni per team e inviti (le uniche vie per cambiare membri, ruoli, assegnazioni, inviti)
+--   6. migrazione dati: organizzazione "Sardesk", amministratori attuali (wa_admins) → owner + admin,
+--      tutti i clienti esistenti → organizzazione Sardesk
+--
+-- DB condiviso: tocca solo oggetti con prefisso wa_ (e le policy wa_ sui bucket wa-).
+-- Ritorno indietro: supabase/migrations/0006_organizations_rollback.sql
+-- =====================================================================================================================
+
+-- ------------------------------------------------------------------------------ 1. tabelle
+create table if not exists public.wa_organizations (
+  id uuid primary key default gen_random_uuid(),
+  slug text not null unique,
+  name text not null,
+  -- piano e limiti: per i pagamenti futuri. null = nessun limite. Li cambia solo il service role / SQL Editor.
+  plan text not null default 'free',
+  limits jsonb not null default '{"clients": null, "messages_per_month": null, "members": null}'::jsonb,
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.wa_org_members (
+  org_id uuid not null references public.wa_organizations(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  role text not null check (role in ('owner', 'admin', 'collaborator')),
+  email text,                                   -- copia per mostrarla nel Team (auth.users non è leggibile dal client)
+  invited_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (org_id, user_id)
+);
+-- un solo owner per organizzazione
+create unique index if not exists wa_org_members_one_owner on public.wa_org_members (org_id) where role = 'owner';
+create index if not exists wa_org_members_user on public.wa_org_members (user_id);
+
+create table if not exists public.wa_client_assignments (
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  org_id uuid not null references public.wa_organizations(id) on delete cascade,
+  assigned_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (client_id, user_id)
+);
+create index if not exists wa_client_assignments_user on public.wa_client_assignments (user_id);
+create index if not exists wa_client_assignments_org on public.wa_client_assignments (org_id);
+
+create table if not exists public.wa_invites (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references public.wa_organizations(id) on delete cascade,
+  email text not null,
+  role text not null check (role in ('admin', 'collaborator')),
+  client_ids uuid[] not null default '{}',
+  token_hash text not null unique,              -- sha256 del token: il link in chiaro si vede solo alla creazione
+  expires_at timestamptz not null,
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  accepted_at timestamptz,
+  accepted_by uuid references auth.users(id) on delete set null,
+  revoked_at timestamptz
+);
+create index if not exists wa_invites_org on public.wa_invites (org_id);
+
+create table if not exists public.wa_settings (
+  key text primary key,
+  value jsonb not null,
+  updated_at timestamptz not null default now()
+);
+-- iscrizione libera: spenta (solo su invito). Per attivarla: update public.wa_settings set value = 'true' where key = 'public_signup';
+insert into public.wa_settings (key, value) values ('public_signup', 'false'::jsonb) on conflict (key) do nothing;
+
+-- ------------------------------------------------------------------------------ 2. cliente → organizzazione
+alter table public.wa_clients add column if not exists org_id uuid references public.wa_organizations(id) on delete restrict;
+create index if not exists wa_clients_org on public.wa_clients (org_id);
+
+-- ------------------------------------------------------------------------------ 3. funzioni di accesso
+-- security definer + search_path vuoto: leggono le tabelle senza passare dalla RLS (niente ricorsioni).
+create or replace function public.wa_org_role(p_org uuid) returns text
+language sql stable security definer set search_path = '' as $$
+  select role from public.wa_org_members where org_id = p_org and user_id = auth.uid();
+$$;
+
+create or replace function public.wa_is_member(p_org uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.wa_org_members where org_id = p_org and user_id = auth.uid());
+$$;
+
+create or replace function public.wa_is_org_admin(p_org uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.wa_org_members where org_id = p_org and user_id = auth.uid() and role in ('owner', 'admin'));
+$$;
+
+-- owner/admin dell'organizzazione del cliente, oppure collaboratore a cui il cliente è assegnato
+create or replace function public.wa_can_access_client(p_client uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1
+    from public.wa_clients c
+    join public.wa_org_members m on m.org_id = c.org_id and m.user_id = auth.uid()
+    where c.id = p_client
+      and (m.role in ('owner', 'admin')
+           or exists (select 1 from public.wa_client_assignments a where a.client_id = c.id and a.user_id = auth.uid()))
+  );
+$$;
+
+create or replace function public.wa_can_access_conversation(p_conversation uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.wa_conversations v where v.id = p_conversation and public.wa_can_access_client(v.client_id));
+$$;
+
+-- file nei bucket: il primo segmento del percorso è l'id del cliente ("<client_id>/file.pdf")
+create or replace function public.wa_can_access_storage_path(p_name text) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+declare v uuid;
+begin
+  begin v := split_part(p_name, '/', 1)::uuid; exception when others then return false; end;
+  return public.wa_can_access_client(v);
+end $$;
+
+-- compatibilità: chi è in wa_admins oppure owner/admin di un'organizzazione (le nuove policy non la usano)
+create or replace function public.wa_is_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.wa_admins where user_id = auth.uid())
+      or exists (select 1 from public.wa_org_members where user_id = auth.uid() and role in ('owner', 'admin'));
+$$;
+
+-- ------------------------------------------------------------------------------ trigger di protezione
+-- wa_clients: org_id impostato in automatico se manca (utente admin di una sola organizzazione), mai spostato
+-- da un utente; limite clienti del piano.
+create or replace function public.wa_clients_org_guard() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare v_org uuid; v_lim int; v_n int;
+begin
+  if tg_op = 'INSERT' then
+    if new.org_id is null and auth.uid() is not null then
+      select m.org_id into v_org from public.wa_org_members m where m.user_id = auth.uid() and m.role in ('owner', 'admin');
+      if (select count(*) from public.wa_org_members m where m.user_id = auth.uid() and m.role in ('owner', 'admin')) = 1 then
+        new.org_id := v_org;
+      end if;
+    end if;
+    if new.org_id is null and auth.uid() is not null then
+      raise exception 'Organizzazione del cliente mancante' using errcode = '42501';
+    end if;
+    if new.org_id is not null then
+      select (o.limits ->> 'clients')::int into v_lim from public.wa_organizations o where o.id = new.org_id;
+      if v_lim is not null then
+        select count(*) into v_n from public.wa_clients c where c.org_id = new.org_id;
+        if v_n >= v_lim then raise exception 'Limite clienti del piano raggiunto (%)', v_lim using errcode = '42501'; end if;
+      end if;
+    end if;
+  elsif tg_op = 'UPDATE' then
+    if new.org_id is distinct from old.org_id and auth.uid() is not null then
+      raise exception 'Non si può spostare un cliente in un''altra organizzazione' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists wa_clients_org_guard on public.wa_clients;
+create trigger wa_clients_org_guard before insert or update on public.wa_clients for each row execute function public.wa_clients_org_guard();
+
+-- wa_organizations: piano e limiti cambiano solo da SQL Editor / service role (pagamenti futuri)
+create or replace function public.wa_org_plan_guard() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is not null and (new.plan is distinct from old.plan or new.limits is distinct from old.limits
+                                 or new.slug is distinct from old.slug or new.id is distinct from old.id) then
+    raise exception 'Piano e limiti non sono modificabili da qui' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+drop trigger if exists wa_org_plan_guard on public.wa_organizations;
+create trigger wa_org_plan_guard before update on public.wa_organizations for each row execute function public.wa_org_plan_guard();
+
+-- ------------------------------------------------------------------------------ 4. RLS
+alter table public.wa_organizations enable row level security;
+alter table public.wa_org_members enable row level security;
+alter table public.wa_client_assignments enable row level security;
+alter table public.wa_invites enable row level security;
+alter table public.wa_settings enable row level security;
+alter table public.wa_admins enable row level security;
+
+drop policy if exists wa_org_select on public.wa_organizations;
+create policy wa_org_select on public.wa_organizations for select to authenticated using (public.wa_is_member(id));
+drop policy if exists wa_org_update on public.wa_organizations;
+create policy wa_org_update on public.wa_organizations for update to authenticated
+  using (public.wa_is_org_admin(id)) with check (public.wa_is_org_admin(id));
+
+-- membri: owner/admin vedono tutto il team, un collaboratore solo la propria riga. Scritture solo via funzioni.
+drop policy if exists wa_members_select on public.wa_org_members;
+create policy wa_members_select on public.wa_org_members for select to authenticated
+  using (user_id = auth.uid() or public.wa_is_org_admin(org_id));
+
+drop policy if exists wa_assign_select on public.wa_client_assignments;
+create policy wa_assign_select on public.wa_client_assignments for select to authenticated
+  using (user_id = auth.uid() or public.wa_is_org_admin(org_id));
+
+drop policy if exists wa_invites_select on public.wa_invites;
+create policy wa_invites_select on public.wa_invites for select to authenticated
+  using (public.wa_is_org_admin(org_id) or (created_by = auth.uid() and public.wa_is_member(org_id)));
+
+drop policy if exists wa_settings_select on public.wa_settings;
+create policy wa_settings_select on public.wa_settings for select to anon, authenticated using (true);
+
+-- clienti
+drop policy if exists wa_admin_all on public.wa_clients;
+drop policy if exists wa_clients_select on public.wa_clients;
+drop policy if exists wa_clients_insert on public.wa_clients;
+drop policy if exists wa_clients_update on public.wa_clients;
+drop policy if exists wa_clients_delete on public.wa_clients;
+create policy wa_clients_select on public.wa_clients for select to authenticated using (public.wa_can_access_client(id));
+create policy wa_clients_insert on public.wa_clients for insert to authenticated with check (public.wa_is_org_admin(org_id));
+create policy wa_clients_update on public.wa_clients for update to authenticated
+  using (public.wa_can_access_client(id)) with check (public.wa_can_access_client(id));
+create policy wa_clients_delete on public.wa_clients for delete to authenticated using (public.wa_is_org_admin(org_id));
+
+-- tabelle con client_id: accesso = accesso al cliente
+do $$
+declare t text;
+begin
+  foreach t in array array['wa_pages','wa_chunks','wa_crawl_jobs','wa_conversations','wa_leads','wa_reports'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists wa_admin_all on public.%I', t);
+    execute format('drop policy if exists wa_client_access on public.%I', t);
+    execute format('create policy wa_client_access on public.%I for all to authenticated using (public.wa_can_access_client(client_id)) with check (public.wa_can_access_client(client_id))', t);
+  end loop;
+end $$;
+
+-- messaggi: tramite la conversazione
+alter table public.wa_messages enable row level security;
+drop policy if exists wa_admin_all on public.wa_messages;
+drop policy if exists wa_client_access on public.wa_messages;
+create policy wa_client_access on public.wa_messages for all to authenticated
+  using (public.wa_can_access_conversation(conversation_id)) with check (public.wa_can_access_conversation(conversation_id));
+
+-- rate limit: solo service role (Edge Functions)
+alter table public.wa_rate_limits enable row level security;
+drop policy if exists wa_admin_all on public.wa_rate_limits;
+
+-- storage: percorsi "<client_id>/…"
+drop policy if exists wa_documents_admin on storage.objects;
+drop policy if exists wa_documents_access on storage.objects;
+create policy wa_documents_access on storage.objects for all to authenticated
+  using (bucket_id = 'wa-documents' and public.wa_can_access_storage_path(name))
+  with check (bucket_id = 'wa-documents' and public.wa_can_access_storage_path(name));
+drop policy if exists wa_avatars_admin_select on storage.objects;
+drop policy if exists wa_avatars_admin_insert on storage.objects;
+drop policy if exists wa_avatars_admin_update on storage.objects;
+drop policy if exists wa_avatars_admin_delete on storage.objects;
+drop policy if exists wa_avatars_access on storage.objects;
+create policy wa_avatars_access on storage.objects for all to authenticated
+  using (bucket_id = 'wa-avatars' and public.wa_can_access_storage_path(name))
+  with check (bucket_id = 'wa-avatars' and public.wa_can_access_storage_path(name));
+
+-- ------------------------------------------------------------------------------ 5. funzioni per team e inviti
+-- token: due uuid v4 (generatore casuale sicuro) → 64 caratteri esadecimali; in tabella solo lo sha256
+create or replace function public.wa_new_token() returns text
+language sql volatile set search_path = '' as $$
+  select replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
+$$;
+create or replace function public.wa_hash_token(p_token text) returns text
+language sql immutable set search_path = '' as $$
+  select encode(sha256(convert_to(coalesce(p_token, ''), 'UTF8')), 'hex');
+$$;
+
+-- crea un invito. owner/admin: ruolo admin o collaboratore, qualsiasi cliente dell'organizzazione.
+-- collaboratore: solo ruolo collaboratore e solo clienti assegnati anche a lui.
+create or replace function public.wa_create_invite(p_org uuid, p_email text, p_role text, p_client_ids uuid[] default '{}', p_days int default 7)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_role text := public.wa_org_role(p_org);
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_clients uuid[] := coalesce(p_client_ids, '{}');
+  v_token text := public.wa_new_token();
+  v_lim int; v_n int; v_id uuid; v_exp timestamptz;
+begin
+  if auth.uid() is null or v_role is null then raise exception 'Non fai parte di questa organizzazione' using errcode = '42501'; end if;
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'Email non valida' using errcode = '22023'; end if;
+  if p_role not in ('admin', 'collaborator') then raise exception 'Ruolo non valido' using errcode = '22023'; end if;
+  if v_role = 'collaborator' and p_role <> 'collaborator' then raise exception 'Un collaboratore può invitare solo collaboratori' using errcode = '42501'; end if;
+  if exists (select 1 from public.wa_org_members m join auth.users u on u.id = m.user_id where m.org_id = p_org and lower(u.email) = v_email) then
+    raise exception 'Questa persona fa già parte dell''organizzazione' using errcode = '23505';
+  end if;
+  if p_role = 'admin' then v_clients := '{}'; end if;  -- gli admin vedono già tutti i clienti
+  -- i clienti devono essere dell'organizzazione e, per un collaboratore, assegnati anche a lui
+  if exists (
+    select 1 from unnest(v_clients) cid
+    where not exists (select 1 from public.wa_clients c where c.id = cid and c.org_id = p_org)
+       or (v_role = 'collaborator' and not exists (select 1 from public.wa_client_assignments a where a.client_id = cid and a.user_id = auth.uid()))
+  ) then raise exception 'Puoi assegnare solo clienti a cui hai accesso' using errcode = '42501'; end if;
+  if p_role = 'collaborator' and cardinality(v_clients) = 0 then raise exception 'Scegli almeno un cliente per il collaboratore' using errcode = '22023'; end if;
+  -- limite membri del piano (membri + inviti in sospeso)
+  select (o.limits ->> 'members')::int into v_lim from public.wa_organizations o where o.id = p_org;
+  if v_lim is not null then
+    select (select count(*) from public.wa_org_members where org_id = p_org)
+         + (select count(*) from public.wa_invites where org_id = p_org and accepted_at is null and revoked_at is null and expires_at > now()) into v_n;
+    if v_n >= v_lim then raise exception 'Limite membri del piano raggiunto (%)', v_lim using errcode = '42501'; end if;
+  end if;
+  -- un solo invito valido per email: i precedenti vengono revocati
+  update public.wa_invites set revoked_at = now()
+   where org_id = p_org and lower(email) = v_email and accepted_at is null and revoked_at is null;
+  v_exp := now() + make_interval(days => greatest(1, least(coalesce(p_days, 7), 30)));
+  insert into public.wa_invites (org_id, email, role, client_ids, token_hash, expires_at, created_by)
+  values (p_org, v_email, p_role, (select coalesce(array_agg(distinct x), '{}') from unnest(v_clients) x), public.wa_hash_token(v_token), v_exp, auth.uid())
+  returning id into v_id;
+  return jsonb_build_object('id', v_id, 'token', v_token, 'expires_at', v_exp);
+end $$;
+
+-- nuovo link (il vecchio smette di funzionare) e nuova scadenza
+create or replace function public.wa_renew_invite(p_invite uuid, p_days int default 7)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare i public.wa_invites; v_token text := public.wa_new_token(); v_exp timestamptz;
+begin
+  select * into i from public.wa_invites where id = p_invite;
+  if i.id is null or not (public.wa_is_org_admin(i.org_id) or (i.created_by = auth.uid() and public.wa_is_member(i.org_id))) then
+    raise exception 'Invito non trovato' using errcode = '42501';
+  end if;
+  if i.accepted_at is not null then raise exception 'Invito già accettato' using errcode = '22023'; end if;
+  v_exp := now() + make_interval(days => greatest(1, least(coalesce(p_days, 7), 30)));
+  update public.wa_invites set token_hash = public.wa_hash_token(v_token), expires_at = v_exp, revoked_at = null where id = p_invite;
+  return jsonb_build_object('id', p_invite, 'token', v_token, 'expires_at', v_exp);
+end $$;
+
+create or replace function public.wa_revoke_invite(p_invite uuid) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare i public.wa_invites;
+begin
+  select * into i from public.wa_invites where id = p_invite;
+  if i.id is null or not (public.wa_is_org_admin(i.org_id) or (i.created_by = auth.uid() and public.wa_is_member(i.org_id))) then
+    raise exception 'Invito non trovato' using errcode = '42501';
+  end if;
+  update public.wa_invites set revoked_at = now() where id = p_invite and accepted_at is null;
+end $$;
+
+-- informazioni pubbliche su un invito (pagina del link, anche senza login)
+create or replace function public.wa_invite_info(p_token text) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare i public.wa_invites; v_org text;
+begin
+  select * into i from public.wa_invites where token_hash = public.wa_hash_token(p_token);
+  if i.id is null then return jsonb_build_object('status', 'not_found'); end if;
+  select name into v_org from public.wa_organizations where id = i.org_id;
+  return jsonb_build_object(
+    'status', case when i.accepted_at is not null then 'used' when i.revoked_at is not null then 'revoked' when i.expires_at <= now() then 'expired' else 'valid' end,
+    'org_name', v_org, 'email', i.email, 'role', i.role, 'client_count', cardinality(i.client_ids), 'expires_at', i.expires_at);
+end $$;
+
+-- accetta: l'utente collegato (con la stessa email dell'invito) entra nell'organizzazione con quel ruolo
+create or replace function public.wa_accept_invite(p_token text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare i public.wa_invites; v_email text; v_cur text; v_creator_role text;
+begin
+  if auth.uid() is null then raise exception 'Accedi per accettare l''invito' using errcode = '42501'; end if;
+  select * into i from public.wa_invites where token_hash = public.wa_hash_token(p_token) for update;
+  if i.id is null or i.revoked_at is not null then raise exception 'Invito non valido o revocato' using errcode = '22023'; end if;
+  if i.accepted_at is not null then raise exception 'Questo invito è già stato usato' using errcode = '22023'; end if;
+  if i.expires_at <= now() then raise exception 'Invito scaduto: chiedi un nuovo link' using errcode = '22023'; end if;
+  select lower(email) into v_email from auth.users where id = auth.uid();
+  if v_email is distinct from lower(i.email) then
+    raise exception 'Questo invito è per %: accedi con quell''indirizzo', i.email using errcode = '42501';
+  end if;
+
+  select role into v_cur from public.wa_org_members where org_id = i.org_id and user_id = auth.uid();
+  if v_cur is null then
+    insert into public.wa_org_members (org_id, user_id, role, email, invited_by) values (i.org_id, auth.uid(), i.role, v_email, i.created_by);
+    v_cur := i.role;
+  elsif v_cur = 'collaborator' and i.role = 'admin' then
+    update public.wa_org_members set role = 'admin' where org_id = i.org_id and user_id = auth.uid();
+    v_cur := 'admin';
+  end if;
+
+  if v_cur = 'collaborator' then
+    -- se l'invito viene da un collaboratore, solo i clienti che ha ancora lui
+    select role into v_creator_role from public.wa_org_members where org_id = i.org_id and user_id = i.created_by;
+    insert into public.wa_client_assignments (client_id, user_id, org_id, assigned_by)
+    select c.id, auth.uid(), i.org_id, i.created_by
+    from public.wa_clients c
+    where c.id = any (i.client_ids) and c.org_id = i.org_id
+      and (v_creator_role in ('owner', 'admin')
+           or exists (select 1 from public.wa_client_assignments a where a.client_id = c.id and a.user_id = i.created_by))
+    on conflict (client_id, user_id) do nothing;
+  end if;
+
+  update public.wa_invites set accepted_at = now(), accepted_by = auth.uid() where id = i.id;
+  return jsonb_build_object('org_id', i.org_id, 'role', v_cur);
+end $$;
+
+-- ruolo di un membro: solo owner/admin; l'owner non si tocca
+create or replace function public.wa_set_member_role(p_org uuid, p_user uuid, p_role text) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare v_target text;
+begin
+  if not public.wa_is_org_admin(p_org) then raise exception 'Solo owner e admin gestiscono il team' using errcode = '42501'; end if;
+  if p_role not in ('admin', 'collaborator') then raise exception 'Ruolo non valido' using errcode = '22023'; end if;
+  select role into v_target from public.wa_org_members where org_id = p_org and user_id = p_user;
+  if v_target is null then raise exception 'Membro non trovato' using errcode = '22023'; end if;
+  if v_target = 'owner' then raise exception 'L''owner non può essere declassato' using errcode = '42501'; end if;
+  update public.wa_org_members set role = p_role where org_id = p_org and user_id = p_user;
+end $$;
+
+-- rimozione: owner/admin rimuovono chiunque tranne l'owner; chiunque (non owner) può uscire da solo
+create or replace function public.wa_remove_member(p_org uuid, p_user uuid) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare v_target text;
+begin
+  if not (public.wa_is_org_admin(p_org) or p_user = auth.uid()) then raise exception 'Solo owner e admin rimuovono membri' using errcode = '42501'; end if;
+  select role into v_target from public.wa_org_members where org_id = p_org and user_id = p_user;
+  if v_target is null then raise exception 'Membro non trovato' using errcode = '22023'; end if;
+  if v_target = 'owner' then raise exception 'L''owner non può essere rimosso' using errcode = '42501'; end if;
+  delete from public.wa_client_assignments where org_id = p_org and user_id = p_user;
+  delete from public.wa_org_members where org_id = p_org and user_id = p_user;
+end $$;
+
+-- clienti assegnati a un collaboratore (sostituisce l'elenco): solo owner/admin
+create or replace function public.wa_set_client_assignments(p_org uuid, p_user uuid, p_client_ids uuid[]) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if not public.wa_is_org_admin(p_org) then raise exception 'Solo owner e admin assegnano i clienti' using errcode = '42501'; end if;
+  if not exists (select 1 from public.wa_org_members where org_id = p_org and user_id = p_user and role = 'collaborator') then
+    raise exception 'Si assegnano clienti solo ai collaboratori' using errcode = '22023';
+  end if;
+  if exists (select 1 from unnest(coalesce(p_client_ids, '{}')) cid where not exists (select 1 from public.wa_clients c where c.id = cid and c.org_id = p_org)) then
+    raise exception 'Cliente non dell''organizzazione' using errcode = '42501';
+  end if;
+  delete from public.wa_client_assignments where org_id = p_org and user_id = p_user and not (client_id = any (coalesce(p_client_ids, '{}')));
+  insert into public.wa_client_assignments (client_id, user_id, org_id, assigned_by)
+  select distinct cid, p_user, p_org, auth.uid() from unnest(coalesce(p_client_ids, '{}')) cid
+  on conflict (client_id, user_id) do nothing;
+end $$;
+
+-- iscrizione libera (se attivata in wa_settings): chi si iscrive crea la propria organizzazione e ne è owner
+create or replace function public.wa_signup_create_org(p_name text) returns uuid
+language plpgsql volatile security definer set search_path = '' as $$
+declare v_org uuid; v_email text; v_name text := nullif(trim(coalesce(p_name, '')), '');
+begin
+  if auth.uid() is null then raise exception 'Accedi prima' using errcode = '42501'; end if;
+  if coalesce((select value from public.wa_settings where key = 'public_signup'), 'false'::jsonb) <> 'true'::jsonb then
+    raise exception 'L''iscrizione è solo su invito' using errcode = '42501';
+  end if;
+  if exists (select 1 from public.wa_org_members where user_id = auth.uid()) then raise exception 'Fai già parte di un''organizzazione' using errcode = '23505'; end if;
+  if v_name is null then raise exception 'Nome organizzazione mancante' using errcode = '22023'; end if;
+  select email into v_email from auth.users where id = auth.uid();
+  insert into public.wa_organizations (slug, name, plan, created_by)
+  values (left(regexp_replace(lower(v_name), '[^a-z0-9]+', '-', 'g'), 40) || '-' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 6), v_name, 'free', auth.uid())
+  returning id into v_org;
+  insert into public.wa_org_members (org_id, user_id, role, email) values (v_org, auth.uid(), 'owner', v_email);
+  return v_org;
+end $$;
+
+-- permessi di esecuzione
+do $$
+declare f text;
+begin
+  foreach f in array array[
+    'wa_org_role(uuid)', 'wa_is_member(uuid)', 'wa_is_org_admin(uuid)', 'wa_can_access_client(uuid)', 'wa_can_access_conversation(uuid)',
+    'wa_can_access_storage_path(text)', 'wa_is_admin()', 'wa_create_invite(uuid,text,text,uuid[],int)', 'wa_renew_invite(uuid,int)',
+    'wa_revoke_invite(uuid)', 'wa_accept_invite(text)', 'wa_set_member_role(uuid,uuid,text)', 'wa_remove_member(uuid,uuid)',
+    'wa_set_client_assignments(uuid,uuid,uuid[])', 'wa_signup_create_org(text)', 'wa_new_token()', 'wa_hash_token(text)'] loop
+    execute format('revoke execute on function public.%s from public, anon', f);
+    execute format('grant execute on function public.%s to authenticated, service_role', f);
+  end loop;
+  revoke execute on function public.wa_new_token() from authenticated;
+  revoke execute on function public.wa_invite_info(text) from public;
+  grant execute on function public.wa_invite_info(text) to anon, authenticated, service_role;
+end $$;
+
+-- ------------------------------------------------------------------------------ 6. migrazione dati
+do $$
+declare v_org uuid; v_owner uuid;
+begin
+  insert into public.wa_organizations (slug, name, plan) values ('sardesk', 'Sardesk', 'internal') on conflict (slug) do nothing;
+  select id into v_org from public.wa_organizations where slug = 'sardesk';
+
+  -- tutti gli attuali amministratori diventano admin dell'organizzazione…
+  insert into public.wa_org_members (org_id, user_id, role, email)
+  select v_org, a.user_id, 'admin', u.email
+  from public.wa_admins a join auth.users u on u.id = a.user_id
+  on conflict (org_id, user_id) do nothing;
+
+  -- …e il primo in ordine di creazione è l'owner (se l'organizzazione non ne ha ancora uno)
+  if not exists (select 1 from public.wa_org_members where org_id = v_org and role = 'owner') then
+    select a.user_id into v_owner from public.wa_admins a
+    join public.wa_org_members m on m.user_id = a.user_id and m.org_id = v_org
+    order by a.created_at, a.user_id limit 1;
+    if v_owner is not null then
+      update public.wa_org_members set role = 'owner' where org_id = v_org and user_id = v_owner;
+    end if;
+  end if;
+
+  -- tutti i clienti senza organizzazione → Sardesk
+  update public.wa_clients set org_id = v_org where org_id is null;
+end $$;
+
+-- ora ogni cliente ha un'organizzazione
+alter table public.wa_clients alter column org_id set not null;
+
+-- controllo finale
+do $$
+declare v_org uuid; n_members int; n_owner int; n_clients int; n_orphans int;
+begin
+  select id into v_org from public.wa_organizations where slug = 'sardesk';
+  select count(*), count(*) filter (where role = 'owner') into n_members, n_owner from public.wa_org_members where org_id = v_org;
+  select count(*) into n_clients from public.wa_clients where org_id = v_org;
+  select count(*) into n_orphans from public.wa_admins a where not exists (select 1 from public.wa_org_members m where m.user_id = a.user_id);
+  raise notice 'Sardesk: organizzazione pronta. Membri: % (owner: %), clienti: %, amministratori senza organizzazione: %', n_members, n_owner, n_clients, n_orphans;
+end $$;
+
+-- =====================================================================================================================
+-- >>> 0007_invite_flow.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0007: NUOVO FLUSSO INVITI E ISCRIZIONE (richiede 0006; idempotente, non cancella dati)
+--
+--  - wa_invites: target_existed (all'invio esisteva già un account confermato con quell'email?), declined_at, stato
+--    dell'email (email_sent_at, email_channel, email_error)
+--  - account NUOVO (target_existed = false): appena la persona accede con l'email verificata entra da sola
+--    nell'organizzazione (wa_claim_invites, chiamata dal pannello a ogni accesso)
+--  - account ESISTENTE (target_existed = true): l'invito compare in "Inviti ricevuti" con Accetta / Rifiuta
+--    (wa_my_invites, wa_respond_invite)
+--  - ogni ingresso (automatico, accettazione, link) richiede email VERIFICATA e uguale a quella invitata
+--  - wa_signup_create_org resta l'unico modo di creare un'organizzazione: solo con iscrizione libera accesa e solo
+--    su richiesta esplicita (pulsante "Crea la tua organizzazione")
+-- Nessun oggetto fuori dal prefisso wa_ viene creato o modificato (auth.users viene solo letto).
+-- =====================================================================================================================
+
+alter table public.wa_invites add column if not exists target_existed boolean;
+alter table public.wa_invites add column if not exists declined_at timestamptz;
+alter table public.wa_invites add column if not exists email_sent_at timestamptz;
+alter table public.wa_invites add column if not exists email_channel text;   -- 'supabase' | 'resend'
+alter table public.wa_invites add column if not exists email_error text;
+create index if not exists wa_invites_email on public.wa_invites (lower(email));
+
+-- email dell'utente collegato, solo se verificata (null altrimenti)
+create or replace function public.wa_my_verified_email() returns text
+language sql stable security definer set search_path = '' as $$
+  select lower(email) from auth.users where id = auth.uid() and email_confirmed_at is not null;
+$$;
+
+-- stato di un invito (anche per la pagina Team)
+create or replace function public.wa_invite_status(i public.wa_invites) returns text
+language sql stable set search_path = '' as $$
+  select case
+    when i.accepted_at is not null then 'accepted'
+    when i.declined_at is not null then 'declined'
+    when i.revoked_at is not null then 'revoked'
+    when i.expires_at <= now() then 'expired'
+    else 'pending' end;
+$$;
+
+-- ingresso nell'organizzazione da un invito (interna: la usano solo le funzioni qui sotto, già controllate)
+create or replace function public.wa_join_invite(p_invite uuid, p_user uuid) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare i public.wa_invites; v_email text; v_cur text; v_creator_role text;
+begin
+  select * into i from public.wa_invites where id = p_invite for update;
+  if i.id is null or public.wa_invite_status(i) <> 'pending' then raise exception 'Invito non più valido' using errcode = '22023'; end if;
+  select lower(email) into v_email from auth.users where id = p_user and email_confirmed_at is not null;
+  if v_email is null then raise exception 'Conferma prima il tuo indirizzo email' using errcode = '42501'; end if;
+  if v_email <> lower(i.email) then raise exception 'Questo invito è per %: accedi con quell''indirizzo', i.email using errcode = '42501'; end if;
+
+  select role into v_cur from public.wa_org_members where org_id = i.org_id and user_id = p_user;
+  if v_cur is null then
+    insert into public.wa_org_members (org_id, user_id, role, email, invited_by) values (i.org_id, p_user, i.role, v_email, i.created_by);
+    v_cur := i.role;
+  elsif v_cur = 'collaborator' and i.role = 'admin' then
+    update public.wa_org_members set role = 'admin' where org_id = i.org_id and user_id = p_user;
+    v_cur := 'admin';
+  end if;
+
+  if v_cur = 'collaborator' then
+    -- se l'invito viene da un collaboratore, solo i clienti che ha ancora lui
+    select role into v_creator_role from public.wa_org_members where org_id = i.org_id and user_id = i.created_by;
+    insert into public.wa_client_assignments (client_id, user_id, org_id, assigned_by)
+    select c.id, p_user, i.org_id, i.created_by
+    from public.wa_clients c
+    where c.id = any (i.client_ids) and c.org_id = i.org_id
+      and (v_creator_role in ('owner', 'admin')
+           or exists (select 1 from public.wa_client_assignments a where a.client_id = c.id and a.user_id = i.created_by))
+    on conflict (client_id, user_id) do nothing;
+  end if;
+
+  update public.wa_invites set accepted_at = now(), accepted_by = p_user where id = i.id;
+  return jsonb_build_object('org_id', i.org_id, 'role', v_cur);
+end $$;
+
+-- crea un invito (stesse regole della 0006) + registra se l'account esiste già
+create or replace function public.wa_create_invite(p_org uuid, p_email text, p_role text, p_client_ids uuid[] default '{}', p_days int default 7)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_role text := public.wa_org_role(p_org);
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_clients uuid[] := coalesce(p_client_ids, '{}');
+  v_token text := public.wa_new_token();
+  v_existed boolean;
+  v_lim int; v_n int; v_id uuid; v_exp timestamptz;
+begin
+  if auth.uid() is null or v_role is null then raise exception 'Non fai parte di questa organizzazione' using errcode = '42501'; end if;
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'Email non valida' using errcode = '22023'; end if;
+  if p_role not in ('admin', 'collaborator') then raise exception 'Ruolo non valido' using errcode = '22023'; end if;
+  if v_role = 'collaborator' and p_role <> 'collaborator' then raise exception 'Un collaboratore può invitare solo collaboratori' using errcode = '42501'; end if;
+  if exists (select 1 from public.wa_org_members m join auth.users u on u.id = m.user_id where m.org_id = p_org and lower(u.email) = v_email) then
+    raise exception 'Questa persona fa già parte dell''organizzazione' using errcode = '23505';
+  end if;
+  if p_role = 'admin' then v_clients := '{}'; end if;
+  if exists (
+    select 1 from unnest(v_clients) cid
+    where not exists (select 1 from public.wa_clients c where c.id = cid and c.org_id = p_org)
+       or (v_role = 'collaborator' and not exists (select 1 from public.wa_client_assignments a where a.client_id = cid and a.user_id = auth.uid()))
+  ) then raise exception 'Puoi assegnare solo clienti a cui hai accesso' using errcode = '42501'; end if;
+  if p_role = 'collaborator' and cardinality(v_clients) = 0 then raise exception 'Scegli almeno un cliente per il collaboratore' using errcode = '22023'; end if;
+  select (o.limits ->> 'members')::int into v_lim from public.wa_organizations o where o.id = p_org;
+  if v_lim is not null then
+    select (select count(*) from public.wa_org_members where org_id = p_org)
+         + (select count(*) from public.wa_invites i where i.org_id = p_org and public.wa_invite_status(i) = 'pending') into v_n;
+    if v_n >= v_lim then raise exception 'Limite membri del piano raggiunto (%)', v_lim using errcode = '42501'; end if;
+  end if;
+  update public.wa_invites set revoked_at = now()
+   where org_id = p_org and lower(email) = v_email and accepted_at is null and revoked_at is null and declined_at is null;
+  -- account esistente = utente con questa email e indirizzo già confermato
+  v_existed := exists (select 1 from auth.users u where lower(u.email) = v_email and u.email_confirmed_at is not null);
+  v_exp := now() + make_interval(days => greatest(1, least(coalesce(p_days, 7), 30)));
+  insert into public.wa_invites (org_id, email, role, client_ids, token_hash, expires_at, created_by, target_existed)
+  values (p_org, v_email, p_role, (select coalesce(array_agg(distinct x), '{}') from unnest(v_clients) x), public.wa_hash_token(v_token), v_exp, auth.uid(), v_existed)
+  returning id into v_id;
+  return jsonb_build_object('id', v_id, 'token', v_token, 'expires_at', v_exp, 'target_existed', v_existed);
+end $$;
+
+create or replace function public.wa_renew_invite(p_invite uuid, p_days int default 7)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare i public.wa_invites; v_token text := public.wa_new_token(); v_exp timestamptz;
+begin
+  select * into i from public.wa_invites where id = p_invite;
+  if i.id is null or not (public.wa_is_org_admin(i.org_id) or (i.created_by = auth.uid() and public.wa_is_member(i.org_id))) then
+    raise exception 'Invito non trovato' using errcode = '42501';
+  end if;
+  if i.accepted_at is not null then raise exception 'Invito già accettato' using errcode = '22023'; end if;
+  v_exp := now() + make_interval(days => greatest(1, least(coalesce(p_days, 7), 30)));
+  update public.wa_invites set token_hash = public.wa_hash_token(v_token), expires_at = v_exp, revoked_at = null, declined_at = null,
+    email_sent_at = null, email_channel = null, email_error = null,
+    target_existed = exists (select 1 from auth.users u where lower(u.email) = lower(i.email) and u.email_confirmed_at is not null)
+  where id = p_invite;
+  return jsonb_build_object('id', p_invite, 'token', v_token, 'expires_at', v_exp);
+end $$;
+
+-- link copiato: come prima, ma serve l'email verificata
+create or replace function public.wa_accept_invite(p_token text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare i public.wa_invites;
+begin
+  if auth.uid() is null then raise exception 'Accedi per accettare l''invito' using errcode = '42501'; end if;
+  select * into i from public.wa_invites where token_hash = public.wa_hash_token(p_token);
+  if i.id is null then raise exception 'Invito non valido' using errcode = '22023'; end if;
+  case public.wa_invite_status(i)
+    when 'accepted' then raise exception 'Questo invito è già stato usato' using errcode = '22023';
+    when 'declined' then raise exception 'Questo invito è stato rifiutato' using errcode = '22023';
+    when 'revoked' then raise exception 'Invito revocato' using errcode = '22023';
+    when 'expired' then raise exception 'Invito scaduto: chiedi un nuovo link' using errcode = '22023';
+    else null;
+  end case;
+  return public.wa_join_invite(i.id, auth.uid());
+end $$;
+
+create or replace function public.wa_invite_info(p_token text) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare i public.wa_invites; v_org text; v_st text;
+begin
+  select * into i from public.wa_invites where token_hash = public.wa_hash_token(p_token);
+  if i.id is null then return jsonb_build_object('status', 'not_found'); end if;
+  select name into v_org from public.wa_organizations where id = i.org_id;
+  v_st := public.wa_invite_status(i);
+  return jsonb_build_object('status', case v_st when 'accepted' then 'used' when 'pending' then 'valid' else v_st end,
+    'org_name', v_org, 'email', i.email, 'role', i.role, 'client_count', cardinality(i.client_ids), 'expires_at', i.expires_at);
+end $$;
+
+-- inviti ricevuti dall'utente collegato (email verificata), ancora da decidere
+create or replace function public.wa_my_invites() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', i.id, 'org_id', i.org_id, 'org_name', o.name, 'role', i.role, 'client_count', cardinality(i.client_ids),
+    'invited_by', (select m.email from public.wa_org_members m where m.org_id = i.org_id and m.user_id = i.created_by),
+    'expires_at', i.expires_at, 'created_at', i.created_at) order by i.created_at desc), '[]'::jsonb)
+  from public.wa_invites i join public.wa_organizations o on o.id = i.org_id
+  where lower(i.email) = public.wa_my_verified_email()
+    and public.wa_invite_status(i) = 'pending'
+    and not exists (select 1 from public.wa_org_members m where m.org_id = i.org_id and m.user_id = auth.uid());
+$$;
+
+-- Accetta / Rifiuta un invito ricevuto
+create or replace function public.wa_respond_invite(p_invite uuid, p_accept boolean) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare i public.wa_invites; v_email text := public.wa_my_verified_email();
+begin
+  if auth.uid() is null then raise exception 'Accedi prima' using errcode = '42501'; end if;
+  if v_email is null then raise exception 'Conferma prima il tuo indirizzo email' using errcode = '42501'; end if;
+  select * into i from public.wa_invites where id = p_invite;
+  if i.id is null or lower(i.email) <> v_email then raise exception 'Invito non trovato' using errcode = '22023'; end if;
+  if public.wa_invite_status(i) <> 'pending' then raise exception 'Invito non più valido' using errcode = '22023'; end if;
+  if p_accept then return public.wa_join_invite(i.id, auth.uid()); end if;
+  update public.wa_invites set declined_at = now() where id = i.id;
+  return jsonb_build_object('declined', true);
+end $$;
+
+-- ingresso automatico per chi è stato invitato quando non aveva un account: chiamata dal pannello a ogni accesso
+create or replace function public.wa_claim_invites() returns int
+language plpgsql volatile security definer set search_path = '' as $$
+declare v_email text := public.wa_my_verified_email(); r record; n int := 0;
+begin
+  if auth.uid() is null or v_email is null then return 0; end if;
+  for r in
+    select i.id from public.wa_invites i
+    where lower(i.email) = v_email and i.target_existed = false and public.wa_invite_status(i) = 'pending'
+      and not exists (select 1 from public.wa_org_members m where m.org_id = i.org_id and m.user_id = auth.uid())
+    order by i.created_at
+  loop
+    begin
+      perform public.wa_join_invite(r.id, auth.uid());
+      n := n + 1;
+    exception when others then raise notice 'wa_claim_invites: %', sqlerrm;
+    end;
+  end loop;
+  return n;
+end $$;
+
+-- iscrizione libera: crea un'organizzazione SOLO su richiesta esplicita, con email verificata
+create or replace function public.wa_signup_create_org(p_name text) returns uuid
+language plpgsql volatile security definer set search_path = '' as $$
+declare v_org uuid; v_email text := public.wa_my_verified_email(); v_name text := nullif(trim(coalesce(p_name, '')), '');
+begin
+  if auth.uid() is null then raise exception 'Accedi prima' using errcode = '42501'; end if;
+  if coalesce((select value from public.wa_settings where key = 'public_signup'), 'false'::jsonb) <> 'true'::jsonb then
+    raise exception 'L''iscrizione è solo su invito' using errcode = '42501';
+  end if;
+  if v_email is null then raise exception 'Conferma prima il tuo indirizzo email' using errcode = '42501'; end if;
+  if exists (select 1 from public.wa_org_members where user_id = auth.uid()) then raise exception 'Fai già parte di un''organizzazione' using errcode = '23505'; end if;
+  if v_name is null then raise exception 'Nome organizzazione mancante' using errcode = '22023'; end if;
+  insert into public.wa_organizations (slug, name, plan, created_by)
+  values (left(regexp_replace(lower(v_name), '[^a-z0-9]+', '-', 'g'), 40) || '-' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 6), v_name, 'free', auth.uid())
+  returning id into v_org;
+  insert into public.wa_org_members (org_id, user_id, role, email) values (v_org, auth.uid(), 'owner', v_email);
+  return v_org;
+end $$;
+
+-- permessi
+do $$
+declare f text;
+begin
+  foreach f in array array['wa_my_verified_email()', 'wa_create_invite(uuid,text,text,uuid[],int)', 'wa_renew_invite(uuid,int)',
+    'wa_accept_invite(text)', 'wa_my_invites()', 'wa_respond_invite(uuid,boolean)', 'wa_claim_invites()', 'wa_signup_create_org(text)'] loop
+    execute format('revoke execute on function public.%s from public, anon', f);
+    execute format('grant execute on function public.%s to authenticated, service_role', f);
+  end loop;
+  -- interna: nessun accesso diretto dal client
+  revoke execute on function public.wa_join_invite(uuid, uuid) from public, anon, authenticated;
+  grant execute on function public.wa_join_invite(uuid, uuid) to service_role;
+  revoke execute on function public.wa_invite_status(public.wa_invites) from public, anon;
+  grant execute on function public.wa_invite_status(public.wa_invites) to authenticated, service_role;
+  revoke execute on function public.wa_invite_info(text) from public;
+  grant execute on function public.wa_invite_info(text) to anon, authenticated, service_role;
+end $$;
+
+-- inviti già esistenti (creati con la 0006): vanno accettati esplicitamente, come prima
+update public.wa_invites set target_existed = true where target_existed is null;
+
+-- =====================================================================================================================
+-- >>> 0008_email_checks.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0008: CONTROLLI SULL'EMAIL (registrazione e inviti). Richiede 0006 e 0007. Idempotente, non tocca dati.
+--
+--  - wa_email_has_account(email): true/false, solo per il service role (Edge Function check-email, con limiti per IP
+--    e globali). Conta gli account con email confermata: un account mai confermato può ripetere la registrazione
+--    (Supabase rimanda l'email di conferma).
+--  - wa_invite_preview(org, email): per chi può invitare in quell'organizzazione, dice subito nella finestra d'invito
+--    'member' (già nel team) | 'existing' (ha già un account: vedrà l'invito nell'app) | 'new' (partirà l'email
+--    d'iscrizione). Stessa regola di wa_create_invite (0007). Limite: 120 controlli all'ora per utente.
+-- auth.users viene solo letto.
+-- =====================================================================================================================
+
+create or replace function public.wa_email_has_account(p_email text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from auth.users u where lower(u.email) = lower(trim(coalesce(p_email, ''))) and u.email_confirmed_at is not null);
+$$;
+revoke execute on function public.wa_email_has_account(text) from public, anon, authenticated;
+grant execute on function public.wa_email_has_account(text) to service_role;
+
+create or replace function public.wa_invite_preview(p_org uuid, p_email text) returns text
+language plpgsql volatile security definer set search_path = '' as $$
+declare v_email text := lower(trim(coalesce(p_email, '')));
+begin
+  if auth.uid() is null or not public.wa_is_member(p_org) then raise exception 'Non fai parte di questa organizzazione' using errcode = '42501'; end if;
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then return 'invalid'; end if;
+  if not public.wa_check_rate_limit('invite-preview:' || auth.uid()::text, 120) then
+    raise exception 'Troppi controlli: riprova tra poco' using errcode = '54000';
+  end if;
+  if exists (select 1 from public.wa_org_members m join auth.users u on u.id = m.user_id where m.org_id = p_org and lower(u.email) = v_email) then
+    return 'member';
+  end if;
+  return case when exists (select 1 from auth.users u where lower(u.email) = v_email and u.email_confirmed_at is not null) then 'existing' else 'new' end;
+end $$;
+revoke execute on function public.wa_invite_preview(uuid, text) from public, anon;
+grant execute on function public.wa_invite_preview(uuid, text) to authenticated, service_role;
+
+-- =====================================================================================================================
+-- >>> 0009_retrieval.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0009: RECUPERO DEI CONTENUTI (ricerca ibrida), "Perché ha risposto così", domande di prova.
+-- Richiede 0006. Idempotente, non cancella dati.
+--
+--  - wa_chunks.fts: indice per parole chiave (titolo pagina + sezione + testo), configurazione 'simple' (multilingua)
+--  - wa_hybrid_search(): ricerca semantica (embedding) + per parole chiave, fuse con Reciprocal Rank Fusion.
+--    Nessuna soglia che scarta frammenti: decide il punteggio, il modello vede i migliori.
+--  - wa_messages.retrieval: per ogni risposta, domanda usata per la ricerca, frammenti e pagine recuperati con i
+--    punteggi (vista "Perché ha risposto così")
+--  - wa_eval_questions: domande di prova per cliente, con le informazioni attese e l'ultimo esito
+-- =====================================================================================================================
+
+-- ------------------------------------------------------------------------------ indice per parole chiave
+do $$
+begin
+  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'wa_chunks' and column_name = 'fts') then
+    alter table public.wa_chunks add column fts tsvector
+      generated always as (to_tsvector('simple', coalesce(title, '') || ' ' || coalesce(heading_path, '') || ' ' || coalesce(content, ''))) stored;
+  end if;
+end $$;
+create index if not exists wa_chunks_fts_idx on public.wa_chunks using gin (fts);
+
+-- domanda → tsquery in OR, parole ≥ 3 lettere senza le più comuni, con prefisso (prezzo/prezzi, orario/orari…)
+create or replace function public.wa_keyword_query(p_text text) returns tsquery
+language plpgsql immutable set search_path = '' as $$
+declare v text;
+begin
+  select string_agg(distinct case when length(w) >= 5 then left(w, greatest(4, length(w) - 2)) || ':*' else w end, ' | ')
+    into v
+  from regexp_split_to_table(lower(coalesce(p_text, '')), '[^[:alnum:]]+') w
+  where length(w) >= 3
+    and w not in ('che','per','con','una','uno','gli','del','della','delle','dei','degli','nel','nella','sono','come','cosa','quale','quali',
+                  'quando','dove','perche','anche','alla','alle','agli','dal','dalla','non','più','piu','posso','potete','avete','vostro','vostra',
+                  'the','and','for','you','are','what','how','can','with','your','der','die','das','und','ist','wie','was','les','des','est','une','pour','vous')
+    and w !~ '^[0-9]{1,2}$';
+  if v is null then return null; end if;
+  return to_tsquery('simple', v);
+exception when others then
+  return null;
+end $$;
+
+-- ricerca ibrida: top-N semantico + top-N parole chiave, fusi con RRF (k = 60)
+create or replace function public.wa_hybrid_search(
+  p_client_id uuid,
+  p_embedding vector(1536),
+  p_query text,
+  p_match_count int default 12
+) returns table (
+  id uuid, page_id uuid, idx int, content text, url text, anchor text, heading_path text, title text, kind text,
+  similarity float, keyword_rank float, score float
+) language sql stable set search_path = public, extensions as $$
+  with q as (select public.wa_keyword_query(p_query) as tsq),
+  vec as (
+    select c.id, row_number() over (order by c.embedding <=> p_embedding) as r, 1 - (c.embedding <=> p_embedding) as sim
+    from public.wa_chunks c join public.wa_pages p on p.id = c.page_id
+    where c.client_id = p_client_id and p.enabled = true and c.embedding is not null
+    order by c.embedding <=> p_embedding
+    limit 40
+  ),
+  kw as (
+    select c.id, row_number() over (order by ts_rank_cd(c.fts, q.tsq) desc) as r, ts_rank_cd(c.fts, q.tsq) as kr
+    from public.wa_chunks c join public.wa_pages p on p.id = c.page_id, q
+    where c.client_id = p_client_id and p.enabled = true and q.tsq is not null and c.fts @@ q.tsq
+    order by ts_rank_cd(c.fts, q.tsq) desc
+    limit 40
+  ),
+  fused as (
+    select coalesce(vec.id, kw.id) as id,
+           coalesce(1.0 / (60 + vec.r), 0) + coalesce(1.0 / (60 + kw.r), 0) as score,
+           vec.sim, kw.kr
+    from vec full outer join kw on kw.id = vec.id
+  )
+  select c.id, c.page_id, c.idx, c.content, c.url, c.anchor, c.heading_path, c.title, p.kind,
+         coalesce(f.sim, 1 - (c.embedding <=> p_embedding)) as similarity, coalesce(f.kr, 0) as keyword_rank, f.score
+  from fused f join public.wa_chunks c on c.id = f.id join public.wa_pages p on p.id = c.page_id
+  order by f.score desc
+  limit p_match_count;
+$$;
+revoke execute on function public.wa_hybrid_search(uuid, vector, text, int) from public, anon, authenticated;
+grant execute on function public.wa_hybrid_search(uuid, vector, text, int) to service_role;
+revoke execute on function public.wa_keyword_query(text) from public, anon;
+grant execute on function public.wa_keyword_query(text) to authenticated, service_role;
+
+-- ------------------------------------------------------------------------------ "Perché ha risposto così"
+alter table public.wa_messages add column if not exists retrieval jsonb;
+
+-- ------------------------------------------------------------------------------ domande di prova
+create table if not exists public.wa_eval_questions (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  question text not null,
+  expected text,            -- informazioni che la risposta deve contenere (separate da virgola), facoltativo
+  expected_url text,        -- pagina che dovrebbe essere linkata, facoltativo
+  last_run_at timestamptz,
+  last_answer text,
+  last_pass boolean,
+  last_details jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists wa_eval_questions_client on public.wa_eval_questions (client_id);
+alter table public.wa_eval_questions enable row level security;
+drop policy if exists wa_client_access on public.wa_eval_questions;
+create policy wa_client_access on public.wa_eval_questions for all to authenticated
+  using (public.wa_can_access_client(client_id)) with check (public.wa_can_access_client(client_id));
+
+-- =====================================================================================================================
+-- >>> 0010_crawl_robustness.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0010: CRAWL PIÙ ROBUSTO. Idempotente, non cancella dati.
+--
+--  - wa_pages.last_error / last_failed_at: l'ultimo tentativo fallito di una pagina già indicizzata. Il contenuto e i
+--    frammenti restano attivi; la pagina mostra "Ultimo tentativo fallito" con il motivo. Si azzera al successo.
+--  - wa_clients.crawl_rps: richieste al secondo verso il sito del cliente durante il crawl (default 1, da 0.1 a 10).
+-- Il crawler funziona anche senza questa migrazione (scrive il motivo nel campo error), ma senza i due campi una
+-- pagina fallita non si distingue bene da una pagina con contenuto.
+-- =====================================================================================================================
+
+alter table public.wa_pages add column if not exists last_error text;
+alter table public.wa_pages add column if not exists last_failed_at timestamptz;
+
+alter table public.wa_clients add column if not exists crawl_rps numeric not null default 1;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'wa_clients_crawl_rps_range') then
+    alter table public.wa_clients add constraint wa_clients_crawl_rps_range check (crawl_rps >= 0.1 and crawl_rps <= 10);
+  end if;
+end $$;
+
+-- pagine segnate "failed" in passato ma che hanno ancora frammenti: tornano "ok" con il motivo come ultimo tentativo
+update public.wa_pages
+   set status = 'ok', last_error = coalesce(last_error, error), last_failed_at = coalesce(last_failed_at, last_crawled_at), error = null
+ where kind = 'page' and status = 'failed' and chunk_count > 0;
+
+-- =====================================================================================================================
+-- >>> 0011_feature_flags.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0011: INTERRUTTORI DI PIATTAFORMA PER INBOX E LEAD. Idempotente, non tocca tabelle né dati esistenti.
+--
+--  inbox_enabled  → scheda Inbox, passaggio a operatore, escalation (email e Inbox), risposte degli operatori
+--  leads_enabled  → scheda Lead, modulo di raccolta contatti nel widget e nella pagina chat
+--
+-- Spenti di default. Valgono per tutta la piattaforma (tutte le organizzazioni) e si cambiano SOLO da qui, dal SQL
+-- Editor: wa_settings è leggibile dall'app ma nessun utente può scriverla (nessuna policy di scrittura, migrazione 0006).
+-- Conversazioni, lead, escalation e risposte degli operatori già salvati restano nel database; le impostazioni dei
+-- clienti (passaggio a operatore, raccolta lead) restano salvate e tornano attive quando si riaccende l'interruttore.
+--
+-- Riattivare (effetto entro ~30 secondi nelle funzioni, al prossimo caricamento nel pannello):
+--   update public.wa_settings set value = 'true'::jsonb, updated_at = now() where key = 'inbox_enabled';
+--   update public.wa_settings set value = 'true'::jsonb, updated_at = now() where key = 'leads_enabled';
+-- Spegnere di nuovo: stessa istruzione con 'false'::jsonb.
+-- Senza questa migrazione le funzioni restano comunque nascoste (riga mancante = spento).
+-- =====================================================================================================================
+
+insert into public.wa_settings (key, value) values ('inbox_enabled', 'false'::jsonb) on conflict (key) do nothing;
+insert into public.wa_settings (key, value) values ('leads_enabled', 'false'::jsonb) on conflict (key) do nothing;
+
+-- =====================================================================================================================
+-- >>> 0012_org_creation.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0012: "+ NUOVA ORGANIZZAZIONE" DALLA HOME. Idempotente, non tocca tabelle, policy né dati.
+--
+-- Aggiunge due funzioni che mettono in un posto solo le regole già decise su chi può creare un'organizzazione:
+--   - amministratore della piattaforma (riga in wa_admins, gestita solo da SQL Editor): sempre;
+--   - chiunque altro: solo con l'iscrizione libera accesa (wa_settings.public_signup), email verificata e nessuna
+--     organizzazione di cui fa già parte (stesse condizioni di wa_signup_create_org, migrazione 0007, che resta com'è).
+-- Chi crea diventa owner. Piano 'free' e limiti predefiniti, come sempre.
+--
+--   wa_can_create_org()       → true / false: la home mostra la card "+ Nuova organizzazione" solo se true
+--   wa_create_org(p_name)     → id della nuova organizzazione
+--
+-- Senza questa migrazione l'app usa le regole di prima: la creazione resta possibile solo con l'iscrizione libera
+-- accesa e solo a chi non fa ancora parte di un'organizzazione.
+-- Ritorno indietro: drop function public.wa_create_org(text); drop function public.wa_can_create_org();
+-- =====================================================================================================================
+
+create or replace function public.wa_can_create_org() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and (
+    exists (select 1 from public.wa_admins where user_id = auth.uid())
+    or (
+      coalesce((select value from public.wa_settings where key = 'public_signup'), 'false'::jsonb) = 'true'::jsonb
+      and public.wa_my_verified_email() is not null
+      and not exists (select 1 from public.wa_org_members where user_id = auth.uid())
+    )
+  );
+$$;
+
+create or replace function public.wa_create_org(p_name text) returns uuid
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_org uuid;
+  v_name text := nullif(trim(coalesce(p_name, '')), '');
+  v_email text;
+begin
+  if auth.uid() is null then raise exception 'Accedi prima' using errcode = '42501'; end if;
+  -- everyone but platform admins: exactly the sign-up rules (public_signup on, verified email, first organization)
+  if not exists (select 1 from public.wa_admins where user_id = auth.uid()) then
+    return public.wa_signup_create_org(p_name);
+  end if;
+  if v_name is null then raise exception 'Nome organizzazione mancante' using errcode = '22023'; end if;
+  if length(v_name) > 80 then raise exception 'Nome troppo lungo (massimo 80 caratteri)' using errcode = '22023'; end if;
+  select email into v_email from auth.users where id = auth.uid();
+  insert into public.wa_organizations (slug, name, plan, created_by)
+  values (left(regexp_replace(lower(v_name), '[^a-z0-9]+', '-', 'g'), 40) || '-' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 6), v_name, 'free', auth.uid())
+  returning id into v_org;
+  insert into public.wa_org_members (org_id, user_id, role, email) values (v_org, auth.uid(), 'owner', v_email);
+  return v_org;
+end $$;
+
+revoke execute on function public.wa_can_create_org() from public, anon;
+grant execute on function public.wa_can_create_org() to authenticated, service_role;
+revoke execute on function public.wa_create_org(text) from public, anon;
+grant execute on function public.wa_create_org(text) to authenticated, service_role;
+
+-- =====================================================================================================================
+-- >>> 0013_no_plan_limits.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0013: PIANI IN DEFINIZIONE, NESSUN LIMITE. NOMI DEI MEMBRI. Idempotente, non cancella dati.
+--
+--  1. Nessun limite di piano: il database non blocca più nuovi clienti (limits.clients) né nuovi inviti
+--     (limits.members). I campi wa_organizations.plan e .limits restano, inutilizzati: serviranno quando i piani
+--     saranno legati all'utente. Resta il blocco che impedisce di cambiarli dall'app (wa_org_plan_guard).
+--  2. Creazione di organizzazioni: iscrizione libera accesa (wa_settings.public_signup) oppure amministratore della
+--     piattaforma (wa_admins), e in ogni caso email verificata. Nessun limite al numero di organizzazioni: non c'è più
+--     la regola "solo la prima".
+--  3. wa_org_member_names(p_org): nome e cognome (metadati dell'account) dei membri che chi chiama può già vedere nel
+--     Team: tutti per owner / admin, solo sé stesso per un collaboratore. Non espone altro.
+-- Policy, tabelle e dati esistenti non cambiano.
+-- =====================================================================================================================
+
+-- ------------------------------------------------------------------------------ 1a. clienti: niente limite di piano
+create or replace function public.wa_clients_org_guard() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare v_org uuid;
+begin
+  if tg_op = 'INSERT' then
+    if new.org_id is null and auth.uid() is not null then
+      select m.org_id into v_org from public.wa_org_members m where m.user_id = auth.uid() and m.role in ('owner', 'admin');
+      if (select count(*) from public.wa_org_members m where m.user_id = auth.uid() and m.role in ('owner', 'admin')) = 1 then
+        new.org_id := v_org;
+      end if;
+    end if;
+    if new.org_id is null and auth.uid() is not null then
+      raise exception 'Organizzazione del cliente mancante' using errcode = '42501';
+    end if;
+  elsif tg_op = 'UPDATE' then
+    if new.org_id is distinct from old.org_id and auth.uid() is not null then
+      raise exception 'Non si può spostare un cliente in un''altra organizzazione' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end $$;
+
+-- ------------------------------------------------------------------------------ 1b. inviti: niente limite membri
+create or replace function public.wa_create_invite(p_org uuid, p_email text, p_role text, p_client_ids uuid[] default '{}', p_days int default 7)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_role text := public.wa_org_role(p_org);
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_clients uuid[] := coalesce(p_client_ids, '{}');
+  v_token text := public.wa_new_token();
+  v_existed boolean;
+  v_id uuid; v_exp timestamptz;
+begin
+  if auth.uid() is null or v_role is null then raise exception 'Non fai parte di questa organizzazione' using errcode = '42501'; end if;
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'Email non valida' using errcode = '22023'; end if;
+  if p_role not in ('admin', 'collaborator') then raise exception 'Ruolo non valido' using errcode = '22023'; end if;
+  if v_role = 'collaborator' and p_role <> 'collaborator' then raise exception 'Un collaboratore può invitare solo collaboratori' using errcode = '42501'; end if;
+  if exists (select 1 from public.wa_org_members m join auth.users u on u.id = m.user_id where m.org_id = p_org and lower(u.email) = v_email) then
+    raise exception 'Questa persona fa già parte dell''organizzazione' using errcode = '23505';
+  end if;
+  if p_role = 'admin' then v_clients := '{}'; end if;
+  if exists (
+    select 1 from unnest(v_clients) cid
+    where not exists (select 1 from public.wa_clients c where c.id = cid and c.org_id = p_org)
+       or (v_role = 'collaborator' and not exists (select 1 from public.wa_client_assignments a where a.client_id = cid and a.user_id = auth.uid()))
+  ) then raise exception 'Puoi assegnare solo clienti a cui hai accesso' using errcode = '42501'; end if;
+  if p_role = 'collaborator' and cardinality(v_clients) = 0 then raise exception 'Scegli almeno un cliente per il collaboratore' using errcode = '22023'; end if;
+  update public.wa_invites set revoked_at = now()
+   where org_id = p_org and lower(email) = v_email and accepted_at is null and revoked_at is null and declined_at is null;
+  -- account esistente = utente con questa email e indirizzo già confermato
+  v_existed := exists (select 1 from auth.users u where lower(u.email) = v_email and u.email_confirmed_at is not null);
+  v_exp := now() + make_interval(days => greatest(1, least(coalesce(p_days, 7), 30)));
+  insert into public.wa_invites (org_id, email, role, client_ids, token_hash, expires_at, created_by, target_existed)
+  values (p_org, v_email, p_role, (select coalesce(array_agg(distinct x), '{}') from unnest(v_clients) x), public.wa_hash_token(v_token), v_exp, auth.uid(), v_existed)
+  returning id into v_id;
+  return jsonb_build_object('id', v_id, 'token', v_token, 'expires_at', v_exp, 'target_existed', v_existed);
+end $$;
+
+-- ------------------------------------------------------------------------------ 2. creazione di organizzazioni
+create or replace function public.wa_can_create_org() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null
+     and public.wa_my_verified_email() is not null
+     and (exists (select 1 from public.wa_admins where user_id = auth.uid())
+          or coalesce((select value from public.wa_settings where key = 'public_signup'), 'false'::jsonb) = 'true'::jsonb);
+$$;
+
+create or replace function public.wa_create_org(p_name text) returns uuid
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_org uuid;
+  v_name text := nullif(trim(coalesce(p_name, '')), '');
+  v_email text := public.wa_my_verified_email();
+begin
+  if auth.uid() is null then raise exception 'Accedi prima' using errcode = '42501'; end if;
+  if v_email is null then raise exception 'Conferma prima il tuo indirizzo email' using errcode = '42501'; end if;
+  if not exists (select 1 from public.wa_admins where user_id = auth.uid())
+     and coalesce((select value from public.wa_settings where key = 'public_signup'), 'false'::jsonb) <> 'true'::jsonb then
+    raise exception 'L''iscrizione è solo su invito' using errcode = '42501';
+  end if;
+  if v_name is null then raise exception 'Nome organizzazione mancante' using errcode = '22023'; end if;
+  if length(v_name) > 80 then raise exception 'Nome troppo lungo (massimo 80 caratteri)' using errcode = '22023'; end if;
+  insert into public.wa_organizations (slug, name, plan, created_by)
+  values (left(regexp_replace(lower(v_name), '[^a-z0-9]+', '-', 'g'), 40) || '-' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 6), v_name, 'free', auth.uid())
+  returning id into v_org;
+  insert into public.wa_org_members (org_id, user_id, role, email) values (v_org, auth.uid(), 'owner', v_email);
+  return v_org;
+end $$;
+
+-- the sign-up page's own function follows the same rules (no more "first organization only")
+create or replace function public.wa_signup_create_org(p_name text) returns uuid
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  return public.wa_create_org(p_name);
+end $$;
+
+-- ------------------------------------------------------------------------------ 3. nomi dei membri (Team)
+create or replace function public.wa_org_member_names(p_org uuid)
+returns table (user_id uuid, first_name text, last_name text, full_name text)
+language sql stable security definer set search_path = '' as $$
+  select u.id,
+         nullif(trim(u.raw_user_meta_data ->> 'first_name'), ''),
+         nullif(trim(u.raw_user_meta_data ->> 'last_name'), ''),
+         nullif(trim(u.raw_user_meta_data ->> 'full_name'), '')
+  from public.wa_org_members m join auth.users u on u.id = m.user_id
+  where m.org_id = p_org
+    and (public.wa_is_org_admin(p_org) or m.user_id = auth.uid());
+$$;
+
+do $$
+declare f text;
+begin
+  foreach f in array array['wa_can_create_org()', 'wa_create_org(text)', 'wa_signup_create_org(text)', 'wa_org_member_names(uuid)',
+                           'wa_create_invite(uuid,text,text,uuid[],int)'] loop
+    execute format('revoke execute on function public.%s from public, anon', f);
+    execute format('grant execute on function public.%s to authenticated, service_role', f);
+  end loop;
+end $$;
+
+-- =====================================================================================================================
+-- >>> 0014_member_exit.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0014: USCITA DI UN UTENTE. Idempotente. Tocca solo oggetti wa_ (auth.users viene solo letto/referenziato).
+--
+--  1. Collegamenti ad auth.users verificati e, se mancano o sono sbagliati, ricreati: eliminando un utente da
+--     Authentication spariscono le sue appartenenze (wa_org_members), le assegnazioni ai clienti
+--     (wa_client_assignments) e la riga in wa_admins; i riferimenti "creato da / invitato da / accettato da" diventano
+--     vuoti. Le tabelle 0006 nascevano con "create table if not exists": se esistevano già senza questi vincoli
+--     (o con vincoli diversi), un utente eliminato restava nel Team come membro fantasma.
+--  2. Pulizia dei fantasmi già presenti: membri e assegnazioni di utenti che non esistono più (o eliminati "soft"),
+--     riferimenti orfani azzerati, inviti in sospeso per account che non esistono più revocati.
+--  3. Trigger su wa_org_members: quando un membro sparisce (rimosso, uscito, account eliminato) perde anche le
+--     assegnazioni ai clienti di quell'organizzazione. Se sparisce l'owner (solo eliminando l'account da Supabase:
+--     dall'app è bloccato) diventa owner l'admin più anziano, così l'organizzazione non resta senza proprietario.
+--  4. Funzioni:
+--     - wa_remove_member(org, utente): owner e admin rimuovono un membro; un admin non rimuove l'owner; l'owner non si
+--       rimuove (è sempre l'unico owner: prima passa la proprietà). Chiunque può togliere sé stesso (= lasciare).
+--     - wa_leave_org(org): esci da un'organizzazione (non se sei l'owner).
+--     - wa_transfer_ownership(org, utente): solo l'owner; l'altro membro diventa owner, tu diventi admin.
+--     - wa_delete_org(org, conferma): solo l'owner, scrivendo il nome esatto; elimina clienti (documenti, pagine,
+--       conversazioni…), membri e inviti, poi l'organizzazione. Nessun cliente resta senza organizzazione.
+--     - wa_account_deletion_check(utente): solo service role (funzione "account"): dice se l'account si può eliminare.
+-- I permessi esistenti (policy, ruoli, regole su inviti e clienti) non cambiano.
+-- =====================================================================================================================
+
+-- ------------------------------------------------------------------------------ 1+2. pulizia, poi vincoli
+-- utente "vivo": esiste in auth.users e non è stato eliminato in modo soft (deleted_at, se la colonna c'è)
+create or replace function public.wa_user_alive(p_user uuid) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+declare v boolean;
+begin
+  if p_user is null then return false; end if;
+  begin
+    execute 'select exists (select 1 from auth.users u where u.id = $1 and u.deleted_at is null)' into v using p_user;
+  exception when undefined_column then
+    select exists (select 1 from auth.users u where u.id = p_user) into v;
+  end;
+  return v;
+end $$;
+revoke all on function public.wa_user_alive(uuid) from public, anon, authenticated;
+
+-- ------------------------------------------------------------------------------ 3. trigger (prima della pulizia)
+create or replace function public.wa_org_members_after_delete() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare v_next uuid;
+begin
+  delete from public.wa_client_assignments where org_id = old.org_id and user_id = old.user_id;
+  if old.role = 'owner'
+     and exists (select 1 from public.wa_organizations o where o.id = old.org_id)
+     and not exists (select 1 from public.wa_org_members m where m.org_id = old.org_id and m.role = 'owner') then
+    select m.user_id into v_next from public.wa_org_members m
+     where m.org_id = old.org_id and m.role = 'admin' and public.wa_user_alive(m.user_id)
+     order by m.created_at, m.user_id limit 1;
+    if v_next is not null then
+      update public.wa_org_members set role = 'owner' where org_id = old.org_id and user_id = v_next;
+      delete from public.wa_client_assignments where org_id = old.org_id and user_id = v_next;
+    end if;
+  end if;
+  return null;
+end $$;
+drop trigger if exists wa_org_members_after_delete on public.wa_org_members;
+create trigger wa_org_members_after_delete after delete on public.wa_org_members
+  for each row execute function public.wa_org_members_after_delete();
+
+-- fantasmi: prima gli admin/collaboratori, poi gli owner (così il trigger trova un admin vivo da promuovere)
+delete from public.wa_org_members m where m.role <> 'owner' and not public.wa_user_alive(m.user_id);
+delete from public.wa_org_members m where not public.wa_user_alive(m.user_id);
+delete from public.wa_client_assignments a where not public.wa_user_alive(a.user_id);
+delete from public.wa_admins a where not exists (select 1 from auth.users u where u.id = a.user_id);
+update public.wa_org_members m set invited_by = null where invited_by is not null and not exists (select 1 from auth.users u where u.id = m.invited_by);
+update public.wa_client_assignments a set assigned_by = null where assigned_by is not null and not exists (select 1 from auth.users u where u.id = a.assigned_by);
+update public.wa_invites i set created_by = null where created_by is not null and not exists (select 1 from auth.users u where u.id = i.created_by);
+update public.wa_invites i set accepted_by = null where accepted_by is not null and not exists (select 1 from auth.users u where u.id = i.accepted_by);
+update public.wa_organizations o set created_by = null where created_by is not null and not exists (select 1 from auth.users u where u.id = o.created_by);
+-- inviti in sospeso per un account che c'era (target_existed) e ora non c'è più
+update public.wa_invites i set revoked_at = now()
+ where i.accepted_at is null and i.revoked_at is null and i.declined_at is null and i.expires_at > now()
+   and i.target_existed is true
+   and not exists (select 1 from auth.users u where lower(u.email) = lower(i.email));
+
+-- vincoli: una sola FK per colonna, verso auth.users(id), con l'azione giusta
+do $$
+declare r record; c record; v_ok boolean;
+begin
+  for r in select * from (values
+      ('wa_org_members', 'user_id', 'cascade'), ('wa_client_assignments', 'user_id', 'cascade'), ('wa_admins', 'user_id', 'cascade'),
+      ('wa_org_members', 'invited_by', 'set null'), ('wa_client_assignments', 'assigned_by', 'set null'),
+      ('wa_invites', 'created_by', 'set null'), ('wa_invites', 'accepted_by', 'set null'), ('wa_organizations', 'created_by', 'set null')
+    ) t(tbl, col, act)
+  loop
+    if to_regclass('public.' || r.tbl) is null then continue; end if;
+    v_ok := false;
+    for c in
+      select k.conname, k.confdeltype
+        from pg_constraint k
+        join pg_attribute a on a.attrelid = k.conrelid and a.attnum = k.conkey[1]
+       where k.conrelid = ('public.' || r.tbl)::regclass and k.contype = 'f' and k.confrelid = 'auth.users'::regclass
+         and cardinality(k.conkey) = 1 and a.attname = r.col
+    loop
+      if not v_ok and c.confdeltype = (case r.act when 'cascade' then 'c' else 'n' end) then
+        v_ok := true;
+      else
+        execute format('alter table public.%I drop constraint %I', r.tbl, c.conname);
+      end if;
+    end loop;
+    if not v_ok then
+      execute format('alter table public.%I add constraint %I foreign key (%I) references auth.users(id) on delete %s',
+                     r.tbl, r.tbl || '_' || r.col || '_wa_fkey', r.col, r.act);
+      raise notice 'wa 0014: vincolo % . % ricreato (on delete %)', r.tbl, r.col, r.act;
+    end if;
+  end loop;
+end $$;
+
+-- ------------------------------------------------------------------------------ 4a. rimuovi un membro / esci
+create or replace function public.wa_remove_member(p_org uuid, p_user uuid) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare v_me text := public.wa_org_role(p_org); v_target text;
+begin
+  if auth.uid() is null or v_me is null then raise exception 'Non fai parte di questa organizzazione' using errcode = '42501'; end if;
+  select role into v_target from public.wa_org_members where org_id = p_org and user_id = p_user;
+  if v_target is null then raise exception 'Membro non trovato' using errcode = '22023'; end if;
+  if p_user = auth.uid() then
+    if v_target = 'owner' then
+      raise exception 'Sei l''owner: per uscire passa prima la proprietà a un altro membro oppure elimina l''organizzazione' using errcode = '42501';
+    end if;
+  else
+    if v_me not in ('owner', 'admin') then raise exception 'Solo owner e admin rimuovono membri' using errcode = '42501'; end if;
+    if v_target = 'owner' then raise exception 'L''owner non può essere rimosso: può solo passare la proprietà' using errcode = '42501'; end if;
+  end if;
+  -- mai l'ultimo owner (con un solo owner per organizzazione equivale a: l'owner non esce)
+  if v_target = 'owner' and (select count(*) from public.wa_org_members where org_id = p_org and role = 'owner') <= 1 then
+    raise exception 'Non si può rimuovere l''ultimo owner' using errcode = '42501';
+  end if;
+  delete from public.wa_client_assignments where org_id = p_org and user_id = p_user;
+  delete from public.wa_org_members where org_id = p_org and user_id = p_user;
+end $$;
+
+create or replace function public.wa_leave_org(p_org uuid) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  perform public.wa_remove_member(p_org, auth.uid());
+end $$;
+
+-- ------------------------------------------------------------------------------ 4b. passaggio di proprietà
+create or replace function public.wa_transfer_ownership(p_org uuid, p_user uuid) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if public.wa_org_role(p_org) is distinct from 'owner' then raise exception 'Solo l''owner può passare la proprietà' using errcode = '42501'; end if;
+  if p_user is null or p_user = auth.uid() then raise exception 'Scegli un altro membro' using errcode = '22023'; end if;
+  if not exists (select 1 from public.wa_org_members where org_id = p_org and user_id = p_user) then
+    raise exception 'Può diventare owner solo un membro dell''organizzazione' using errcode = '22023';
+  end if;
+  if not public.wa_user_alive(p_user) then raise exception 'Questo account non esiste più' using errcode = '22023'; end if;
+  update public.wa_org_members set role = 'admin' where org_id = p_org and user_id = auth.uid();
+  update public.wa_org_members set role = 'owner' where org_id = p_org and user_id = p_user;
+  -- l'owner vede tutti i clienti: le assegnazioni da collaboratore non servono più
+  delete from public.wa_client_assignments where org_id = p_org and user_id = p_user;
+end $$;
+
+-- ------------------------------------------------------------------------------ 4c. elimina un'organizzazione
+-- restituisce gli id dei clienti eliminati (la funzione "account" toglie poi i loro file dai bucket wa-)
+create or replace function public.wa_delete_org(p_org uuid, p_confirm text) returns uuid[]
+language plpgsql volatile security definer set search_path = '' as $$
+declare v_name text; v_ids uuid[];
+begin
+  if public.wa_org_role(p_org) is distinct from 'owner' then raise exception 'Solo l''owner può eliminare l''organizzazione' using errcode = '42501'; end if;
+  select name into v_name from public.wa_organizations where id = p_org for update;
+  if v_name is null then raise exception 'Organizzazione non trovata' using errcode = '22023'; end if;
+  if lower(trim(coalesce(p_confirm, ''))) <> lower(trim(v_name)) then
+    raise exception 'Per confermare scrivi esattamente il nome dell''organizzazione' using errcode = '22023';
+  end if;
+  select coalesce(array_agg(id), '{}') into v_ids from public.wa_clients where org_id = p_org;
+  -- prima i clienti (a cascata: pagine, chunk, documenti, conversazioni, messaggi, lead, report…), poi l'organizzazione
+  -- (a cascata: membri, assegnazioni, inviti). wa_clients.org_id è "on delete restrict": nessun cliente resta orfano.
+  delete from public.wa_clients where org_id = p_org;
+  delete from public.wa_organizations where id = p_org;
+  return v_ids;
+end $$;
+
+-- ------------------------------------------------------------------------------ 4d. si può eliminare l'account?
+create or replace function public.wa_account_deletion_check(p_user uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare v_orgs jsonb;
+begin
+  select coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'name', o.name,
+           'members', (select count(*) from public.wa_org_members x where x.org_id = o.id)) order by o.name), '[]'::jsonb)
+    into v_orgs
+    from public.wa_org_members m join public.wa_organizations o on o.id = m.org_id
+   where m.user_id = p_user and m.role = 'owner';
+  if jsonb_array_length(v_orgs) > 0 then
+    return jsonb_build_object('ok', false, 'reason', 'owner', 'orgs', v_orgs);
+  end if;
+  if exists (select 1 from public.wa_admins where user_id = p_user)
+     and (select count(*) from public.wa_admins a where public.wa_user_alive(a.user_id)) <= 1 then
+    return jsonb_build_object('ok', false, 'reason', 'platform_admin');
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- ------------------------------------------------------------------------------ permessi sulle funzioni
+revoke all on function public.wa_leave_org(uuid) from public, anon;
+revoke all on function public.wa_transfer_ownership(uuid, uuid) from public, anon;
+revoke all on function public.wa_delete_org(uuid, text) from public, anon;
+revoke all on function public.wa_remove_member(uuid, uuid) from public, anon;
+grant execute on function public.wa_leave_org(uuid) to authenticated, service_role;
+grant execute on function public.wa_transfer_ownership(uuid, uuid) to authenticated, service_role;
+grant execute on function public.wa_delete_org(uuid, text) to authenticated, service_role;
+grant execute on function public.wa_remove_member(uuid, uuid) to authenticated, service_role;
+revoke all on function public.wa_account_deletion_check(uuid) from public, anon, authenticated;
+grant execute on function public.wa_account_deletion_check(uuid) to service_role;
+revoke all on function public.wa_org_members_after_delete() from public, anon, authenticated;
+
+-- =====================================================================================================================
+-- >>> 0015_incremental_recrawl.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0015: RICRAWL INCREMENTALE PER SITI GRANDI. Idempotente, non cancella né modifica dati esistenti.
+-- DB condiviso: tocca solo oggetti con prefisso wa_. Nessuna modifica a permessi esistenti, cron o impostazioni globali.
+--
+--  - wa_crawl_job_state: lo stato di avanzamento di un crawl (coda degli URL, posizione, contatori) salvato dopo ogni
+--    lotto di pagine. Se il crawler si riavvia (deploy, crash, memoria) il crawl riprende dall'ultimo lotto.
+--    Usata solo dal crawler (service role): RLS attiva senza policy, nessun accesso dal browser. La riga viene
+--    cancellata a fine crawl.
+--  - wa_crawl_jobs: heartbeat_at (il crawler è vivo), empty_count, resumed_count (quante volte è stato ripreso),
+--    duration_s (durata effettiva di lavoro, in secondi) per l'esito mostrato nella pagina del cliente.
+-- Il crawler funziona anche senza questa migrazione, ma senza ripresa dopo un riavvio.
+-- =====================================================================================================================
+
+create table if not exists public.wa_crawl_job_state (
+  job_id uuid primary key references public.wa_crawl_jobs(id) on delete cascade,
+  updated_at timestamptz not null default now(),
+  plan jsonb not null
+);
+alter table public.wa_crawl_job_state enable row level security;
+revoke all on public.wa_crawl_job_state from anon, authenticated;
+
+alter table public.wa_crawl_jobs add column if not exists heartbeat_at timestamptz;
+alter table public.wa_crawl_jobs add column if not exists empty_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists resumed_count int not null default 0;
+alter table public.wa_crawl_jobs add column if not exists duration_s int;
+
+-- ricerca rapida dei crawl attivi (ripresa dopo un riavvio)
+create index if not exists wa_crawl_jobs_active_idx on public.wa_crawl_jobs(status) where status in ('queued', 'mapping', 'running');
+
+-- =====================================================================================================================
+-- >>> 0016_client_insert_returning.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0016: CREAZIONE CLIENTE DALL'APP. Idempotente, non tocca dati. Stessi permessi di prima.
+--
+-- L'app crea un cliente con insert … returning (supabase.from('wa_clients').insert(…).select()). La policy di lettura
+-- usava solo wa_can_access_client(id), che cerca il cliente nella tabella: dentro lo stesso comando la riga appena
+-- inserita non è ancora visibile, quindi il "returning" veniva rifiutato ("new row violates row-level security policy").
+-- La policy ora accetta anche owner/admin dell'organizzazione della riga (wa_is_org_admin(org_id)): è esattamente chi
+-- già vedeva il cliente tramite wa_can_access_client, quindi nessuno ottiene accessi nuovi.
+-- =====================================================================================================================
+
+drop policy if exists wa_clients_select on public.wa_clients;
+create policy wa_clients_select on public.wa_clients for select to authenticated
+  using (public.wa_is_org_admin(org_id) or public.wa_can_access_client(id));
+
+-- =====================================================================================================================
+-- >>> verifica finale
+-- =====================================================================================================================
+do $$
+declare missing text;
+begin
+  select string_agg(t, ', ') into missing
+  from unnest(array['wa_clients','wa_pages','wa_chunks','wa_crawl_jobs','wa_crawl_job_state','wa_conversations','wa_messages',
+                    'wa_leads','wa_reports','wa_rate_limits','wa_admins','wa_organizations','wa_org_members',
+                    'wa_client_assignments','wa_invites','wa_settings']) t
+  where to_regclass('public.' || t) is null;
+  if missing is not null then raise exception 'Sardesk: tabelle mancanti: %', missing; end if;
+  if (select count(*) from storage.buckets where id in ('wa-documents', 'wa-avatars')) < 2 then
+    raise exception 'Sardesk: bucket di storage mancanti';
+  end if;
+  raise notice 'Sardesk: schema completo (fino a 0016_client_insert_returning.sql).';
+end $$;
+
+notify pgrst, 'reload schema';

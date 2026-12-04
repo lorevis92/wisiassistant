@@ -19,3 +19,9 @@ verify_jwt = false
 
 [functions.account]
 verify_jwt = true   # eliminazione account / organizzazione: solo utenti collegati
+
+[functions.send-invite]
+verify_jwt = true   # chiamata dal Team (utente collegato)
+
+[functions.check-email]
+verify_jwt = true   # pagina di iscrizione: basta la chiave anon (JWT)
