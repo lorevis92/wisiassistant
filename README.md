@@ -111,8 +111,23 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
     `{ mode: 'volume' }`).
   - **Controllo automatico**: ogni frase viene controllata. Le frasi vietate fanno riscrivere i testi una volta; quelle
     che restano vengono tolte. L'amministratore vede nell'editor cosa è stato tolto e perché.
-- **Fase 2 (prossimo passaggio)**: esempi di conversazioni scelti automaticamente, sostituibili, anonimizzati e
-  approvati prima di entrare nel PDF.
+- **Esempi di conversazioni** (`_shared/report-examples.ts`, funzione `report-examples`):
+  - **Proposta automatica** al momento della generazione: conversazioni complete (3–10 messaggi), con una risposta
+    con fonte, feedback positivo o ringraziamento dell'utente, senza domande senza risposta, feedback negativi o
+    errori, di temi diversi.
+  - **Anonimizzazione** (`_shared/anonymize.ts`, copia in `src/lib/anonymize.js`): solo sui dati scritti
+    dall'utente, così restano i recapiti ufficiali scritti dall'assistente. Copre email, telefoni, codici fiscali,
+    IBAN, numeri di pratica, protocollo o documento, indirizzi e nomi (presentazioni, etichetta del visitatore, lead),
+    più i nomi riconosciuti dal modello, accettati solo se compaiono davvero nei messaggi. Le sostituzioni valgono
+    anche nelle risposte e nel riassunto.
+  - **Riassunto**: scritto sul testo già anonimizzato, con le regole dei testi del report.
+  - **Approvazione**: nella pagina Report ogni esempio va approvato esplicitamente, e solo gli approvati entrano nel
+    PDF. Si possono modificare il riassunto e le sostituzioni (togliere, cambiare il segnaposto, aggiungerne),
+    riordinare, togliere, sostituire o aggiungere conversazioni scelte tra tutte quelle del periodo, con filtri per
+    tema, feedback e canale e con anteprima.
+  - **Nel PDF**: un esempio per pagina, con il riassunto sopra e la conversazione a fumetti con link cliccabili. Se
+    la conversazione è lunga restano il primo scambio, quello più significativo, l'ultimo e quanti altri ci stanno,
+    con "[…] N messaggi omessi". Senza esempi approvati la sezione non c'è.
 
 ## Report in PDF (migrazione 0020)
 

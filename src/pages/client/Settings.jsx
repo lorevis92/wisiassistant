@@ -308,14 +308,20 @@ export default function Settings({ client, reload }) {
   )
 }
 
-const SECTION_IDS = ['cover', 'index', 'intro', 'numbers', 'themes', 'quality', 'conclusions']
+const SECTION_IDS = ['cover', 'index', 'intro', 'numbers', 'themes', 'quality', 'examples', 'conclusions']
 const SECTION_LABEL = {
   cover: 'Copertina', index: 'Indice', intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni',
-  quality: 'Qualità e lacune', conclusions: 'Conclusioni e priorità',
+  quality: 'Qualità e lacune', examples: 'Esempi di conversazioni', conclusions: 'Conclusioni e priorità',
 }
 function sectionsForm(saved) {
   const list = (Array.isArray(saved) ? saved : []).filter((x) => SECTION_IDS.includes(x?.id)).map((x) => ({ id: x.id, enabled: x.enabled !== false }))
-  return [...list, ...SECTION_IDS.filter((id) => !list.some((x) => x.id === id)).map((id) => ({ id, enabled: true }))]
+  // a section added later (examples) goes where it belongs in the default order
+  SECTION_IDS.forEach((id, k) => {
+    if (list.some((x) => x.id === id)) return
+    const after = SECTION_IDS.slice(k + 1).map((x) => list.findIndex((y) => y.id === x)).filter((i) => i >= 0)
+    list.splice(after.length ? Math.min(...after) : list.length, 0, { id, enabled: true })
+  })
+  return list
 }
 function brandForm(rb) {
   const b = rb || {}
@@ -354,7 +360,7 @@ function ReportLayout({ settings, onChange }) {
             </li>
           ))}
         </ul>
-        <div className="hint">Una sezione senza dati nel periodo (per esempio i paesi o i temi) viene omessa da sola. Gli esempi di conversazioni arriveranno con il prossimo aggiornamento.</div>
+        <div className="hint">Una sezione senza dati nel periodo (per esempio i paesi o i temi) viene omessa da sola. Gli esempi di conversazioni vengono proposti in automatico e compaiono solo dopo la tua approvazione nella pagina Report.</div>
       </div>
     </>
   )

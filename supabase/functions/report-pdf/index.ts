@@ -51,5 +51,7 @@ function mergeDraft(saved: any, draft: any) {
       return { ...c, name: typeof d.name === 'string' ? d.name.slice(0, 80) : c.name, description: typeof d.description === 'string' ? d.description.slice(0, 500) : c.description }
     }) }
   }
-  return { ...saved, text, themes }
+  // examples as edited in the panel (approval, summary, anonymisation): the same data the panel saves
+  const examples = Array.isArray(draft.examples) ? draft.examples.slice(0, 10) : saved.examples
+  return { ...saved, text, themes, examples }
 }

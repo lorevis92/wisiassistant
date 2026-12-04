@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { supabase, callFunction, callFunctionFile } from '../lib/supabase'
 import { reportPlainText, contentToMarkdown } from '../lib/reportText'
 import { KIND_LABEL, periodLabel, periodOptions } from '../lib/periods'
+import ReportExamples from './ReportExamples'
 import { StatusBadge, Toast, useToast, Modal, EmptyState } from './ui'
 import { fmtDate, fmtDateTime, daysAgo, todayIso } from '../lib/utils'
 
@@ -70,7 +71,7 @@ export default function ReportsView({ client }) {
   const v2 = (r) => r?.content?.version === 2
   /** body text that goes with a sectioned report's edited texts (email, "Copia testo") */
   const withBody = (r) => (v2(r) ? { ...r, body_md: contentToMarkdown(r.content) } : r)
-  const fetchPdf = (r, draft) => callFunctionFile('report-pdf', { report_id: r.id, ...(draft ? { subject: draft.subject, body_md: withBody(draft).body_md, ...(v2(draft) ? { content: { text: draft.content.text, themes: draft.content.themes } } : {}) } : {}) })
+  const fetchPdf = (r, draft) => callFunctionFile('report-pdf', { report_id: r.id, ...(draft ? { subject: draft.subject, body_md: withBody(draft).body_md, ...(v2(draft) ? { content: { text: draft.content.text, themes: draft.content.themes, examples: draft.content.examples || [] } } : {}) } : {}) })
   const setText = (k, v) => setEdit({ ...edit, content: { ...edit.content, text: { ...(edit.content.text || {}), [k]: v } } })
   const setTheme = (i, k, v) => setEdit({ ...edit, content: { ...edit.content, themes: { ...edit.content.themes, categories: edit.content.themes.categories.map((c, j) => (j === i ? { ...c, [k]: v } : c)) } } })
   const fields = (r) => { const w = withBody(r); return { subject: w.subject, body_md: w.body_md, ...(v2(r) ? { content: r.content } : {}) } }
@@ -215,7 +216,7 @@ export default function ReportsView({ client }) {
             {tab === 'text' ? (
               <>
                 <div className="field"><label className="label">Oggetto email</label><input className="input" value={edit.subject || ''} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} disabled={edit.status === 'sent'} /></div>
-                {v2(edit) ? <SectionsEditor report={edit} setText={setText} setTheme={setTheme} disabled={edit.status === 'sent'} /> : (
+                {v2(edit) ? <SectionsEditor report={edit} setText={setText} setTheme={setTheme} setEdit={setEdit} setToast={setToast} disabled={edit.status === 'sent'} /> : (
                   <div className="field"><label className="label">Contenuto (Markdown)</label><textarea className="textarea mono" style={{ minHeight: 380 }} value={edit.body_md || ''} onChange={(e) => setEdit({ ...edit, body_md: e.target.value })} disabled={edit.status === 'sent'} /></div>
                 )}
               </>
@@ -262,7 +263,7 @@ const TEXTS = [
 ]
 
 /** Editable texts of a sectioned report; the figures stay as computed. */
-function SectionsEditor({ report, setText, setTheme, disabled }) {
+function SectionsEditor({ report, setText, setTheme, setEdit, setToast, disabled }) {
   const t = report.content?.text || {}
   const cats = report.content?.themes?.categories || []
   return (
@@ -276,6 +277,7 @@ function SectionsEditor({ report, setText, setTheme, disabled }) {
           <div className="hint">{hint}{!t[k] ? ' Vuoto: la parte di testo non compare nel PDF.' : ''}</div>
         </div>
       ))}
+      <ReportExamples report={report} onChange={setEdit} setToast={setToast} disabled={disabled} />
       {cats.length > 0 && (
         <div className="field">
           <label className="label">Temi (nome e descrizione; le percentuali sono calcolate)</label>

@@ -19,7 +19,7 @@ export function reportPlainText(md, { title, period } = {}) {
   return [title, period].filter(Boolean).concat(['', body]).join('\n').trim()
 }
 
-const SECTION_TITLES = { intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni', quality: 'Qualità e lacune', conclusions: 'Conclusioni e priorità' }
+const SECTION_TITLES = { examples: 'Esempi di conversazioni', intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni', quality: 'Qualità e lacune', conclusions: 'Conclusioni e priorità' }
 
 /** Markdown of a sectioned report (same as contentToMarkdown in supabase/functions/_shared/report-data.ts). */
 export function contentToMarkdown(content) {
@@ -30,6 +30,8 @@ export function contentToMarkdown(content) {
   const th = content?.themes?.categories || []
   if (th.length || t.themes) out.push(`## ${SECTION_TITLES.themes}\n\n${t.themes || ''}\n\n${th.map((c) => `- **${c.name}** (${String(c.pct).replace('.', ',')}%): ${c.description}`).join('\n')}`.trim())
   if (t.quality) out.push(`## ${SECTION_TITLES.quality}\n\n${t.quality}`)
+  const ex = (content?.examples || []).filter((e) => e.approved && e.summary)
+  if (ex.length) out.push(`## ${SECTION_TITLES.examples}\n\n${ex.map((e) => `- ${e.theme ? `**${e.theme}**: ` : ''}${e.summary}`).join('\n')}`)
   if (t.conclusions) out.push(`## ${SECTION_TITLES.conclusions}\n\n${t.conclusions}`)
   return out.join('\n\n')
 }

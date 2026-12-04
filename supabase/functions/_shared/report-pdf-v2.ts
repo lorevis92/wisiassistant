@@ -12,10 +12,10 @@ import { PDFDocument, PDFName, PDFString, rgb, type PDFFont, type PDFImage, type
 import fontkit from 'npm:@pdf-lib/fontkit@1.1.1'
 import { CHANNEL, brandColor, fmtDay, fontBytes, hex, inline, luminance, num, parseMarkdown, type Run } from './report-pdf.ts'
 
-export const DEFAULT_SECTIONS = ['cover', 'index', 'intro', 'numbers', 'themes', 'quality', 'conclusions']
+export const DEFAULT_SECTIONS = ['cover', 'index', 'intro', 'numbers', 'themes', 'quality', 'examples', 'conclusions']
 export const SECTION_NAME: Record<string, string> = {
   cover: 'Copertina', index: 'Indice', intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni',
-  quality: 'Qualità e lacune', conclusions: 'Conclusioni e priorità',
+  quality: 'Qualità e lacune', examples: 'Esempi di conversazioni', conclusions: 'Conclusioni e priorità',
 }
 const INK = '#0B1020', TEXT = '#3A4254', MUTED = '#6B7385', LINE = '#E1E5EE', SOFT = '#F4F6FA'
 
@@ -30,7 +30,13 @@ export type BrandV2 = {
 export function sectionList(settings: any) {
   const saved = Array.isArray(settings?.sections) ? settings.sections.filter((s: any) => DEFAULT_SECTIONS.includes(s?.id)) : []
   const ids = saved.map((s: any) => s.id)
-  const all = [...saved, ...DEFAULT_SECTIONS.filter((id) => !ids.includes(id)).map((id) => ({ id, enabled: true }))]
+  // a section added later (e.g. 'examples') goes where it belongs in the default order, not at the end
+  const all = [...saved]
+  DEFAULT_SECTIONS.forEach((id, k) => {
+    if (ids.includes(id)) return
+    const before = DEFAULT_SECTIONS.slice(k + 1).map((x) => all.findIndex((s: any) => s.id === x)).filter((i) => i >= 0)
+    all.splice(before.length ? Math.min(...before) : all.length, 0, { id, enabled: true })
+  })
   return all.filter((s: any) => s.enabled !== false).map((s: any) => s.id as string)
 }
 
@@ -260,6 +266,117 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
     return h
   }
 
+  // ---------------------------------------------------------------- conversation examples
+  /** Rounded rectangle (pdf-lib has none): SVG path from the top-left corner. */
+  function roundRect(x: number, top: number, w: number, h: number, r: number, opts: any) {
+    const p = `M ${r} 0 H ${w - r} Q ${w} 0 ${w} ${r} V ${h - r} Q ${w} ${h} ${w - r} ${h} H ${r} Q 0 ${h} 0 ${h - r} V ${r} Q 0 0 ${r} 0 Z`
+    page.drawSvgPath(p, { x, y: top, ...opts })
+  }
+  /** Bubble text: one line per paragraph, "- " items as bullets, inline bold / links. */
+  function bubbleLines(text: string, size: number, maxW: number) {
+    const out: Piece[][] = []
+    for (const raw of String(text || '').replace(/\r/g, '').split('\n')) {
+      const l = raw.trim()
+      if (!l) continue
+      const li = /^([-*+]|\d{1,2}[.)])\s+(.*)$/.exec(l)
+      const runs: Run[] = li ? [{ text: /\d/.test(li[1]) ? `${li[1]} ` : '• ', style: 'regular' }, ...inline(li[2])] : inline(l)
+      out.push(...wrap(runs, size, maxW))
+    }
+    return out.length ? out : [[]]
+  }
+  function example(ex: any, n: number) {
+    const CHN: Record<string, string> = { web: 'widget del sito', standalone: 'pagina dedicata', telegram: 'Telegram', whatsapp: 'WhatsApp', instagram: 'Instagram', messenger: 'Messenger', email: 'email' }
+    const meta = [`Esempio ${n}`, ex.theme, CHN[ex.channel] || ex.channel, ex.created_at ? fmtDay(ex.created_at, tz) : ''].filter(Boolean).join(' · ')
+    page.drawText(clean(meta), { x: MX, y: y - 10, size: 10, font: F.bold, color: accentText })
+    y -= 22
+    if (ex.summary) { markdown(ex.summary); y -= 2 }
+    const NOTE_H = 22
+    const avail = y - BOTTOM - NOTE_H
+    const size = 10.5 * S, lh = size * 1.42, pad = 8, gap = 7
+    const bw = (W - 2 * MX) * (landscape ? 0.64 : 0.78)
+    const msgs = (ex.messages || []).map((m: any, i: number) => ({ ...m, i }))
+    const measure = (m: any, cap: number) => {
+      const t = m.text.length > cap ? `${m.text.slice(0, cap).replace(/\s+\S*$/, '')} […]` : m.text
+      const lines = bubbleLines(t, size, bw - 2 * pad)
+      return { lines, h: lines.length * lh + 2 * pad - 3 + (m.role === 'human' || m.feedback === 1 ? 12 : 0) }
+    }
+    // exchanges: a visitor message and the answers that follow it
+    const ex2: number[][] = []
+    msgs.forEach((m: any) => { if (m.role === 'user' || !ex2.length) ex2.push([m.i]); else ex2[ex2.length - 1].push(m.i) })
+    const LINKRX = /\[[^\]]+\]\(https?:/
+    const sig = ex2.findIndex((g) => g.some((i) => msgs[i].feedback === 1)) >= 0
+      ? ex2.findIndex((g) => g.some((i) => msgs[i].feedback === 1))
+      : Math.max(0, ex2.findIndex((g) => g.some((i) => msgs[i].role !== 'user' && LINKRX.test(msgs[i].text))))
+    // fit on one page: everything if possible; otherwise the first, the most significant and the last exchange (texts
+    // shortened if needed), then the others while there is room; fewer required exchanges only as a last resort
+    let layout: { keep: number[]; parts: Map<number, any> } | null = null
+    const all = ex2.map((_: any, k: number) => k)
+    const sets = [[0, sig, ex2.length - 1], [0, sig], [0, ex2.length - 1], [0]].map((m) => [...new Set(m)].filter((k) => k >= 0 && k < ex2.length).sort((a, b) => a - b))
+    const caps = [1500, 900, 600, 420, 300, 220]
+    const marker = (keep: number[]) => keep.filter((k, j) => (j === 0 ? k > 0 : k - keep[j - 1] > 1)).length + (keep.length && keep[keep.length - 1] < ex2.length - 1 ? 1 : 0)
+    const measured = new Map<number, Map<number, any>>()
+    const partsAt = (cap: number) => {
+      if (!measured.has(cap)) { const p = new Map<number, any>(); msgs.forEach((m: any) => p.set(m.i, measure(m, cap))); measured.set(cap, p) }
+      return measured.get(cap)!
+    }
+    const total = (keep: number[], parts: Map<number, any>) => keep.reduce((t, k) => t + ex2[k].reduce((u: number, i: number) => u + parts.get(i).h + gap, 0), 0) + marker(keep) * 20
+    for (const cap of caps) if (total(all, partsAt(cap)) <= avail && cap >= 600) { layout = { keep: all, parts: partsAt(cap) }; break }
+    for (const must of layout ? [] : sets) {
+      for (const cap of caps) {
+        const parts = partsAt(cap)
+        if (total(must, parts) > avail) continue
+        const keep = [...must]
+        for (const k of all) {
+          if (keep.includes(k)) continue
+          const next = [...keep, k].sort((a, b) => a - b)
+          if (total(next, parts) <= avail) keep.splice(0, keep.length, ...next)
+        }
+        layout = { keep, parts }
+        break
+      }
+      if (layout) break
+    }
+    if (!layout) layout = { keep: [0], parts: partsAt(160) } // one huge message: the first exchange, cut
+    const omitted = (from: number, to: number) => {
+      const count = ex2.slice(from, to).reduce((t, g) => t + g.length, 0)
+      if (!count) return
+      const t = clean(`[…] ${count === 1 ? '1 messaggio omesso' : `${count} messaggi omessi`}`)
+      page.drawText(t, { x: W / 2 - F.italic.widthOfTextAtSize(t, 9) / 2, y: y - 12, size: 9, font: F.italic, color: hex(MUTED) })
+      y -= 20
+    }
+    let prevK = -1
+    for (const k of layout.keep) {
+      if (k - prevK > 1) omitted(prevK + 1, k)
+      for (const i of ex2[k]) {
+        const m = msgs[i], part = layout.parts.get(i)
+        const user = m.role === 'user'
+        const x = user ? W - MX - bw : MX
+        const inner = part.h - (m.role === 'human' || m.feedback === 1 ? 12 : 0)
+        const top = y
+        if (m.role === 'human') { page.drawText('Operatore', { x, y: y - 9, size: 8.5, font: F.bold, color: hex(MUTED) }); y -= 12 }
+        roundRect(x, y, bw, inner, 9, user ? { color: accent, opacity: 0.1, borderColor: accent, borderWidth: 0.6, borderOpacity: 0.45 } : { color: hex(SOFT), borderColor: hex(LINE), borderWidth: 0.6 })
+        let ly = y - pad
+        for (const line of part.lines) {
+          let cx = x + pad
+          for (const p of line) {
+            page.drawText(p.text, { x: cx, y: ly - size + 1, size, font: p.font, color: p.run.link ? accentText : hex(INK) })
+            if (p.run.link) { page.drawLine({ start: { x: cx, y: ly - size - 0.5 }, end: { x: cx + p.w, y: ly - size - 0.5 }, thickness: 0.5, color: accentText }); addLink(cx, ly - size - 2, p.w, size + 4, p.run.link) }
+            cx += p.w
+          }
+          ly -= lh
+        }
+        y -= inner
+        if (m.feedback === 1) { page.drawText('Feedback positivo dell’utente', { x: x + 2, y: y - 10, size: 8, font: F.regular, color: hex(MUTED) }); y -= 12 }
+        y -= gap
+        void top
+      }
+      prevK = k
+    }
+    if (prevK < ex2.length - 1) omitted(prevK + 1, ex2.length)
+    const note = 'I dati personali sono sostituiti da segnaposto tra parentesi quadre, per esempio [nome].'
+    page.drawText(clean(note), { x: MX, y: BOTTOM - 2, size: 8, font: F.regular, color: hex(MUTED) })
+  }
+
   // ---------------------------------------------------------------- cover
   const sections = sectionList(settings)
   const generated = fmtDay(report.created_at || new Date(), tz)
@@ -420,6 +537,18 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
         y -= hbars(MX, y, landscape ? (W - 2 * MX) * 0.75 : W - 2 * MX, rows, 'Pagine più citate nelle risposte')
       }
       if (q) note('Fonti: link alle pagine del sito presenti nelle risposte. I rimandi agli uffici sono riconosciuti dal testo della risposta (es. “contattare”, “rivolgersi”, “ufficio”).')
+    }
+
+    if (id === 'examples') {
+      // only examples an administrator approved; none → the section does not exist
+      const list = (content.examples || []).filter((e: any) => e?.approved && e.messages?.length)
+      list.forEach((ex: any, n: number) => {
+        fresh = true // every example on its own page
+        if (n === 0) startSection(id, SECTION_NAME.examples)
+        else { section = SECTION_NAME.examples; addPage(); drawSectionTitle(SECTION_NAME.examples, false) }
+        example(ex, n + 1)
+      })
+      fresh = !landscape && list.length > 0
     }
 
     if (id === 'conclusions' && text.conclusions) { startSection(id, SECTION_NAME.conclusions); markdown(text.conclusions) }

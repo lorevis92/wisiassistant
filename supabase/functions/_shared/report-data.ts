@@ -9,6 +9,7 @@ import { llm } from './common.ts'
 import { getFeatures } from './features.ts'
 import { periodLabel, previousPeriod } from './periods.ts'
 import { activeDays, isLowData, LOW_DATA, writeTexts } from './report-text.ts'
+import { buildExample, pickExamples, scoreConversations } from './report-examples.ts'
 
 const PAGE = 1000
 async function fetchAll(make: (from: number, to: number) => any) {
@@ -22,7 +23,7 @@ async function fetchAll(make: (from: number, to: number) => any) {
 }
 
 /** Conversations and messages of a period (paginated; columns of recent migrations are optional). */
-async function periodData(sb: any, clientId: string, start: string, end: string) {
+export async function periodData(sb: any, clientId: string, start: string, end: string) {
   const from = `${start}T00:00:00Z`, to = `${end}T23:59:59.999Z`
   const convQ = (cols: string) => fetchAll((a, b) => sb.from('wa_conversations').select(cols).eq('client_id', clientId).gte('created_at', from).lte('created_at', to).order('created_at').range(a, b))
   let convs: any[]
@@ -144,10 +145,12 @@ const json = (text: string) => {
 async function classifyThemes(model: string, convs: any[], msgs: any[]) {
   const byConv: Record<string, string[]> = {}
   for (const m of msgs) if (m.role === 'user') (byConv[m.conversation_id] ||= []).push(String(m.content).replace(/\s+/g, ' ').slice(0, 220))
-  const items = convs.filter((c) => byConv[c.id]?.length).map((c) => byConv[c.id].slice(0, 3).join(' / '))
+  const ids = convs.filter((c) => byConv[c.id]?.length).map((c) => c.id)
+  const items = ids.map((id) => byConv[id].slice(0, 3).join(' / '))
   if (items.length < 3) return null
   const MAX = 250
-  const sample = items.length <= MAX ? items : Array.from({ length: MAX }, (_, i) => items[Math.floor((i * items.length) / MAX)])
+  const pickIdx = items.length <= MAX ? items.map((_, i) => i) : Array.from({ length: MAX }, (_, i) => Math.floor((i * items.length) / MAX))
+  const sample = pickIdx.map((i) => items[i])
   const r = await llm(model, [{
     role: 'user',
     content: `Classifica le conversazioni di un assistente virtuale in categorie tematiche.
@@ -161,20 +164,22 @@ ${sample.map((q, i) => `${i}. ${q}`).join('\n')}`,
   const cats = (j.categories || []).slice(0, 8).map((c: any) => ({ name: String(c.name || '').slice(0, 60), description: String(c.description || '').slice(0, 300), count: 0 }))
   const assign: number[] = Array.isArray(j.assign) ? j.assign : []
   let other = 0, classified = 0
+  const byId: Record<string, number> = {} // conversation → category index (for the examples' themes)
   sample.forEach((_, i) => {
     const k = Number(assign[i])
-    if (Number.isInteger(k) && cats[k]) { cats[k].count++; classified++ } else other++
+    if (Number.isInteger(k) && cats[k]) { cats[k].count++; classified++; byId[ids[pickIdx[i]]] = k } else other++
   })
   if (!classified) return null
   const total = classified + other
   const categories = cats.filter((c: any) => c.count > 0).sort((a: any, b: any) => b.count - a.count)
     .map((c: any) => ({ ...c, pct: Math.round((1000 * c.count) / total) / 10 }))
   if (other) categories.push({ name: 'Altro', description: 'Conversazioni che non rientrano nei temi principali.', count: other, pct: Math.round((1000 * other) / total) / 10 })
-  return { categories, classified: total, total: items.length, sampled: items.length > sample.length }
+  const convThemes = Object.fromEntries(Object.entries(byId).map(([id, k]) => [id, cats[k].name]))
+  return { categories, classified: total, total: items.length, sampled: items.length > sample.length, convThemes }
 }
 
 export const SECTION_TITLES: Record<string, string> = {
-  intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni', quality: 'Qualità e lacune', conclusions: 'Conclusioni e priorità',
+  intro: 'Introduzione', numbers: 'Numero di conversazioni', examples: 'Esempi di conversazioni', themes: 'Temi delle conversazioni', quality: 'Qualità e lacune', conclusions: 'Conclusioni e priorità',
 }
 
 /** Plain markdown of the sections (email body, "Copia testo", older viewers). */
@@ -186,6 +191,8 @@ export function contentToMarkdown(content: any) {
   const th = content?.themes?.categories || []
   if (th.length || t.themes) out.push(`## ${SECTION_TITLES.themes}\n\n${t.themes || ''}\n\n${th.map((c: any) => `- **${c.name}** (${String(c.pct).replace('.', ',')}%): ${c.description}`).join('\n')}`.trim())
   if (t.quality) out.push(`## ${SECTION_TITLES.quality}\n\n${t.quality}`)
+  const ex = (content?.examples || []).filter((e: any) => e.approved && e.summary)
+  if (ex.length) out.push(`## ${SECTION_TITLES.examples}\n\n${ex.map((e: any) => `- ${e.theme ? `**${e.theme}**: ` : ''}${e.summary}`).join('\n')}`)
   if (t.conclusions) out.push(`## ${SECTION_TITLES.conclusions}\n\n${t.conclusions}`)
   return out.join('\n\n')
 }
@@ -222,7 +229,17 @@ export async function buildReportContent(sb: any, c: any, start: string, end: st
   } else {
     text.intro = `Nel periodo ${label} l’assistente non ha ricevuto conversazioni.`
   }
-  const content = { version: 2, kind, period: { start, end, label }, previous, generated_at: new Date().toISOString(), stats, themes, text, text_check: check, active_days: days }
+  // conversation examples: automatic proposal, anonymised, to approve one by one (report-examples.ts)
+  const convThemes = (themes as any)?.convThemes || {}
+  if (themes) delete (themes as any).convThemes
+  let examples: any[] = []
+  if (convs.length && enabledSections(c).includes('examples')) {
+    try {
+      const picks = pickExamples(scoreConversations(convs, msgs, convThemes))
+      examples = (await Promise.all(picks.map((p) => buildExample(sb, c, p.id, p.theme, true).catch((e) => { console.warn('example', (e as Error).message); return null })))).filter(Boolean)
+    } catch (e) { console.warn('examples', (e as Error).message) }
+  }
+  const content = { version: 2, kind, period: { start, end, label }, previous, generated_at: new Date().toISOString(), stats, themes, text, text_check: check, active_days: days, conv_themes: convThemes, examples }
   // stats keeps the keys of the earlier reports (reports list, email figures)
   const flat = { ...stats }
   delete flat.timeline
@@ -230,7 +247,7 @@ export async function buildReportContent(sb: any, c: any, start: string, end: st
   return { content, stats: flat, body_md: contentToMarkdown(content), subject: `${c.name} — Report assistente virtuale · ${label}` }
 }
 
-const ALL_SECTIONS = ['cover', 'index', 'intro', 'numbers', 'themes', 'quality', 'conclusions']
+const ALL_SECTIONS = ['cover', 'index', 'intro', 'numbers', 'themes', 'quality', 'examples', 'conclusions']
 /** Sections enabled for the client (wa_clients.report_settings, migration 0021); all of them by default. */
 function enabledSections(c: any) {
   const saved = Array.isArray(c?.report_settings?.sections) ? c.report_settings.sections : []
