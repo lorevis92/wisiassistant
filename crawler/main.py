@@ -1213,6 +1213,12 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
     async def fetch(crawler, u: str):
         """Browser fetch with pacing, retries and backoff; navigation errors → read without expanding; repeated
         'blocked' / empty answers → plain HTTP as a last resort. Returns (result, None) or (None, error)."""
+        if crawler is None:  # the browser did not start for this batch: plain HTTP, the cause is in the job
+            await throttle.wait()
+            res = await http_fallback(u)
+            if res:
+                return res, None
+            return None, f"Browser del crawler non avviato ({st.get('browser_error') or 'errore sconosciuto'}) e lettura senza browser non riuscita"
         last = "fetch failed"
         cfg = cfg_expand
         for attempt in range(3):
@@ -1317,6 +1323,20 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
             if u in probe:  # fetched only for its links (excluded by the rules)
                 discover(res.html or "", final_url, {u, final_url})
                 return
+            words = len(md.split())
+            seen_words = visible_words(res.html or "") if words < 50 else words
+            if words < 20 and seen_words >= 20:
+                # the page shows text but the extraction lost it (a cleaning rule too broad for this theme):
+                # extract again from the same HTML without the boilerplate filter, never call it "empty"
+                alt = markdown_from_html(res.html, final_url)
+                if len(alt.split()) < 20:
+                    alt = markdown_from_html(res.html, final_url, boilerplate_filter=False)
+                log.warning("crawl EXTRACTION RECOVERY job=%s url=%s: %d words extracted, %d visible, %d after re-extraction",
+                            job_id, u, words, seen_words, len(alt.split()))
+                if len(alt.split()) >= 20:
+                    md, words = alt, len(alt.split())
+                elif seen_words >= 40:
+                    raise RuntimeError(f"Estrazione fallita: la pagina mostra circa {seen_words} parole ma il testo estratto ne ha {words}")
             not_found = looks_not_found(title, md, status_code)
             if not not_found and was_indexed and len(md.split()) < 20:
                 # an indexed page that suddenly comes back (almost) empty is a temporary problem, not new content
@@ -1354,6 +1374,14 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                 return
             seen_canonical[page_url] = u
             target = existing.get(page_url)
+            if words < 20:
+                via = " (letta senza browser)" if getattr(res, "via_http", False) else ""
+                reason = f"Vuota davvero: la pagina contiene solo {seen_words} parole leggibili{via}"
+                log.info("crawl page EMPTY job=%s url=%s: %s", job_id, page_url, reason)
+                await mark_empty(cid, page_url, title, words, reason)
+                counts["empty"] += 1
+                st["done"] += 1
+                return
             outcome = await index_page(cid, page_url, title, md, lambda: extract_anchor_map(res.html or ""), target)
             counts[outcome] += 1
             if target and target.get("status") == "gone" and outcome != "empty":
@@ -1362,8 +1390,8 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
             st["done"] += 1
         except Exception as e:  # noqa: BLE001
             st["errors"] += 1
-            reason = (str(e) or type(e).__name__).strip()
-            reasons[reason.splitlines()[0][:200]] += 1
+            reason = failure_reason((str(e) or type(e).__name__).strip())
+            reasons[reason[:200]] += 1
             log.warning("crawl page FAILED job=%s url=%s error=%s", job_id, u, reason[:500])
             try:
                 if was_indexed:
@@ -1375,6 +1403,8 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                 log.error("could not save page error job=%s url=%s: %s", job_id, u, e2)
 
     async def finish(status: str, error: str | None) -> dict:
+        if not error and st.get("browser_error"):
+            error = f"Attenzione: il browser del crawler non si è avviato ({st['browser_error']}); le pagine sono state lette senza browser."
         fields = {"status": status, "finished_at": now(), "current_url": None, "error": error[:500] if error else None,
                   "duration_s": int(elapsed()), **count_fields()}
         if plan.get("discover"):
@@ -1390,8 +1420,22 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
         while plan["next"] < len(queue):
             batch = queue[plan["next"]: plan["next"] + BATCH_SIZE]
             # a fresh browser per batch keeps memory flat on sites with thousands of pages
-            async with AsyncWebCrawler(config=browser_cfg) as crawler:
+            crawler = None
+            try:
+                crawler = AsyncWebCrawler(config=browser_cfg)
+                await crawler.start()
+            except Exception as e:  # noqa: BLE001
+                crawler = None
+                st["browser_error"] = (str(e) or type(e).__name__).strip().splitlines()[0][:200]
+                log.error("crawl BROWSER START FAILED job=%s: %s — this batch is read without browser (plain HTTP)", job_id, st["browser_error"])
+                with contextlib.suppress(Exception):
+                    await patch_job(job_id, {"error": f"Il browser del crawler non si avvia: {st['browser_error']}. Pagine lette senza browser."})
+            try:
                 await asyncio.gather(*(one(crawler, u) for u in batch))
+            finally:
+                if crawler is not None:
+                    with contextlib.suppress(Exception):
+                        await crawler.close()
             plan.update(next=plan["next"] + len(batch), unlinked=sorted(unlinked), counts=dict(counts), reasons=dict(reasons),
                         done=st["done"], errors=st["errors"], elapsed=elapsed())
             await save_state(job_id, plan)
@@ -1725,7 +1769,7 @@ def extract_anchor_map(html: str) -> dict[str, str]:
     return out
 
 
-EXTRACT_VERSION = "2"  # full markdown + expanded accordions (see run_crawl)
+EXTRACT_VERSION = "3"  # 3: boilerplate filter never removes body/main wrappers (pages re-indexed once)
 
 EXCLUDED_TAGS = ("nav", "footer", "header", "aside", "script", "style", "form", "noscript")
 RETRY_BACKOFF = (0, 3, 8)  # seconds before attempt 1, 2, 3 (multiplied when the site pushes back)
@@ -1758,6 +1802,56 @@ class Throttle:
         self.slow = min(8.0, self.slow * 2)
 
 
+def markdown_from_html(html: str, url: str, *, boilerplate_filter: bool = True) -> str:
+    """Same cleaning + markdown as the browser path, from raw HTML (HTTP fallback and the recovery check)."""
+    import crawl4ai.content_scraping_strategy as css
+    from crawl4ai.markdown_generation_strategy import DefaultMarkdownGenerator
+
+    scraper = getattr(css, "LXMLWebScrapingStrategy", None) or getattr(css, "WebScrapingStrategy")
+    kw = {"excluded_selector": EXCLUDED_SELECTOR} if boilerplate_filter else {}
+    scraped = scraper().scrap(url, html, excluded_tags=list(EXCLUDED_TAGS), word_count_threshold=1, **kw)
+    cleaned = scraped.cleaned_html if hasattr(scraped, "cleaned_html") else scraped["cleaned_html"]
+    md = DefaultMarkdownGenerator().generate_markdown(cleaned, base_url=url)
+    return getattr(md, "raw_markdown", None) or str(md or "")
+
+
+def visible_words(html: str) -> int:
+    """Words of real content a visitor reads (raw HTML without scripts, menus, header, footer, forms, cookie banners and
+    share bars): the yardstick to tell a page that is really empty from an extraction that lost its text."""
+    try:
+        from bs4 import BeautifulSoup
+
+        soup = BeautifulSoup(html or "", "html.parser")
+        for t in soup(["script", "style", "noscript", "template", "svg", "head", *EXCLUDED_TAGS]):
+            t.decompose()
+        with contextlib.suppress(Exception):
+            for t in soup.select(VISIBLE_SKIP_SELECTOR):
+                t.decompose()
+        return len((soup.body or soup).get_text(" ", strip=True).split())
+    except Exception:
+        return 0
+
+
+BROWSER_DOWN = re.compile(r"executable doesn.t exist|playwright install|failed to launch|browsertype\.launch|browser has been closed|"
+                          r"browser.*(crash|disconnected)|target crashed|chromium", re.I)
+NETWORK = re.compile(r"err_name_not_resolved|err_connection|err_timed_out|err_internet|err_address|err_cert|ssl|certificate|"
+                     r"timeout|timed out|connecterror|connect error|readtimeout|getaddrinfo|econnreset|econnrefused|network", re.I)
+
+
+def failure_reason(err: str) -> str:
+    """Readable cause of a page that could not be indexed: browser, blocked by the site, network, extraction."""
+    first = (err or "errore sconosciuto").strip().splitlines()[0][:220]
+    if first.startswith(("Estrazione fallita", "Browser del crawler", "Bloccata", "Errore di rete")):
+        return first
+    if BROWSER_DOWN.search(err or ""):
+        return f"Browser del crawler non disponibile: {first}"
+    if BLOCKED.search(err or ""):
+        return f"Bloccata dal sito (anti-bot, 403/429 o risposta vuota): {first}"
+    if NETWORK.search(err or ""):
+        return f"Errore di rete: {first}"
+    return f"Errore: {first}"
+
+
 async def http_fallback(url: str):
     """Last resort without a browser: plain GET + the same cleaning and markdown as the browser path.
     Returns an object shaped like a Crawl4AI result, or None."""
@@ -1765,27 +1859,28 @@ async def http_fallback(url: str):
         async with httpx.AsyncClient(timeout=25, follow_redirects=True, headers={"User-Agent": BROWSER_UA, "Accept-Language": "it,en;q=0.8"}) as c:
             r = await c.get(url)
         if r.status_code != 200 or "text/html" not in r.headers.get("content-type", "") or len(r.text) < 200:
+            log.info("HTTP fallback url=%s: HTTP %s %s", url, r.status_code, r.headers.get("content-type", ""))
             return None
-        import crawl4ai.content_scraping_strategy as css
-        from crawl4ai.markdown_generation_strategy import DefaultMarkdownGenerator
         from bs4 import BeautifulSoup
 
-        scraper = getattr(css, "LXMLWebScrapingStrategy", None) or getattr(css, "WebScrapingStrategy")
-        scraped = scraper().scrap(str(r.url), r.text, excluded_tags=list(EXCLUDED_TAGS), excluded_selector=EXCLUDED_SELECTOR, word_count_threshold=1)
-        cleaned = scraped.cleaned_html if hasattr(scraped, "cleaned_html") else scraped["cleaned_html"]
-        md = DefaultMarkdownGenerator().generate_markdown(cleaned, base_url=str(r.url))
+        md = markdown_from_html(r.text, str(r.url))
         title_tag = BeautifulSoup(r.text[:20000], "html.parser").title
         return SimpleNamespace(success=True, status_code=200, html=r.text, markdown=md, redirected_url=str(r.url),
-                               metadata={"title": title_tag.get_text(strip=True) if title_tag else ""})
+                               metadata={"title": title_tag.get_text(strip=True) if title_tag else ""}, via_http=True)
     except Exception as e:  # noqa: BLE001
         log.info("HTTP fallback failed url=%s: %s", url, e)
         return None
 
 # Boilerplate that is not in <nav>/<footer>/<header>: cookie / consent banners, breadcrumbs, share bars, skip links
-EXCLUDED_SELECTOR = ", ".join([
+# Never the page structure itself: themes and plugins put classes such as "cookies-not-set" (Cookie Notice) or
+# "rounded-social-menu" on <body> / wrappers, and "[class*='cookie']" then removed the whole page (title kept, 0 words).
+_STRUCTURE = ":not(html):not(body):not(main):not(article):not([role='main']):not(#page):not(#content):not(#main):not(.site):not(.site-content)"
+EXCLUDED_SELECTOR = ", ".join(sel + _STRUCTURE for sel in [
     "[id*='cookie' i]", "[class*='cookie' i]", "[id*='consent' i]", "[class*='consent' i]", "[class*='gdpr' i]",
     "[class*='breadcrumb' i]", "[role='navigation']", "[class*='share' i]", "[class*='social' i]", ".skip-link", "[class*='newsletter' i]",
 ])
+# kept apart on purpose: the "is this page really empty?" check must not depend on the extraction filter it verifies
+VISIBLE_SKIP_SELECTOR = EXCLUDED_SELECTOR
 
 # Opens collapsed content before the HTML is read: <details>, accordion toggles and tabs (buttons only, never links,
 # so nothing navigates away). Hidden panels that are already in the DOM are captured anyway; this covers lazy ones.

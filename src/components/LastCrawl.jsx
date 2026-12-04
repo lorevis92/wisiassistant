@@ -88,7 +88,7 @@ export default function LastCrawl({ client }) {
               {last.resumed_count > 0 && <>Ripreso {last.resumed_count === 1 ? 'una volta' : `${last.resumed_count} volte`} dopo un riavvio del crawler, dal punto in cui era arrivato.</>}
             </div>
           )}
-          {last.error && <div className="small" style={{ marginTop: 8, color: last.status === 'error' ? 'var(--danger)' : 'var(--textSecondary)' }}>{last.error}</div>}
+          {last.error && <div className="small" style={{ marginTop: 8, color: last.status === 'error' ? 'var(--danger)' : 'var(--yellow)' }}>{last.error}</div>}
         </>
       )}
     </div>
