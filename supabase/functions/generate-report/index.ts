@@ -1,13 +1,15 @@
 // deno-lint-ignore-file no-explicit-any
 import { admin, json, err, CORS, requireClientAccess, requireServiceRole } from '../_shared/common.ts'
 import { sendReport } from '../_shared/report.ts'
-import { buildReportContent } from '../_shared/report-data.ts'
+import { buildReportContent, periodVolume } from '../_shared/report-data.ts'
 import { duePeriod } from '../_shared/periods.ts'
 
 /**
  * Generates a report in sections (migration 0021) for a client and a period, as a draft to approve.
  *  - manual:    { client_id, period_start, period_end, kind }  (members with access to the client) → draft
  *               kind: monthly | quarterly | semiannual | annual | custom (the panel picks the period on the calendar)
+ *  - volume:    { mode: 'volume', client_id, period_start, period_end } → { conversations, active_days, low }: the panel
+ *               warns before generating a report on a period with little data
  *  - scheduled: { mode: 'scheduled' } (pg_cron with the service key) → for each client whose period ended yesterday
  *               (report_frequency: monthly | quarterly | semiannual | annual, plus the older weekly | biweekly) a draft,
  *               sent at once only when report_auto_send = true (approval logic unchanged).
@@ -45,6 +47,10 @@ Deno.serve(async (req) => {
     return json({ ok: true, results })
   }
 
+  if (b.mode === 'volume') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(b.period_start || '') || !/^\d{4}-\d{2}-\d{2}$/.test(b.period_end || '')) return err('Periodo non valido')
+    try { return json(await periodVolume(sb, b.client_id, b.period_start, b.period_end)) } catch (e) { return err((e as Error).message, 500) }
+  }
   const { data: client } = await sb.from('wa_clients').select('*').eq('id', b.client_id).single()
   if (!client) return err('Cliente non trovato', 404)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(b.period_start || '') || !/^\d{4}-\d{2}-\d{2}$/.test(b.period_end || '') || b.period_start > b.period_end) return err('Periodo non valido')

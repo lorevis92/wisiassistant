@@ -100,6 +100,17 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   immagine di copertina (`wa_clients.report_brand`). Per organizzazione, in *Team → Gestore del servizio nei report*,
   nome, logo, sito ed email di chi gestisce il servizio (`wa_organizations.report_brand`), usati di default per tutti
   i clienti. Il logo del gestore va in `wa-avatars/org/<org_id>/`, scrivibile solo dagli admin dell'organizzazione.
+- **Testi per il cliente** (`_shared/report-text.ts`):
+  - **Argomenti ammessi**: parlano solo del servizio, del sito e dei contenuti del cliente. Mai del report, delle sue
+    sezioni, della piattaforma o di cosa dovrebbe fare il fornitore.
+  - **Elenco esplicito**: il modello riceve le sezioni e i dati realmente disponibili (attivi per il cliente e con
+    dati) e non può riferirsi ad altro.
+  - **Priorità**: sono azioni sui contenuti, collegate a un esempio concreto del periodo (domanda, pagina o tema).
+  - **Pochi dati** (meno di 20 conversazioni o di 7 giorni di attività): testi brevi, nessuna priorità e una sola
+    frase, aggiunta dal sistema, sul campione limitato. Il pannello avvisa prima di generare (`generate-report` con
+    `{ mode: 'volume' }`).
+  - **Controllo automatico**: ogni frase viene controllata. Le frasi vietate fanno riscrivere i testi una volta; quelle
+    che restano vengono tolte. L'amministratore vede nell'editor cosa è stato tolto e perché.
 - **Fase 2 (prossimo passaggio)**: esempi di conversazioni scelti automaticamente, sostituibili, anonimizzati e
   approvati prima di entrare nel PDF.
 

@@ -37,6 +37,18 @@ export default function ReportsView({ client }) {
   const [kind, setKind] = useState('monthly')
   const options = kind === 'custom' ? [] : periodOptions(kind, todayIso(), kind === 'monthly' ? 12 : kind === 'annual' ? 3 : 6)
   const [pick, setPick] = useState(null) // chosen calendar period
+  const [volume, setVolume] = useState(null) // { conversations, active_days, low } of the chosen period
+  const chosen = kind === 'custom' ? (range.from && range.to && range.from <= range.to ? { start: range.from, end: range.to } : null) : pick
+  useEffect(() => {
+    setVolume(null)
+    if (!genOpen || !chosen || !client) return
+    let off = false
+    const t = setTimeout(() => {
+      callFunction('generate-report', { mode: 'volume', client_id: client.id, period_start: chosen.start, period_end: chosen.end })
+        .then((v) => { if (!off) setVolume(v) }).catch(() => {})
+    }, 250)
+    return () => { off = true; clearTimeout(t) }
+  }, [genOpen, chosen?.start, chosen?.end, client?.id])
   const [busy, setBusy] = useState(false)
   const [tab, setTab] = useState('text') // text | preview
   const [pdf, setPdf] = useState({ url: null, loading: false, error: null, for: null })
@@ -176,7 +188,15 @@ export default function ReportsView({ client }) {
           Il report conta conversazioni, messaggi, feedback, canali, paesi e vocali del periodo, li confronta con il periodo precedente quando ci sono dati, classifica i temi e scrive introduzione, commenti e conclusioni a partire da questi numeri. Arriva come bozza: puoi modificare tutti i testi prima di approvarlo.
           {pick?.current ? ' Il periodo scelto non è ancora finito: i numeri arrivano fino a oggi.' : ''}
         </div>
-        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}><button className="btn primary" disabled={busy} onClick={generate}>{busy ? 'Generazione…' : 'Genera bozza'}</button></div>
+        {volume?.low && (
+          <div className="callout warn small" role="note" style={{ marginTop: 10 }}>
+            <b>Pochi dati nel periodo:</b> {volume.conversations === 1 ? 'una conversazione' : `${volume.conversations} conversazioni`} in {volume.active_days === 1 ? 'un giorno' : `${volume.active_days} giorni`} di attività
+            (servono almeno {volume.thresholds?.conversations || 20} conversazioni e {volume.thresholds?.days || 7} giorni per indicazioni di tendenza).
+            Il report sarà breve: numeri e temi che emergono, senza priorità. Puoi attendere la fine del periodo o scegliere un periodo più ampio.
+          </div>
+        )}
+        {volume && volume.conversations === 0 && <div className="callout small" role="note" style={{ marginTop: 10 }}>Nel periodo non ci sono conversazioni.</div>}
+        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}><button className="btn primary" disabled={busy || !chosen} onClick={generate}>{busy ? 'Generazione…' : volume?.low ? 'Genera comunque' : 'Genera bozza'}</button></div>
       </Modal>
 
       <Modal open={!!edit} title="Report" onClose={() => setEdit(null)} width={920}>
@@ -248,6 +268,7 @@ function SectionsEditor({ report, setText, setTheme, disabled }) {
   return (
     <div className="col" style={{ gap: 4 }}>
       <div className="hint" style={{ marginTop: 0 }}>Testi generati dai dati di {report.content?.period?.label || 'questo periodo'}: puoi correggerli prima dell’approvazione. Markdown semplice: **grassetto**, elenchi con “- ”, link [testo](https://…).</div>
+      <TextCheck check={report.content?.text_check} />
       {TEXTS.map(([k, label, hint]) => (
         <div className="field" key={k}>
           <label className="label" htmlFor={`rt-${k}`}>{label}</label>
@@ -266,6 +287,30 @@ function SectionsEditor({ report, setText, setTheme, disabled }) {
             </div>
           ))}
         </div>
+      )}
+    </div>
+  )
+}
+
+/** What the automatic check did on the generated texts (report-text.ts): only for the administrator, never in the PDF. */
+function TextCheck({ check }) {
+  if (!check) return null
+  const removed = check.removed || []
+  if (!check.low && !removed.length && !check.regenerated) return null
+  return (
+    <div className="callout small" role="note" style={{ margin: '6px 0 10px' }}>
+      {check.low && <div><b>Periodo con pochi dati:</b> testi brevi, senza priorità; in fondo alle conclusioni c’è una frase sul campione limitato.</div>}
+      {(removed.length > 0 || check.regenerated) && (
+        <details style={{ marginTop: check.low ? 6 : 0 }}>
+          <summary style={{ cursor: 'pointer' }}>
+            Controllo automatico: {check.regenerated ? 'testi riscritti una volta' : ''}{check.regenerated && removed.length ? ', ' : ''}{removed.length ? `${removed.length} ${removed.length === 1 ? 'frase tolta' : 'frasi tolte'}` : ''} perché parlavano del report, della piattaforma o di dati non presenti, o erano priorità senza un esempio concreto
+          </summary>
+          {removed.length > 0 && (
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+              {removed.map((x, i) => <li key={i}>“{x.sentence.replace(/^\s*([-*+]|\d+[.)])\s+/, '')}” <span className="secondary">({x.why})</span></li>)}
+            </ul>
+          )}
+        </details>
       )}
     </div>
   )

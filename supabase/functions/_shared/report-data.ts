@@ -8,6 +8,7 @@
 import { llm } from './common.ts'
 import { getFeatures } from './features.ts'
 import { periodLabel, previousPeriod } from './periods.ts'
+import { activeDays, isLowData, LOW_DATA, writeTexts } from './report-text.ts'
 
 const PAGE = 1000
 async function fetchAll(make: (from: number, to: number) => any) {
@@ -172,60 +173,6 @@ ${sample.map((q, i) => `${i}. ${q}`).join('\n')}`,
   return { categories, classified: total, total: items.length, sampled: items.length > sample.length }
 }
 
-const CH: Record<string, string> = { web: 'widget del sito', standalone: 'pagina dedicata', telegram: 'Telegram', whatsapp: 'WhatsApp', instagram: 'Instagram', messenger: 'Messenger', email: 'email' }
-const delta = (cur: number | null | undefined, prev: number | null | undefined) =>
-  cur == null || prev == null || !prev ? null : Math.round(((cur - prev) / prev) * 1000) / 10
-
-/** Narrative sections written by the model from the computed data only. */
-async function narratives(c: any, label: string, s: any, prev: any, themes: any, msgs: any[]) {
-  const unanswered = msgs.filter((m) => m.role === 'user' && m.no_answer).map((m) => String(m.content).replace(/\s+/g, ' ').slice(0, 200)).slice(0, 60)
-  const negative = msgs.filter((m) => m.feedback === -1).map((m) => String(m.content).replace(/\s+/g, ' ').slice(0, 260)).slice(0, 15)
-  const data = {
-    periodo: label,
-    numeri: {
-      conversazioni: s.conversations, messaggi: s.messages, domande_utenti: s.user_messages, media_messaggi_per_conversazione: s.avg_messages,
-      percentuale_domande_con_risposta: s.answered_rate, domande_senza_risposta: s.no_answer, feedback_positivi: s.thumbs_up, feedback_negativi: s.thumbs_down,
-      canali: Object.fromEntries(Object.entries(s.by_channel || {}).map(([k, v]) => [CH[k] || k, v])),
-      ...(s.voice_messages ? { messaggi_vocali: s.voice_messages, minuti_vocali: s.voice_minutes } : {}),
-      ...(s.escalations !== undefined ? { passate_a_operatore: s.escalations } : {}),
-    },
-    confronto_periodo_precedente: prev ? {
-      periodo: prev.label, conversazioni: prev.stats.conversations, messaggi: prev.stats.messages,
-      percentuale_domande_con_risposta: prev.stats.answered_rate, feedback_positivi: prev.stats.thumbs_up, feedback_negativi: prev.stats.thumbs_down,
-      variazione_conversazioni_percento: delta(s.conversations, prev.stats.conversations),
-    } : 'non disponibile',
-    temi: themes ? themes.categories.map((t: any) => ({ tema: t.name, descrizione: t.description, percentuale: t.pct })) : 'non disponibili',
-    qualita: s.quality ? {
-      risposte_con_link_a_una_fonte_percento: s.quality.with_source_rate, risposte_che_rimandano_agli_uffici_percento: s.quality.referral_rate,
-      pagine_piu_citate: s.quality.top_pages.map((p: any) => `${p.title} (${p.count})`),
-    } : 'non disponibile',
-    domande_senza_risposta: unanswered,
-    risposte_con_feedback_negativo: negative,
-  }
-  const r = await llm(c.model || 'anthropic/claude-sonnet-5-5', [{
-    role: 'user',
-    content: `Scrivi i testi del report sull'assistente virtuale di "${c.name}" per il periodo ${label}, da mostrare al cliente finale.
-Tono analitico, sobrio e non di parte: descrivi quello che i dati mostrano, senza enfasi promozionale e senza minimizzare i problemi.
-REGOLE:
-- Usa solo i numeri presenti nei DATI; non inventarne altri e non arrotondarli diversamente. Se un dato manca, non parlarne.
-- Non affermare benefici (tempo risparmiato, costi evitati, soddisfazione) se non sono calcolabili dai DATI; se ne indichi uno, scrivi su quale dato si basa.
-- Non riportare dati personali (nomi, email, telefoni, indirizzi, codici) anche se compaiono nelle domande; parla dei temi, non delle persone.
-- Italiano chiaro, frasi brevi, paragrafi di 2-4 frasi; elenchi puntati "- " solo dove servono; niente titoli.
-Rispondi SOLO con JSON con queste chiavi (testo in Markdown semplice):
-{"intro": "3-5 frasi: cosa hanno chiesto gli utenti nel periodo, in modo concreto, e il quadro generale",
- "numbers": "2-4 frasi di commento ai numeri e, se disponibile, al confronto con il periodo precedente",
- "themes": "2-3 frasi sui temi principali e su cosa indicano",
- "quality": "qualità delle risposte e lacune: risposte con fonte, domande senza risposta, rimandi agli uffici, contenuti che gli utenti cercano e non trovano sul sito; tono costruttivo e fattuale",
- "conclusions": "cosa emerge dai dati e 3-6 priorità concrete per il periodo successivo (percorsi poco chiari, link da verificare, informazioni da aggiungere), come elenco puntato"}
-
-DATI:
-${JSON.stringify(data, null, 1)}`,
-  }], { temperature: 0.3, max_tokens: 2500 })
-  const j = json(r.text)
-  const t = (k: string) => (typeof j[k] === 'string' ? j[k].trim() : '')
-  return { intro: t('intro'), numbers: t('numbers'), themes: t('themes'), quality: t('quality'), conclusions: t('conclusions') }
-}
-
 export const SECTION_TITLES: Record<string, string> = {
   intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni', quality: 'Qualità e lacune', conclusions: 'Conclusioni e priorità',
 }
@@ -264,15 +211,36 @@ export async function buildReportContent(sb: any, c: any, start: string, end: st
     try { themes = await classifyThemes(model, convs, msgs) } catch (e) { console.warn('themes', (e as Error).message) }
   }
   let text = { intro: '', numbers: '', themes: '', quality: '', conclusions: '' }
+  let check: any = null
+  const days = activeDays(convs)
   if (convs.length) {
-    try { text = await narratives(c, label, stats, previous, themes, msgs) } catch (e) { console.warn('narratives', (e as Error).message) }
+    try {
+      const r = await writeTexts({ client: c, label, s: stats, prev: previous, themes, msgs, days, enabled: enabledSections(c) })
+      text = r.texts
+      check = r.check
+    } catch (e) { console.warn('report texts', (e as Error).message) }
   } else {
     text.intro = `Nel periodo ${label} l’assistente non ha ricevuto conversazioni.`
   }
-  const content = { version: 2, kind, period: { start, end, label }, previous, generated_at: new Date().toISOString(), stats, themes, text }
+  const content = { version: 2, kind, period: { start, end, label }, previous, generated_at: new Date().toISOString(), stats, themes, text, text_check: check, active_days: days }
   // stats keeps the keys of the earlier reports (reports list, email figures)
   const flat = { ...stats }
   delete flat.timeline
   delete flat.quality
   return { content, stats: flat, body_md: contentToMarkdown(content), subject: `${c.name} — Report assistente virtuale · ${label}` }
+}
+
+const ALL_SECTIONS = ['cover', 'index', 'intro', 'numbers', 'themes', 'quality', 'conclusions']
+/** Sections enabled for the client (wa_clients.report_settings, migration 0021); all of them by default. */
+function enabledSections(c: any) {
+  const saved = Array.isArray(c?.report_settings?.sections) ? c.report_settings.sections : []
+  return ALL_SECTIONS.filter((id) => saved.find((x: any) => x?.id === id)?.enabled !== false)
+}
+
+/** How much data a period has, before generating (the panel warns when it is little). */
+export async function periodVolume(sb: any, clientId: string, start: string, end: string) {
+  const from = `${start}T00:00:00Z`, to = `${end}T23:59:59.999Z`
+  const convs = await fetchAll((a, b) => sb.from('wa_conversations').select('created_at').eq('client_id', clientId).gte('created_at', from).lte('created_at', to).order('created_at').range(a, b))
+  const days = activeDays(convs)
+  return { conversations: convs.length, active_days: days, low: isLowData(convs.length, days), thresholds: LOW_DATA }
 }
