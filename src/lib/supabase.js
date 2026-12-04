@@ -45,3 +45,15 @@ export async function callCrawler(path, body, method = 'POST') {
   if (!res.ok) throw new Error(json.detail || json.error || `Errore crawler ${res.status}`)
   return json
 }
+
+/** Every row of a query, page by page (a single request returns at most 1000 rows). `build` returns a fresh query
+ * with a stable order. Resolves like a query: { data, error }. */
+export async function fetchAll(build, page = 1000) {
+  const out = []
+  for (;;) {
+    const { data, error } = await build().range(out.length, out.length + page - 1)
+    if (error) return { data: out.length ? out : null, error }
+    out.push(...(data || []))
+    if (!data || data.length < page) return { data: out, error: null }
+  }
+}

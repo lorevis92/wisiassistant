@@ -63,125 +63,9 @@ wisiassistant/
 3. Settings → Networking → Generate domain. Copia l'URL (es. `https://wisiassistant-crawler.up.railway.app`).
    Render funziona uguale (Docker, root `crawler`). Il primo build scarica Chromium (~3 minuti).
 4. Re-crawl automatico: imposta `CRAWLER_SECRET` (obbligatorio per il cron), poi apri `supabase/migrations/0003_recrawl.sql`,
-   sostituisci `<CRAWLER_URL>` e `<CRAWLER_SECRET>` ed eseguilo nel SQL Editor. Ogni giorno alle 02:30 UTC il job `wa_recrawl`
-   chiama `POST /recrawl/scheduled`; la frequenza si sceglie per cliente in Impostazioni → Crawling.
-   Il re-crawl rimappa il sito, rispetta le regole include/exclude, indicizza le pagine nuove, ri-embedda solo quelle cambiate,
-   disattiva quelle sparite (stato "Sparita") e segnala quelle non più collegate. Documenti, FAQ e testi manuali non vengono toccati.
-   Se il mapping trova 0 URL o meno del 30% delle pagine già indicizzate, il re-crawl si ferma in errore senza modificare nulla.
-5. Immagini del widget: esegui `supabase/migrations/0004_widget_avatars.sql` (bucket `wa-avatars`). L'aspetto del widget e della pagina
-   standalone si configura in Impostazioni → Aspetto, con anteprima dal vivo.
-6. **Database indietro rispetto al codice?** (es. errore "Could not find the 'recrawl_frequency' column … in the schema cache"):
-   esegui `supabase/migrations/0005_schema_recovery.sql` nel SQL Editor. È idempotente, non cancella dati, riunisce 0001/0003/0004
-   e ricarica la cache dello schema. I cron con segreti (`wa_reports`, `wa_recrawl`) restano da 0002/0003.
-
-### 3. Frontend su Vercel
-1. Importa il repo. Framework: Vite. Build command `npm run build`, output `dist`.
-   È tutto già in `vercel.json` (`framework: vite`): Vercel lo tratta come progetto singolo. `.vercelignore` esclude `crawler/`
-   (gira su Railway/Render) e `supabase/` (deploy con la CLI Supabase).
-2. Environment Variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_CRAWLER_URL` (URL Railway) e, facoltativa,
-   `VITE_PUBLIC_APP_URL` = indirizzo pubblico dell'app (es. `https://sardesk.ai`). È usato nello snippet del widget e nei link
-   alla pagina chat; se manca si usa il dominio da cui apri il pannello. Quando colleghi `sardesk.ai` basta cambiare questa
-   variabile (e `PUBLIC_APP_URL` nei secrets di Supabase, per i link nelle email) e rifare il deploy.
-3. Deploy. Il widget è servito su `https://<dominio>/widget.js`.
-   Ricorda: dopo aver aggiunto env var su Vercel serve un redeploy.
-
-### 4. Marchio e design ("Cala Elettrica")
-Il logotipo (nuraghe stilizzato nel gradiente turchese-viola, con la luce corallo + scritta "Sardesk") è in
-`src/components/Brand.jsx`, la favicon in `public/favicon.svg`. Colori, gradienti, bagliori, tipografia (Unbounded, Geist),
-raggi, ombre e spaziature sono design token in un solo file: `src/styles/tokens.css`. Il tema scuro è quello principale;
-il selettore chiaro / scuro / automatico è nella barra laterale (in alto su telefono) e la scelta viene ricordata.
-Il widget ha un suo tema in Impostazioni → Aspetto (automatico = segue il sito che lo ospita); il colore predefinito
-`#22E6D6` viene disegnato come gradiente turchese-viola, un colore scelto per il cliente viene usato così com'è.
-
-## Uso
-
-1. **Clienti → Nuovo cliente** (nome, sito) → vai su **Crawling → Scopri & crawla → Mappa il sito**.
-2. Deseleziona/escludi i gruppi che non servono (`/blog/`, `/tag/`, lingue inutili…) → **Crawla N pagine**. Il progresso è live.
-3. **Impostazioni**: modello AI, istruzioni (tono, uso dei link), widget, domini autorizzati, email escalation, canali, report.
-4. **Panoramica**: copia lo snippet `<script src=".../widget.js" data-client="slug">` e incollalo nel sito del cliente.
-5. Telegram: crea il bot con @BotFather, salva il token in Impostazioni, poi registra il webhook:
-   ```
-   https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://<PROJECT_REF>.supabase.co/functions/v1/telegram-webhook?client=<SLUG>&secret_token=<TELEGRAM_WEBHOOK_SECRET>
-   ```
-6. WhatsApp/Instagram/Messenger: Meta for Developers → app → Webhooks → URL `https://<PROJECT_REF>.supabase.co/functions/v1/whatsapp-webhook?client=<SLUG>`, verify token = `META_VERIFY_TOKEN`; salva Phone Number ID e access token in Impostazioni.
-
-## Organizzazioni e ruoli
-
-Ogni cliente appartiene a un'**organizzazione** (`wa_organizations`). Le persone ne fanno parte (`wa_org_members`) con un ruolo:
-
-| Ruolo | Cosa può fare |
-|---|---|
-| **Owner** (uno solo) | tutto; non può essere rimosso né declassato |
-| **Admin** | tutti i clienti dell'organizzazione, creare clienti, gestire il team (ruoli, assegnazioni, rimozioni, inviti anche admin) |
-| **Collaboratore** | solo i clienti assegnati (`wa_client_assignments`): conversazioni, knowledge, impostazioni, report. Non vede gli altri clienti nemmeno per nome. Può invitare solo collaboratori, solo sui propri clienti |
-
-- **Inviti** (pagina *Team*, migrazione 0007): email, ruolo, clienti, scadenza. Il sistema guarda se esiste già un account
-  confermato con quell'email:
-  - **nessun account** → email d'invito di Supabase Auth (`inviteUserByEmail`, funzione `send-invite`). La persona apre il
-    link, sceglie la password su `/welcome` e, con l'email verificata, entra **da sola** (`wa_claim_invites` a ogni accesso);
-  - **account esistente** → l'invito compare nell'app (avviso dopo l'accesso e voce *Inviti* nel menu) con **Accetta / Rifiuta**;
-    l'email parte solo se Resend è configurato (`RESEND_API_KEY`), e la finestra d'invito lo dice.
-  - Sempre disponibile anche il **link da copiare** (monouso, solo per quell'email). Ogni ingresso richiede l'email
-    **verificata** e uguale a quella invitata. Stati in Team: inviato, in attesa di accettazione, da consegnare, accettato,
-    rifiutato, scaduto, revocato.
-- **Iscrizione**: chi si registra senza invito non diventa mai owner/admin da solo. Dopo l'accesso vede "Non fai parte di
-  nessuna organizzazione" con gli inviti ricevuti e, solo se l'iscrizione libera è accesa, il pulsante "Crea la tua
-  organizzazione". Iscrizione libera spenta: per attivarla `update public.wa_settings set value = 'true' where key = 'public_signup';`
-  (compare anche la pagina *Registrati*).
-- **Piani**: in definizione. `wa_organizations.plan` e `limits` restano nel database ma non sono usati e non bloccano nulla (migrazione 0013).
-  Serviranno quando i piani saranno legati all'utente.
-- **Sicurezza**: tutto passa dalle funzioni SQL `wa_is_member`, `wa_is_org_admin`, `wa_can_access_client`,
-  `wa_can_access_conversation` (security definer, senza ricorsioni): RLS su tutte le tabelle `wa_` e sui bucket
-  `wa-documents` / `wa-avatars`. Le Edge Functions e il crawler verificano lato server l'accesso al cliente con il token
-  dell'utente; i job programmati accettano solo il service role / `CRAWLER_SECRET`. Widget, pagina chat, Telegram e
-  WhatsApp non cambiano (passano dalle funzioni con service role, senza login).
-- Membri, ruoli, assegnazioni e inviti si cambiano **solo** tramite funzioni (`wa_create_invite`, `wa_accept_invite`,
-  `wa_set_member_role`, `wa_remove_member`, `wa_set_client_assignments`, …): le tabelle non accettano scritture dirette.
-
-### Migrazione 0007 (flusso inviti)
-Dopo la 0006: SQL Editor → `supabase/migrations/0007_invite_flow.sql` (idempotente) → deploy di `send-invite`.
-In Supabase → Authentication verifica (impostazioni condivise con le altre app, non le cambia il codice):
-*Confirm email* attivo, registrazioni consentite, `<APP_URL>/welcome` e `<APP_URL>/**` tra i Redirect URLs, template
-"Invite user" con un testo adatto anche a Sardesk.
-
-### Migrazione 0008 (controlli sull'email)
-SQL Editor → `supabase/migrations/0008_email_checks.sql` (idempotente) → `supabase functions deploy check-email`.
-- `check-email` (pubblica): `{ email } → { exists }` e nient'altro; conta gli account con email confermata. Limiti:
-  30 verifiche/ora per IP e 600/ora in totale (`wa_rate_limits`). La pagina *Registrati* la usa mentre si scrive e
-  all'invio: se l'email ha già un account mostra "Accedi" / "Password dimenticata?" e non invia la registrazione.
-- `wa_invite_preview`: nella finestra d'invito dice subito se la persona ha già un account (vedrà l'invito nell'app) o
-  se partirà l'email d'iscrizione (limite 120 controlli/ora per utente).
-- "Password dimenticata?" → `/reset` (email di Supabase Auth, poi nuova password). Aggiungi `<APP_URL>/reset` ai Redirect URLs.
-
-### Migrazione 0006 (una volta)
-1. Supabase → SQL Editor → esegui `supabase/migrations/0006_organizations.sql`. È idempotente: crea l'organizzazione
-   "Sardesk", rende **owner** il primo utente di `wa_admins` (in ordine di creazione) e **admin** gli altri, assegna tutti
-   i clienti a Sardesk. Alla fine stampa un riepilogo (membri, owner, clienti).
-2. Deploy delle funzioni: `chat`, `ingest`, `generate-report`, `send-report`, `send-invite` (nuova) e redeploy del crawler.
-3. Il frontend (Vercel) funziona anche prima della migrazione (modalità compatibile: accesso come prima).
-
-**Tornare indietro**: esegui `supabase/migrations/0006_organizations_rollback.sql` (rimette l'accesso "solo wa_admins",
-non cancella dati) e ripubblica la versione precedente di funzioni e crawler. `wa_is_admin()` resta disponibile in entrambi i casi.
-
-## Qualità delle risposte (migrazione 0009)
-
-Pipeline: crawler (Crawl4AI, markdown **completo** della pagina, accordion/schede aperti, menu/footer/cookie esclusi) →
-chunking per sezioni (`crawler/chunking.py`, stesse regole in `_shared/common.ts` per i contenuti manuali: titolo pagina e
-sezione in ogni frammento, sezioni brevi collegate insieme, tabelle ed elenchi mai spezzati, leggera sovrapposizione) →
-embedding `text-embedding-3-small` → ricerca **ibrida** `wa_hybrid_search` (significato + parole chiave, fusi) con la domanda
-riscritta dalla chat → al modello la pagina fonte quasi intera + gli altri frammenti → regole di risposta
-(`ANSWER_RULES` in `_shared/policy.ts`) che **prevalgono** sulle istruzioni del cliente: prima le informazioni concrete,
-poi il link; mai il solo link.
-
-- **Perché ha risposto così** (Conversazioni e Inbox, owner/admin): domanda cercata, pagine passate per intero, frammenti
-  con somiglianza, parole chiave e se sono stati usati. Se i frammenti contengono la risposta ma la risposta no → modello o
-  prompt; se nessun frammento la contiene → dati (pagina non indicizzata o testo mancante: re-indicizza).
-- **Prova** (scheda del cliente): domande di prova con le informazioni attese e la pagina attesa; "Esegui tutte" usa la
-  stessa pipeline della chat (funzione `chat`, modo `test`) e controlla contenuto, link e "non solo link".
-- **Re-indicizzazione**: l'impronta delle pagine include la versione di estrazione e suddivisione, quindi il prossimo
-  crawl ri-elabora ogni pagina una volta. Impostazioni → Crawling → *Esegui ora* (rimappa e indicizza tutto secondo le
-  regole) oppure Crawling → Pagine indicizzate → *Seleziona visibili* → *Re-crawl*. I documenti caricati a mano vanno
-  ricaricati per avere la nuova suddivisione.
+   sostituisci `<CRAWLER_URL>` e `<CRAWLER_SECRET>` ed eseguilo nel SQL Editor. Il job `wa_recrawl` (02:30 UTC) chiama
+   `POST /recrawl/scheduled`; in più il crawler controlla da solo ogni 10 minuti. La frequenza si sceglie per cliente in
+   Impostazioni → Crawling. Dettagli nella sezione "Ricrawl incrementale (migrazione 0015)".
 
 ## Crawler: robustezza (migrazione 0010)
 
@@ -200,6 +84,32 @@ poi il link; mai il solo link.
   pagina mostra "Ultimo tentativo fallito" con il motivo (`last_error`, `last_failed_at`). Un job in cui la maggior
   parte delle pagine fallisce finisce in errore, non "completato".
 - Pagine indicizzate: filtro per stato (OK, con errore, escluse, vuote) e "Riprova tutte quelle in errore".
+
+## Ricrawl incrementale per siti grandi (migrazione 0015)
+
+Pensato per siti da ~1.000 pagine anche con frequenza giornaliera.
+
+- **Incrementale**: ogni pagina ha un'impronta (hash) del contenuto estratto. Al ricrawl chunking, embeddings e scrittura
+  dei frammenti avvengono solo per pagine nuove o cambiate; per quelle invariate si aggiorna solo la data dell'ultima
+  verifica (`last_crawled_at`). Una pagina in aggiornamento continua a servire i vecchi frammenti finché i nuovi sono pronti.
+- **Scoperta durante il crawl**: si parte da home + sitemap + pagine già note; i link interni di ogni pagina scaricata
+  entrano in coda (regole include/exclude ed esclusioni automatiche applicate). Niente più passata di mappatura separata:
+  ogni pagina viene scaricata una volta sola, al ritmo di "Richieste al secondo".
+- **Pagine sparite**: una pagina indicizzata che risponde 404/410 (o "pagina non trovata") viene verificata una seconda
+  volta con una richiesta indipendente; se confermato, a fine crawl i suoi frammenti escono dalla base di conoscenza
+  (stato "gone", la riga resta visibile e si riattiva da sola se la pagina torna). Se risultano sparite più di metà delle
+  pagine (almeno 10) non si rimuove nulla e il crawl finisce in errore: probabile problema del sito.
+- **Errori**: una pagina che fallisce tiene l'ultimo contenuto buono (come prima).
+- **Di notte**: i ricrawl automatici partono solo nella finestra notturna (default 01:00–06:00 ora italiana), il cliente
+  in attesa da più tempo per primo, uno alla volta. Un crawl già avviato non viene interrotto allo scadere della finestra;
+  i clienti non ancora partiti aspettano la notte dopo. "Esegui ora" funziona a qualsiasi ora.
+- **A lotti, con ripresa**: il crawl procede a lotti (40 pagine, browser nuovo per lotto) e dopo ogni lotto salva coda e
+  contatori in `wa_crawl_job_state`. Se il servizio si riavvia (deploy, crash, memoria), entro ~4 minuti riprende
+  dall'ultimo lotto (fino a 8 riprese). Non ci sono limiti di tempo sul crawl.
+- **Esito nella pagina del cliente** (panoramica e scheda Crawling): pagine nuove, aggiornate, invariate, rimosse, errori
+  e durata dell'ultimo crawl, più l'avanzamento di quello in corso. Le tabelle delle pagine caricano anche oltre 1.000 righe.
+- Variabili opzionali del crawler: `RECRAWL_TZ` (default `Europe/Rome`), `RECRAWL_WINDOW` (default `1-6`),
+  `RECRAWL_SCHEDULER` (`on`/`off`, default `on`), `CRAWL_BATCH_SIZE` (default `40`).
 
 ## Home, organizzazioni e impostazioni dell'account (migrazione 0012)
 

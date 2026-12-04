@@ -6,11 +6,14 @@ Every endpoint with a client_id checks, server side, that the user can access th
 wa_can_access_client: owner/admin of the client's organization, or collaborator with the client assigned).
   POST /map    {client_id, url}            → discovers every URL of the site (sitemap + link discovery), no content download
   POST /crawl  {client_id, urls: [...]}    → background job: fetch → markdown → chunk (heading hierarchy + anchors) → embed → Supabase
-  POST /recrawl {client_id}                → re-map + re-crawl one client now (same flow as the automatic one)
-  POST /recrawl/scheduled                  → called daily by pg_cron (Bearer CRAWLER_SECRET): re-crawls clients whose frequency is due
+  POST /recrawl {client_id}                → incremental re-crawl of one client now (same flow as the automatic one)
+  POST /recrawl/scheduled                  → called by pg_cron (Bearer CRAWLER_SECRET): inside the night window, re-crawls clients whose frequency is due
+  (an internal scheduler does the same every 10 minutes and resumes jobs interrupted by a restart, from the last batch)
   GET  /health
 
 Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, OPENAI_API_KEY, CRAWLER_SECRET (optional shared secret), PORT
+     optional: CRAWL_CONCURRENCY (4), CRAWL_BATCH_SIZE (40), RECRAWL_TZ (Europe/Rome), RECRAWL_WINDOW (1-6 = 01:00-06:00),
+               RECRAWL_SCHEDULER (on|off), MAP_MAX_PAGES (20000)
 """
 from __future__ import annotations
 
@@ -63,7 +66,8 @@ MAP_MAX_PAGES = int(env("MAP_MAX_PAGES") or "20000")  # safety cap for discovery
 
 def log_env_diagnostics() -> None:
     """Logs which variables are configured, never their values (only the OpenAI key prefix and length)."""
-    for name in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "OPENAI_API_KEY", "CRAWLER_SECRET", "CRAWL_CONCURRENCY", "MAP_MAX_PAGES", "PORT"):
+    for name in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "OPENAI_API_KEY", "CRAWLER_SECRET", "CRAWL_CONCURRENCY", "MAP_MAX_PAGES", "PORT",
+                 "CRAWL_BATCH_SIZE", "RECRAWL_TZ", "RECRAWL_WINDOW", "RECRAWL_SCHEDULER"):
         raw = os.environ.get(name)
         if raw is None:
             log.info("env %s: MISSING", name)
@@ -454,18 +458,9 @@ async def discover_links(root: str, client: httpx.AsyncClient, seed: set[str]) -
 
 async def map_urls(root: str) -> tuple[str, list[str]]:
     """Discovers every URL of a site (sitemap + internal links). Returns (resolved root, sorted URLs)."""
-    root = root if root.startswith("http") else f"https://{root}"
+    root, sitemap = await sitemap_seeds(root)
     async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "WISI-Assistant-Crawler/1.0"}) as c:
-        # follow redirects once so every URL uses the site's real scheme + host (www vs non-www, http vs https)
-        try:
-            r0 = await c.get(root, follow_redirects=True)
-            if same_site(str(r0.url), root):
-                fu = urlparse(str(r0.url))
-                root = f"{fu.scheme}://{fu.netloc}/"
-        except Exception:
-            pass
-        urls = await fetch_sitemap_urls(root, c)
-        urls = await discover_links(root, c, urls)
+        urls = await discover_links(root, c, set(sitemap))
     return root, sorted(urls)
 
 
@@ -498,21 +493,48 @@ class CrawlReq(BaseModel):
 
 
 ACTIVE_JOB = "in.(queued,mapping,running)"
-# columns added by migration 0003: if it has not been applied yet, job/client updates fall back to the base columns
-EXT_JOB_FIELDS = {"trigger", "mapped_count", "new_count", "updated_count", "unchanged_count", "removed_count", "summary"}
+# columns added by later migrations (0003, 0015): if one is missing, only that column is dropped from the update
+EXT_JOB_FIELDS = {"trigger", "mapped_count", "new_count", "updated_count", "unchanged_count", "removed_count", "summary",
+                  "heartbeat_at", "empty_count", "resumed_count", "duration_s"}
 EXT_CLIENT_FIELDS = {"last_recrawl_at", "last_recrawl_status", "last_recrawl_error", "last_recrawl_job_id"}
+
+# Long crawls run in batches: after each batch the queue position and the counters are saved (wa_crawl_job_state), so a
+# restart of the service (deploy, crash, out of memory) resumes from the last batch instead of starting over or stopping.
+BATCH_SIZE = max(5, int(env("CRAWL_BATCH_SIZE") or "40"))
+STALE_AFTER = timedelta(minutes=3)   # a job without heartbeat for this long belongs to a process that is gone
+MAX_RESUMES = 8
+_running_jobs: set[str] = set()      # jobs this process is working on
+_tasks: set[asyncio.Task] = set()    # background tasks (kept referenced until they finish)
+
+
+def spawn(coro) -> None:
+    t = asyncio.create_task(coro)
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+_state_table = True                  # False when migration 0015 is missing (no resume, everything else works)
 
 
 async def sb_patch_tolerant(table: str, row_id: str, fields: dict, ext: set[str]) -> None:
-    try:
-        await sb("PATCH", table, params={"id": f"eq.{row_id}"}, json=fields)
-    except RuntimeError as e:
-        base = {k: v for k, v in fields.items() if k not in ext}
-        if base == fields or "column" not in str(e).lower() and "PGRST204" not in str(e):
-            raise
-        log.warning("%s: extended columns missing (apply migration 0003_recrawl.sql): %s", table, e)
-        if base:
-            await sb("PATCH", table, params={"id": f"eq.{row_id}"}, json=base)
+    fields = dict(fields)
+    for _ in range(len(ext) + 1):
+        try:
+            await sb("PATCH", table, params={"id": f"eq.{row_id}"}, json=fields)
+            return
+        except RuntimeError as e:
+            msg = str(e)
+            m = re.search(r"'(\w+)' column", msg)
+            col = m.group(1) if m else None
+            if col in fields and col in ext:
+                log.warning("%s: column %s missing (apply the latest migrations)", table, col)
+                fields.pop(col)
+            else:
+                base = {k: v for k, v in fields.items() if k not in ext}
+                if base == fields or ("column" not in msg.lower() and "PGRST204" not in msg):
+                    raise
+                log.warning("%s: extended columns missing (apply the latest migrations): %s", table, msg[:200])
+                fields = base
+            if not fields:
+                return
 
 
 async def patch_job(job_id: str, fields: dict) -> None:
@@ -534,6 +556,55 @@ async def create_job(cid: str, status: str, total: int, trigger: str) -> dict:
         return (await sb("POST", "wa_crawl_jobs", json=row, prefer="return=representation"))[0]
 
 
+async def sb_all(path: str, params: dict, page: int = 1000) -> list[dict]:
+    """Every row (PostgREST returns at most ~1000 rows per request: large sites have more pages than that)."""
+    out: list[dict] = []
+    while True:
+        rows = await sb("GET", path, params={**params, "order": "id", "limit": str(page), "offset": str(len(out))}) or []
+        out.extend(rows)
+        if not rows:
+            return out
+
+
+async def save_state(job_id: str, plan: dict) -> None:
+    global _state_table
+    if not _state_table:
+        return
+    try:
+        await sb("POST", "wa_crawl_job_state", params={"on_conflict": "job_id"}, json={"job_id": job_id, "plan": plan, "updated_at": now()},
+                 prefer="resolution=merge-duplicates,return=minimal")
+    except RuntimeError as e:
+        if "wa_crawl_job_state" in str(e) or "PGRST205" in str(e) or "42P01" in str(e):
+            _state_table = False
+            log.warning("wa_crawl_job_state missing (apply migration 0015_incremental_recrawl.sql): crawls work but cannot resume after a restart")
+        else:
+            log.warning("could not save crawl state job=%s: %s", job_id, e)
+
+
+async def load_state(job_id: str) -> dict | None:
+    try:
+        rows = await sb("GET", "wa_crawl_job_state", params={"job_id": f"eq.{job_id}", "select": "plan"})
+    except RuntimeError:
+        return None
+    return rows[0]["plan"] if rows else None
+
+
+async def drop_state(job_id: str) -> None:
+    if _state_table:
+        with contextlib.suppress(Exception):
+            await sb("DELETE", "wa_crawl_job_state", params={"job_id": f"eq.{job_id}"})
+
+
+def new_plan(trigger: str, urls: list[str], *, prev_status: str, discover: bool = False, root: str | None = None,
+             unlinked: set[str] | None = None, probe: list[str] | None = None, indexed_before: int = 0) -> dict:
+    """Everything a job needs to continue after a restart. `discover`: links found on crawled pages join the queue
+    (re-crawl). `unlinked`: known pages not (yet) seen in the sitemap or in any link. `probe`: fetched only to read
+    their links (the home page when the rules exclude it)."""
+    return {"v": 1, "trigger": trigger, "discover": discover, "root": root, "queue": list(dict.fromkeys(urls)), "next": 0,
+            "unlinked": sorted(unlinked or []), "probe": list(probe or []), "canonical": {}, "gone": [], "counts": {}, "reasons": {},
+            "done": 0, "errors": 0, "elapsed": 0.0, "prev_status": prev_status, "indexed_before": indexed_before}
+
+
 @app.post("/crawl")
 async def crawl(req: CrawlReq, bg: BackgroundTasks, auth=Depends(require_auth)):
     await check_client_access(auth, req.client_id)
@@ -545,33 +616,108 @@ async def crawl(req: CrawlReq, bg: BackgroundTasks, auth=Depends(require_auth)):
     if running:
         raise HTTPException(409, "Un crawl è già in corso per questo cliente")
     job = await create_job(req.client_id, "queued", len(urls), "manual")
-    bg.add_task(run_crawl, client, job["id"], urls)
+    plan = new_plan("manual", urls, prev_status=client.get("status") or "new")
+    await save_state(job["id"], plan)
+    bg.add_task(run_job, client, job["id"], plan)
     return {"job_id": job["id"], "count": len(urls)}
 
 
-async def run_crawl(client: dict, job_id: str, urls: list[str], *, trigger: str = "manual", orphans: set[str] | None = None,
-                    extra: dict | None = None) -> dict:
-    """Fetches, cleans, chunks and embeds `urls`. Only touches site pages (kind='page'), never manual content.
-    Unchanged pages (same content hash) are not re-embedded. Pages that now return 404 / 'not found' and were
-    indexed before are disabled (status 'gone'). `orphans` = known pages no longer found by the mapping:
-    if they still load they are kept but flagged. Returns {status, error, summary, counts}."""
+def page_links(html: str, base: str, root: str) -> set[str]:
+    """Same-site links of a crawled page (raw HTML, menus included), normalized."""
+    out: set[str] = set()
+    try:
+        from bs4 import BeautifulSoup
+
+        for a in BeautifulSoup(html, "html.parser").find_all("a", href=True):
+            n = normalize(a["href"], base, site=root)
+            if n and same_site(n, root):
+                out.add(n)
+    except Exception:
+        pass
+    return out
+
+
+async def confirm_gone(url: str, throttle: "Throttle") -> str | None:
+    """Second, independent check (plain HTTP, no browser) before a page leaves the knowledge base.
+    Returns the confirmation or None when the page actually answers normally (temporary problem)."""
+    await asyncio.sleep(2)
+    await throttle.wait()
+    try:
+        async with httpx.AsyncClient(timeout=25, follow_redirects=True, headers={"User-Agent": BROWSER_UA, "Accept-Language": "it,en;q=0.8"}) as c:
+            r = await c.get(url)
+    except Exception:
+        return None
+    if r.status_code in (404, 410):
+        return f"confermato: HTTP {r.status_code}"
+    if r.status_code == 200 and "text/html" in r.headers.get("content-type", ""):
+        try:
+            from bs4 import BeautifulSoup
+
+            soup = BeautifulSoup(r.text, "html.parser")
+            title = soup.title.get_text(strip=True) if soup.title else ""
+            text = soup.get_text(" ", strip=True)
+        except Exception:
+            return None
+        if looks_not_found(title, text, None):
+            return "confermato da una seconda verifica"
+    return None
+
+
+async def load_existing(cid: str) -> dict[str, dict]:
+    base = "id,url,status,enabled,chunk_count,content_hash,error"
+    try:
+        rows = await sb_all("wa_pages", {"client_id": f"eq.{cid}", "kind": "eq.page", "select": f"{base},last_error"})
+    except RuntimeError:
+        rows = await sb_all("wa_pages", {"client_id": f"eq.{cid}", "kind": "eq.page", "select": base})  # migration 0010 missing
+    return {r["url"]: r for r in rows}
+
+
+async def run_job(client: dict, job_id: str, plan: dict, *, resumed: bool = False) -> dict:
+    """Fetches, cleans, chunks and embeds the queue of `plan`, in batches, saving progress after each batch.
+    Only touches site pages (kind='page'), never manual content. Incremental: a page whose extracted content has the
+    same fingerprint is not re-chunked nor re-embedded (only its verification date moves). Pages that were indexed and
+    now answer 404/410 (confirmed by a second request) are removed from the knowledge base at the end of the job.
+    A page that fails keeps its last good content. Returns {status, error, summary}."""
+    _running_jobs.add(job_id)
+    try:
+        return await _run_job(client, job_id, plan, resumed=resumed)
+    finally:
+        _running_jobs.discard(job_id)
+
+
+async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> dict:
     from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig, CacheMode
     from crawl4ai.markdown_generation_strategy import DefaultMarkdownGenerator
 
     cid = client["id"]
-    orphans = orphans or set()
-    prev_status = client.get("status") or "new"
-    t0 = time.time()
-    log.info("crawl START job=%s client=%s trigger=%s pages=%d", job_id, cid, trigger, len(urls))
-    await patch_job(job_id, {"status": "running", "started_at": now(), "total_count": len(urls), **(extra or {})})
+    trigger = plan.get("trigger") or "manual"
+    prev_status = plan.get("prev_status") or "new"
+    queue: list[str] = plan["queue"]
+    queued = set(queue)
+    unlinked = set(plan.get("unlinked") or [])
+    probe = set(plan.get("probe") or [])
+    seen_canonical: dict[str, str] = plan.setdefault("canonical", {})  # canonical URL → first crawled URL in this job
+    gone_list: list[dict] = plan.setdefault("gone", [])                  # confirmed 404/410, removed at the end
+    counts: Counter[str] = Counter(plan.get("counts") or {})            # new | updated | unchanged | empty | removed | duplicate | orphan
+    reasons: Counter[str] = Counter(plan.get("reasons") or {})
+    st = {"done": int(plan.get("done") or 0), "errors": int(plan.get("errors") or 0), "url": None, "last": 0.0}
+    inc, exc = client_rules(client)
+    root = plan.get("root")
+    t_run, elapsed0 = time.monotonic(), float(plan.get("elapsed") or 0)
+
+    def elapsed() -> float:
+        return elapsed0 + time.monotonic() - t_run
+
+    log.info("crawl %s job=%s client=%s trigger=%s queue=%d next=%d", "RESUME" if resumed else "START", job_id, cid, trigger, len(queue), plan.get("next", 0))
+    start = {"status": "running", "total_count": len(queue), "heartbeat_at": now()}
+    if not resumed:
+        start["started_at"] = now()
+    await patch_job(job_id, start)
     await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": "crawling"})
-    done = errors = 0
-    counts: Counter[str] = Counter()  # new | updated | unchanged | empty | removed | duplicate
-    reasons: Counter[str] = Counter()
-    seen_canonical: dict[str, str] = {}  # canonical URL → first crawled URL in this job
+    existing = await load_existing(cid)
+    if not plan.get("indexed_before"):
+        plan["indexed_before"] = sum(1 for r in existing.values() if r.get("status") == "ok")
     sem = asyncio.Semaphore(CONCURRENCY)
-    existing_rows = await sb("GET", "wa_pages", params={"client_id": f"eq.{cid}", "kind": "eq.page", "select": "id,url,status,enabled,chunk_count"}) or []
-    existing = {r["url"]: r for r in existing_rows}
 
     # Full page markdown, no "pruning" content filter: the filter dropped exactly the useful facts (hour lists, price
     # tables, short FAQ answers) and kept generic prose, so the assistant could only point to the page. Boilerplate is
@@ -595,7 +741,7 @@ async def run_crawl(client: dict, job_id: str, urls: list[str], *, trigger: str 
     throttle = Throttle(client.get("crawl_rps"))
     serial = asyncio.Lock()  # when the site pushes back, one request at a time
 
-    async def fetch(u: str):
+    async def fetch(crawler, u: str):
         """Browser fetch with pacing, retries and backoff; navigation errors → read without expanding; repeated
         'blocked' / empty answers → plain HTTP as a last resort. Returns (result, None) or (None, error)."""
         last = "fetch failed"
@@ -623,6 +769,7 @@ async def run_crawl(client: dict, job_id: str, urls: list[str], *, trigger: str 
                     cfg = cfg_plain
             elif attempt >= 1:
                 cfg = cfg_plain
+        await throttle.wait()
         res = await http_fallback(u)
         if res:
             log.info("crawl page via HTTP fallback job=%s url=%s (browser: %s)", job_id, u, last.splitlines()[0][:120])
@@ -630,143 +777,295 @@ async def run_crawl(client: dict, job_id: str, urls: list[str], *, trigger: str 
         return None, last
 
     def summary_text() -> str:
-        parts = [f"{counts['new']} nuove", f"{counts['updated']} aggiornate", f"{counts['unchanged']} invariate"]
-        if counts["removed"]:
-            parts.append(f"{counts['removed']} rimosse/disattivate")
+        parts = [f"{counts['new']} nuove", f"{counts['updated']} aggiornate", f"{counts['unchanged']} invariate", f"{counts['removed']} rimosse"]
         if counts["empty"]:
             parts.append(f"{counts['empty']} vuote")
-        if orphans:
+        if counts["orphan"]:
             parts.append(f"{counts['orphan']} non più collegate")
-        parts.append(f"{errors} errori")
+        parts.append(f"{st['errors']} errori")
         return " · ".join(parts)
 
     def count_fields() -> dict:
-        return {"new_count": counts["new"], "updated_count": counts["updated"], "unchanged_count": counts["unchanged"],
-                "removed_count": counts["removed"], "summary": summary_text()}
+        return {"done_count": st["done"], "error_count": st["errors"], "total_count": len(queue),
+                "new_count": counts["new"], "updated_count": counts["updated"], "unchanged_count": counts["unchanged"],
+                "removed_count": counts["removed"], "empty_count": counts["empty"], "summary": summary_text()}
+
+    async def progress(force: bool = False) -> None:
+        """Counters + heartbeat, at most every 3 s (not one write per page)."""
+        t = time.monotonic()
+        if not force and t - st["last"] < 3:
+            return
+        st["last"] = t
+        try:
+            await patch_job(job_id, {**count_fields(), "current_url": st["url"], "heartbeat_at": now()})
+        except Exception as e:  # noqa: BLE001
+            log.warning("progress update failed job=%s: %s", job_id, e)
+
+    def discover(html: str, base: str, own: set[str]) -> None:
+        """Re-crawl: links of this page join the queue (rules + automatic exclusions applied), so the site is mapped
+        while it is crawled instead of downloading every page twice."""
+        if not plan.get("discover") or not html or not root:
+            return
+        for link in page_links(html, base, root) - own:
+            unlinked.discard(link)
+            if link in queued or len(queue) >= MAP_MAX_PAGES:
+                continue
+            if not allowed_by_rules(link, inc, exc) or excluded_reason(link, inc):
+                continue
+            queue.append(link)
+            queued.add(link)
 
     async def gone(url: str, title: str, reason: str) -> None:
-        """A previously indexed page that disappeared: disable it and drop its chunks (row kept for visibility)."""
+        """A previously indexed page that disappeared: its chunks leave the knowledge base, the row stays (status 'gone')
+        so the dashboard shows what happened; it comes back by itself if the page reappears."""
         page = await upsert_page(cid, url, {"title": title or None, "status": "gone", "enabled": False, "chunk_count": 0, "content_hash": None,
-                                            "error": f"Sparita dal sito: {reason}"[:300], "last_crawled_at": now()})
+                                            "error": f"Rimossa: sparita dal sito ({reason})"[:300], "last_crawled_at": now()})
         await sb("DELETE", "wa_chunks", params={"page_id": f"eq.{page['id']}"})
         counts["removed"] += 1
-        log.info("crawl page GONE job=%s url=%s reason=%s", job_id, url, reason)
+        log.info("crawl page REMOVED job=%s url=%s reason=%s", job_id, url, reason)
 
+    async def one(crawler, u: str):
+        async with sem:
+            try:
+                await crawl_one(crawler, u)
+            finally:
+                await progress()
+
+    async def crawl_one(crawler, u: str):
+        prev = existing.get(u)
+        was_indexed = bool(prev and (prev.get("status") in ("ok", "pending") or (prev.get("chunk_count") or 0) > 0))
+        st["url"] = u
+        try:
+            res, ferr = await fetch(crawler, u)
+            if ferr:
+                raise RuntimeError(ferr)
+            status_code = getattr(res, "status_code", None)
+            md_obj = res.markdown
+            # Crawl4AI ≥0.5 returns a MarkdownGenerationResult; older returns str. Always the full markdown.
+            md = getattr(md_obj, "raw_markdown", None) or str(md_obj or "")
+            title = (res.metadata or {}).get("title") or ""
+            final_url = getattr(res, "redirected_url", None) or u
+            if u in probe:  # fetched only for its links (excluded by the rules)
+                discover(res.html or "", final_url, {u, final_url})
+                return
+            not_found = looks_not_found(title, md, status_code)
+            if not not_found and was_indexed and len(md.split()) < 20:
+                # an indexed page that suddenly comes back (almost) empty is a temporary problem, not new content
+                raise RuntimeError("Pagina quasi vuota rispetto alla versione indicizzata (possibile blocco temporaneo)")
+            if not_found:
+                if was_indexed:
+                    confirmed = await confirm_gone(u, throttle)
+                    if not confirmed:
+                        raise RuntimeError(f"{not_found}, ma una seconda verifica non lo conferma: contenuto precedente mantenuto")
+                    if not any(g["url"] == u for g in gone_list):
+                        gone_list.append({"url": u, "title": title, "reason": f"{not_found}, {confirmed}"})
+                    log.info("crawl page GONE (confirmed) job=%s url=%s reason=%s", job_id, u, not_found)
+                elif prev and prev.get("status") == "gone":
+                    # already removed earlier and still missing: only the verification date moves
+                    await sb_patch_tolerant("wa_pages", prev["id"], {"last_crawled_at": now()}, PAGE_EXT_FIELDS)
+                else:
+                    log.info("crawl page EMPTY job=%s url=%s reason=%s", job_id, u, not_found)
+                    await mark_empty(cid, u, title, len(md.split()), not_found)
+                    counts["empty"] += 1
+                st["done"] += 1
+                return
+            page_url = canonical_url(res.html or "", final_url) or normalize(final_url, final_url, site=u) or u
+            discover(res.html or "", final_url, {u, final_url, page_url})
+            if page_url != u:
+                log.info("crawl canonical job=%s %s -> %s", job_id, u, page_url)
+                # the old row stored under the non-canonical URL is a duplicate: drop it (chunks cascade)
+                if prev:
+                    await sb("DELETE", "wa_pages", params={"client_id": f"eq.{cid}", "url": f"eq.{u}", "kind": "eq.page"})
+                    existing.pop(u, None)
+                    counts["removed"] += 1
+            if page_url in seen_canonical:
+                log.info("crawl duplicate job=%s %s is the same page as %s, skipped", job_id, u, seen_canonical[page_url])
+                counts["duplicate"] += 1
+                st["done"] += 1
+                return
+            seen_canonical[page_url] = u
+            target = existing.get(page_url)
+            outcome = await index_page(cid, page_url, title, md, lambda: extract_anchor_map(res.html or ""), target)
+            counts[outcome] += 1
+            if target and target.get("status") == "gone" and outcome != "empty":
+                # it had disappeared and is back: re-enable it (only pages the crawler itself disabled)
+                await upsert_page(cid, page_url, {"enabled": True})
+            st["done"] += 1
+        except Exception as e:  # noqa: BLE001
+            st["errors"] += 1
+            reason = (str(e) or type(e).__name__).strip()
+            reasons[reason.splitlines()[0][:200]] += 1
+            log.warning("crawl page FAILED job=%s url=%s error=%s", job_id, u, reason[:500])
+            try:
+                if was_indexed:
+                    # keep the indexed content and its chunks active: only record the failed attempt
+                    await upsert_page(cid, u, {"last_error": reason[:300], "last_failed_at": now()})
+                else:
+                    await upsert_page(cid, u, {"status": "failed", "error": reason[:300], "last_error": reason[:300], "last_failed_at": now(), "last_crawled_at": now()})
+            except Exception as e2:  # noqa: BLE001
+                log.error("could not save page error job=%s url=%s: %s", job_id, u, e2)
+
+    async def finish(status: str, error: str | None) -> dict:
+        fields = {"status": status, "finished_at": now(), "current_url": None, "error": error[:500] if error else None,
+                  "duration_s": int(elapsed()), **count_fields()}
+        if plan.get("discover"):
+            fields["mapped_count"] = len(queue)
+        await patch_job(job_id, fields)
+        await drop_state(job_id)
+        if trigger != "manual":
+            await patch_client(cid, {"last_recrawl_status": status, "last_recrawl_error": error[:500] if error else None})
+        return {"status": status, "error": error, "summary": summary_text()}
+
+    restore = "paused" if prev_status == "paused" else "ready"
     try:
-        async with AsyncWebCrawler(config=browser_cfg) as crawler:
+        while plan["next"] < len(queue):
+            batch = queue[plan["next"]: plan["next"] + BATCH_SIZE]
+            # a fresh browser per batch keeps memory flat on sites with thousands of pages
+            async with AsyncWebCrawler(config=browser_cfg) as crawler:
+                await asyncio.gather(*(one(crawler, u) for u in batch))
+            plan.update(next=plan["next"] + len(batch), unlinked=sorted(unlinked), counts=dict(counts), reasons=dict(reasons),
+                        done=st["done"], errors=st["errors"], elapsed=elapsed())
+            await save_state(job_id, plan)
+            await progress(force=True)
 
-            async def one(u: str):
-                async with sem:
-                    try:
-                        await crawl_one(u)
-                    finally:
-                        await sb("PATCH", "wa_crawl_jobs", params={"id": f"eq.{job_id}"}, json={"done_count": done, "error_count": errors})
+        held = None
+        if gone_list:
+            base = max(1, int(plan.get("indexed_before") or 0))
+            if len(gone_list) >= 10 and len(gone_list) > 0.5 * base:
+                held = (f"{len(gone_list)} pagine su {base} indicizzate risultano sparite (404/410): troppe per un cambiamento normale del sito, "
+                        "nessuna è stata rimossa. Controlla il sito: al prossimo crawl verranno verificate di nuovo.")
+                log.error("crawl job=%s: %s", job_id, held)
+            else:
+                for g in gone_list:
+                    await gone(g["url"], g.get("title") or "", g.get("reason") or "404")
+        if plan.get("discover"):
+            for url in sorted(unlinked):  # still online but no longer in the sitemap nor linked from any page
+                if seen_canonical.get(url) == url and not any(g["url"] == url for g in gone_list):
+                    counts["orphan"] += 1
+                    with contextlib.suppress(Exception):
+                        await upsert_page(cid, url, {"error": "Non più collegata dal sito (assente da sitemap e link), ma ancora online"})
 
-            async def crawl_one(u: str):
-                nonlocal done, errors
-                prev = existing.get(u)
-                was_indexed = bool(prev and (prev.get("status") in ("ok", "pending") or (prev.get("chunk_count") or 0) > 0))
-                try:
-                    await sb("PATCH", "wa_crawl_jobs", params={"id": f"eq.{job_id}"}, json={"current_url": u})
-                    res, ferr = await fetch(u)
-                    if ferr:
-                        raise RuntimeError(ferr)
-                    status_code = getattr(res, "status_code", None)
-                    md_obj = res.markdown
-                    # Crawl4AI ≥0.5 returns a MarkdownGenerationResult; older returns str. Always the full markdown.
-                    md = getattr(md_obj, "raw_markdown", None) or str(md_obj or "")
-                    title = (res.metadata or {}).get("title") or ""
-                    not_found = looks_not_found(title, md, status_code)
-                    if not not_found and was_indexed and len(md.split()) < 20:
-                        # an indexed page that suddenly comes back (almost) empty is a temporary problem, not new content
-                        raise RuntimeError("Pagina quasi vuota rispetto alla versione indicizzata (possibile blocco temporaneo)")
-                    if not_found:
-                        if was_indexed:
-                            await gone(u, title, not_found)
-                        else:
-                            log.info("crawl page EMPTY job=%s url=%s reason=%s", job_id, u, not_found)
-                            await mark_empty(cid, u, title, len(md.split()), not_found)
-                            counts["empty"] += 1
-                        done += 1
-                        return
-                    final_url = getattr(res, "redirected_url", None) or u
-                    page_url = canonical_url(res.html or "", final_url) or normalize(final_url, final_url, site=u) or u
-                    if page_url != u:
-                        log.info("crawl canonical job=%s %s -> %s", job_id, u, page_url)
-                        # the old row stored under the non-canonical URL is a duplicate: drop it (chunks cascade)
-                        if prev:
-                            await sb("DELETE", "wa_pages", params={"client_id": f"eq.{cid}", "url": f"eq.{u}", "kind": "eq.page"})
-                            counts["removed"] += 1
-                    if page_url in seen_canonical:
-                        log.info("crawl duplicate job=%s %s is the same page as %s, skipped", job_id, u, seen_canonical[page_url])
-                        counts["duplicate"] += 1
-                        done += 1
-                        return
-                    seen_canonical[page_url] = u
-                    anchors = extract_anchor_map(res.html or "")
-                    outcome = await index_page(cid, page_url, title, md, anchors)
-                    counts[outcome] += 1
-                    target = existing.get(page_url)
-                    if target and target.get("status") == "gone" and outcome != "empty":
-                        # it had disappeared and is back: re-enable it (only pages the crawler itself disabled)
-                        await upsert_page(cid, page_url, {"enabled": True})
-                    if u in orphans and page_url == u:
-                        counts["orphan"] += 1
-                        await upsert_page(cid, u, {"error": "Non più collegata dal sito (non trovata nel mapping), ma ancora online"})
-                    done += 1
-                except Exception as e:  # noqa: BLE001
-                    errors += 1
-                    reason = (str(e) or type(e).__name__).strip()
-                    reasons[reason.splitlines()[0][:200]] += 1
-                    log.warning("crawl page FAILED job=%s url=%s error=%s", job_id, u, reason[:500])
-                    try:
-                        if was_indexed:
-                            # keep the indexed content and its chunks active: only record the failed attempt
-                            await upsert_page(cid, u, {"last_error": reason[:300], "last_failed_at": now()})
-                        else:
-                            await upsert_page(cid, u, {"status": "failed", "error": reason[:300], "last_error": reason[:300], "last_failed_at": now(), "last_crawled_at": now()})
-                    except Exception as e2:  # noqa: BLE001
-                        log.error("could not save page error job=%s url=%s: %s", job_id, u, e2)
-
-            await asyncio.gather(*(one(u) for u in urls))
-        elapsed = time.time() - t0
-        restore = "paused" if prev_status == "paused" else "ready"
+        done, errors = st["done"], st["errors"]
+        log_end = f"{summary_text()} in {elapsed():.1f}s (batches of {BATCH_SIZE})"
         if errors and done and errors >= done:
             top, n = reasons.most_common(1)[0]
             msg = f"{errors} pagine su {errors + done} non riuscite: il contenuto già indicizzato resta attivo. Motivo principale ({n}/{errors}): {top}"
-            log.error("crawl END job=%s status=error (majority failed) done=%d errors=%d in %.1fs: %s", job_id, done, errors, elapsed, msg)
-            await patch_job(job_id, {"status": "error", "finished_at": now(), "current_url": None, "done_count": done, "error_count": errors, "error": msg[:500], **count_fields()})
+            log.error("crawl END job=%s status=error (majority failed) %s: %s", job_id, log_end, msg)
             await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": restore, "last_crawl_at": now()})
-            return {"status": "error", "error": msg, "summary": summary_text()}
+            return await finish("error", msg)
         if done == 0 and errors > 0:
             top, n = reasons.most_common(1)[0] if reasons else ("errore sconosciuto", errors)
             msg = f"Tutte le {errors} pagine sono fallite. Motivo principale ({n}/{errors}): {top}"
-            log.error("crawl END job=%s status=error done=0 errors=%d in %.1fs: %s", job_id, errors, elapsed, msg)
-            await patch_job(job_id, {"status": "error", "finished_at": now(), "current_url": None, "done_count": done, "error_count": errors, "error": msg[:500], **count_fields()})
+            log.error("crawl END job=%s status=error done=0 %s: %s", job_id, log_end, msg)
             # the previous content stays active: the client keeps answering; manual crawls of a new client are flagged
-            had_content = any((r.get("chunk_count") or 0) > 0 for r in existing_rows)
+            had_content = any((r.get("chunk_count") or 0) > 0 for r in existing.values())
             await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": restore if had_content or trigger != "manual" else "error"})
-            return {"status": "error", "error": msg, "summary": summary_text()}
-        await patch_job(job_id, {"status": "done", "finished_at": now(), "current_url": None, "done_count": done, "error_count": errors, **count_fields()})
+            return await finish("error", msg)
         await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": restore, "last_crawl_at": now()})
-        log.info("crawl END job=%s status=done %s in %.1fs%s", job_id, summary_text(), elapsed,
+        log.info("crawl END job=%s status=%s %s%s", job_id, "error" if held else "done", log_end,
                  f" (top error: {reasons.most_common(1)[0][0]})" if reasons else "")
-        return {"status": "done", "error": None, "summary": summary_text()}
+        return await finish("error" if held else "done", held)
     except Exception as e:  # noqa: BLE001
         msg = (str(e) or type(e).__name__)[:500]
-        log.exception("crawl END job=%s status=error (crash) done=%d errors=%d in %.1fs", job_id, done, errors, time.time() - t0)
-        await patch_job(job_id, {"status": "error", "finished_at": now(), "current_url": None, "error": msg, **count_fields()})
-        await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": "error" if trigger == "manual" else ("paused" if prev_status == "paused" else "ready")})
-        return {"status": "error", "error": msg, "summary": summary_text()}
+        log.exception("crawl END job=%s status=error (crash) done=%d errors=%d in %.1fs", job_id, st["done"], st["errors"], elapsed())
+        with contextlib.suppress(Exception):
+            await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": "error" if trigger == "manual" else restore})
+        return await finish("error", msg)
+
+
+# ----------------------------------------------------------------------------- RESUME after a restart
+async def resume_interrupted_jobs() -> None:
+    """Jobs left 'running' by a process that no longer exists (deploy, crash, out of memory): continue from the last
+    saved batch. Jobs without saved state (started before migration 0015, or killed while planning) are closed."""
+    try:
+        jobs = await sb("GET", "wa_crawl_jobs", params={"status": ACTIVE_JOB, "select": "id,client_id,trigger,status,heartbeat_at,started_at,created_at,resumed_count"}) or []
+    except RuntimeError:
+        jobs = await sb("GET", "wa_crawl_jobs", params={"status": ACTIVE_JOB, "select": "id,client_id,trigger,status,started_at,created_at"}) or []
+    at = datetime.now(timezone.utc)
+    for j in jobs:
+        if j["id"] in _running_jobs:
+            continue
+        last = j.get("heartbeat_at") or j.get("started_at") or j.get("created_at")
+        try:
+            if last and at - datetime.fromisoformat(str(last).replace("Z", "+00:00")) < STALE_AFTER:
+                continue
+        except ValueError:
+            pass
+        plan = await load_state(j["id"])
+        resumes = int(j.get("resumed_count") or 0)
+        if not plan or resumes >= MAX_RESUMES:
+            msg = ("Interrotto da un riavvio del crawler prima di poter essere ripreso: avvialo di nuovo" if not plan
+                   else f"Interrotto {resumes} volte (il crawler si riavvia durante questo sito): avvialo di nuovo o riduci le pagine")
+            log.warning("job %s cannot be resumed: %s", j["id"], msg)
+            await patch_job(j["id"], {"status": "error", "finished_at": now(), "current_url": None, "error": msg})
+            await drop_state(j["id"])
+            with contextlib.suppress(Exception):
+                c = await get_client(j["client_id"])
+                if c.get("status") in ("crawling", "mapping"):
+                    await sb("PATCH", "wa_clients", params={"id": f"eq.{j['client_id']}"}, json={"status": "ready"})
+                if j.get("trigger") in ("scheduled", "manual_recrawl"):
+                    await patch_client(j["client_id"], {"last_recrawl_status": "error", "last_recrawl_error": msg})
+            continue
+        try:
+            client = await get_client(j["client_id"])
+        except Exception:  # noqa: BLE001
+            continue
+        _running_jobs.add(j["id"])  # claimed now, so the next check does not start it twice
+        await patch_job(j["id"], {"resumed_count": resumes + 1, "heartbeat_at": now()})
+        log.info("job %s RESUMED from position %d/%d (resume #%d)", j["id"], plan.get("next", 0), len(plan.get("queue") or []), resumes + 1)
+        spawn(_resume(client, j["id"], plan, j.get("trigger") == "scheduled"))
+
+
+async def _resume(client: dict, job_id: str, plan: dict, scheduled: bool) -> None:
+    try:
+        if scheduled:  # automatic re-crawls run one site at a time
+            async with _recrawl_lock:
+                await run_job(client, job_id, plan, resumed=True)
+        else:
+            await run_job(client, job_id, plan, resumed=True)
+    except Exception:  # noqa: BLE001
+        log.exception("resumed job %s crashed", job_id)
+    finally:
+        _running_jobs.discard(job_id)
 
 
 # ----------------------------------------------------------------------------- AUTOMATIC RE-CRAWL
-RECRAWL_INTERVAL = {  # small margin so a daily cron at a fixed hour never skips a run
-    "daily": timedelta(hours=22),
-    "weekly": timedelta(days=7) - timedelta(hours=2),
-    "monthly": timedelta(days=30) - timedelta(hours=2),
+RECRAWL_INTERVAL = {  # small margin so a nightly run at a slightly different time never skips a day
+    "daily": timedelta(hours=20),
+    "weekly": timedelta(days=7) - timedelta(hours=4),
+    "monthly": timedelta(days=30) - timedelta(hours=4),
 }
+# Automatic re-crawls start only at night in the sites' time zone (outside their peak hours). A crawl that is still
+# running when the window closes is not cut: it finishes; clients not started yet wait for the next night.
+RECRAWL_TZ = env("RECRAWL_TZ") or "Europe/Rome"
+RECRAWL_WINDOW = env("RECRAWL_WINDOW") or "1-6"   # start hour - end hour (local), e.g. "1-6" = 01:00-05:59
+RECRAWL_SCHEDULER = (env("RECRAWL_SCHEDULER") or "on").lower() not in ("off", "0", "false", "no")
 _recrawl_lock = asyncio.Lock()
+
+
+def recrawl_window() -> tuple[int, int]:
+    try:
+        a, b = (int(x) for x in RECRAWL_WINDOW.split("-", 1))
+        if 0 <= a <= 23 and 0 <= b <= 24 and a != b:
+            return a, b
+    except ValueError:
+        pass
+    return 1, 6
+
+
+def local_now() -> datetime:
+    try:
+        from zoneinfo import ZoneInfo
+
+        return datetime.now(ZoneInfo(RECRAWL_TZ))
+    except Exception:  # noqa: BLE001  (no tz database: fall back to UTC+1)
+        return datetime.now(timezone(timedelta(hours=1)))
+
+
+def in_recrawl_window() -> bool:
+    a, b = recrawl_window()
+    h = local_now().hour
+    return a <= h < b if a < b else (h >= a or h < b)
 
 
 def recrawl_due(c: dict, at: datetime) -> bool:
@@ -782,11 +1081,26 @@ def recrawl_due(c: dict, at: datetime) -> bool:
         return True
 
 
+async def sitemap_seeds(domain: str) -> tuple[str, list[str]]:
+    """Resolves the site's real root (scheme + host after redirects) and reads its sitemaps (a handful of requests)."""
+    root = domain if domain.startswith("http") else f"https://{domain}"
+    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "WISI-Assistant-Crawler/1.0"}) as c:
+        try:
+            r0 = await c.get(root, follow_redirects=True)
+            if same_site(str(r0.url), root):
+                fu = urlparse(str(r0.url))
+                root = f"{fu.scheme}://{fu.netloc}/"
+        except Exception:
+            pass
+        urls = await fetch_sitemap_urls(root, c)
+    return root, sorted(urls)
+
+
 async def recrawl_client(cid: str, trigger: str = "scheduled") -> dict:
-    """Re-maps the site, applies include/exclude rules, crawls new + known pages (unchanged ones are not re-embedded),
-    disables pages that disappeared. Records the run in wa_crawl_jobs and the outcome on the client."""
+    """Incremental re-crawl of one client. Seeds = home page + sitemap + pages already known; every crawled page adds
+    its internal links to the queue (rules applied), so new pages are found without a separate mapping pass. Unchanged
+    pages are not re-embedded, confirmed 404/410 pages are removed. Recorded in wa_crawl_jobs and on the client."""
     client = await get_client(cid)
-    t0 = time.time()
     await patch_client(cid, {"last_recrawl_at": now(), "last_recrawl_status": "running", "last_recrawl_error": None})
     running = await sb("GET", "wa_crawl_jobs", params={"client_id": f"eq.{cid}", "status": ACTIVE_JOB, "select": "id"})
     if running:
@@ -798,36 +1112,43 @@ async def recrawl_client(cid: str, trigger: str = "scheduled") -> dict:
         return {"status": "skipped", "error": msg}
 
     job = await create_job(cid, "mapping", 0, trigger)
-    await patch_job(job["id"], {"started_at": now()})
-    await patch_client(cid, {"last_recrawl_job_id": job["id"]})
-    log.info("recrawl START client=%s (%s) job=%s trigger=%s domain=%s", cid, client.get("name"), job["id"], trigger, client.get("domain"))
+    _running_jobs.add(job["id"])
+    t0 = time.time()
     try:
-        inc, exc = client_rules(client)
-        root, mapped = await map_urls(client["domain"])
-        allowed = [u for u in mapped if allowed_by_rules(u, inc, exc) and not excluded_reason(u, inc)]
-        pages = await sb("GET", "wa_pages", params={"client_id": f"eq.{cid}", "kind": "eq.page", "select": "id,url,status,enabled"}) or []
-        for p in pages:  # service pages indexed in the past: switched off with the reason, nothing deleted
-            reason = p["url"].startswith("http") and p.get("enabled") and excluded_reason(p["url"], inc)
-            if reason:
-                await sb("PATCH", "wa_pages", params={"id": f"eq.{p['id']}"}, json={"enabled": False, "status": "excluded", "error": f"Esclusa automaticamente: {reason}"})
-        known = [p for p in pages if p["url"].startswith("http") and allowed_by_rules(p["url"], inc, exc) and not excluded_reason(p["url"], inc)]
-        live_known = [p for p in known if p.get("status") in ("ok", "pending", "empty", "failed")]
-        mapped_set = set(allowed)
-        orphans = {p["url"] for p in live_known if p["url"] not in mapped_set}
-        log.info("recrawl MAP client=%s root=%s found=%d allowed=%d known=%d not_in_map=%d", cid, root, len(mapped), len(allowed), len(known), len(orphans))
-        if not allowed:
-            raise RuntimeError(f"Mapping vuoto: nessun URL trovato su {root} (sito irraggiungibile o regole troppo restrittive). Nessuna pagina modificata.")
-        ok_known = sum(1 for p in live_known if p.get("status") == "ok")
-        if ok_known >= 10 and len(allowed) < 0.3 * ok_known:
-            raise RuntimeError(f"Mapping sospetto: trovati solo {len(allowed)} URL contro {ok_known} pagine indicizzate (sito in errore o bloccato?). Nessuna pagina modificata.")
-        urls = sorted(mapped_set | orphans)
-        result = await run_crawl(client, job["id"], urls, trigger=trigger, orphans=orphans, extra={"mapped_count": len(allowed)})
-    except Exception as e:  # noqa: BLE001
-        msg = (str(e) or type(e).__name__)[:500]
-        log.error("recrawl FAILED client=%s job=%s: %s", cid, job["id"], msg)
-        await patch_job(job["id"], {"status": "error", "finished_at": now(), "current_url": None, "error": msg})
-        result = {"status": "error", "error": msg}
-    await patch_client(cid, {"last_recrawl_status": result["status"], "last_recrawl_error": result.get("error")})
+        await patch_job(job["id"], {"started_at": now(), "heartbeat_at": now()})
+        await patch_client(cid, {"last_recrawl_job_id": job["id"]})
+        log.info("recrawl START client=%s (%s) job=%s trigger=%s domain=%s", cid, client.get("name"), job["id"], trigger, client.get("domain"))
+        try:
+            inc, exc = client_rules(client)
+            root, sitemap = await sitemap_seeds(client["domain"])
+            sitemap_ok = [u for u in sitemap if allowed_by_rules(u, inc, exc) and not excluded_reason(u, inc)]
+            pages = await sb_all("wa_pages", {"client_id": f"eq.{cid}", "kind": "eq.page", "select": "id,url,status,enabled"})
+            for p in pages:  # service pages indexed in the past: switched off with the reason, nothing deleted
+                reason = p["url"].startswith("http") and p.get("enabled") and excluded_reason(p["url"], inc)
+                if reason:
+                    await sb("PATCH", "wa_pages", params={"id": f"eq.{p['id']}"}, json={"enabled": False, "status": "excluded", "error": f"Esclusa automaticamente: {reason}"})
+            known = [p for p in pages if p["url"].startswith("http") and allowed_by_rules(p["url"], inc, exc) and not excluded_reason(p["url"], inc)]
+            live_known = [p["url"] for p in known if p.get("status") in ("ok", "pending", "empty", "failed")]
+            home = normalize(root, root, site=root) or root
+            home_allowed = allowed_by_rules(home, inc, exc) and not excluded_reason(home, inc)
+            seeds = list(dict.fromkeys([home, *sitemap_ok, *live_known]))
+            unlinked = set(live_known) - set(sitemap_ok) - {home}
+            plan = new_plan(trigger, seeds, prev_status=client.get("status") or "new", discover=True, root=root, unlinked=unlinked,
+                            probe=[] if home_allowed else [home],
+                            indexed_before=sum(1 for p in known if p.get("status") == "ok"))
+            log.info("recrawl PLAN client=%s root=%s sitemap=%d allowed=%d known=%d seeds=%d", cid, root, len(sitemap), len(sitemap_ok), len(live_known), len(seeds))
+            await patch_job(job["id"], {"mapped_count": len(sitemap_ok), "total_count": len(seeds), "heartbeat_at": now()})
+            await save_state(job["id"], plan)
+            result = await run_job(client, job["id"], plan)
+        except Exception as e:  # noqa: BLE001
+            msg = (str(e) or type(e).__name__)[:500]
+            log.error("recrawl FAILED client=%s job=%s: %s", cid, job["id"], msg)
+            await patch_job(job["id"], {"status": "error", "finished_at": now(), "current_url": None, "error": msg})
+            await drop_state(job["id"])
+            await patch_client(cid, {"last_recrawl_status": "error", "last_recrawl_error": msg})
+            result = {"status": "error", "error": msg}
+    finally:
+        _running_jobs.discard(job["id"])
     log.info("recrawl END client=%s job=%s status=%s in %.1fs %s", cid, job["id"], result["status"], time.time() - t0, result.get("summary") or result.get("error") or "")
     return result
 
@@ -837,6 +1158,10 @@ async def run_scheduled_recrawls(ids: list[str]) -> None:
         log.info("scheduled recrawl START clients=%d", len(ids))
         outcome: Counter[str] = Counter()
         for cid in ids:
+            if not in_recrawl_window():
+                outcome["postponed"] += len(ids) - sum(outcome.values())
+                log.info("scheduled recrawl: night window closed, remaining clients wait for the next night")
+                break
             try:
                 outcome[(await recrawl_client(cid, "scheduled"))["status"]] += 1
             except Exception:  # noqa: BLE001
@@ -845,28 +1170,62 @@ async def run_scheduled_recrawls(ids: list[str]) -> None:
         log.info("scheduled recrawl END %s", dict(outcome))
 
 
+async def start_due_recrawls(source: str) -> dict:
+    if not in_recrawl_window():
+        a, b = recrawl_window()
+        return {"status": "outside_window", "window": f"{a:02d}:00-{b:02d}:00 {RECRAWL_TZ}"}
+    if _recrawl_lock.locked():
+        return {"status": "already_running"}
+    clients = await sb_all("wa_clients", {"recrawl_frequency": "neq.none", "select": "id,name,domain,status,recrawl_frequency,last_recrawl_at"})
+    at = datetime.now(timezone.utc)
+    due = sorted((c for c in clients if recrawl_due(c, at)), key=lambda c: str(c.get("last_recrawl_at") or ""))  # longest waiting first
+    if due:
+        log.info("scheduled recrawl (%s): %d clients with frequency, %d due: %s", source, len(clients), len(due), ", ".join(c.get("name") or c["id"] for c in due))
+        spawn(run_scheduled_recrawls([c["id"] for c in due]))
+    return {"status": "started" if due else "nothing_due", "due": [{"id": c["id"], "name": c.get("name")} for c in due]}
+
+
+async def scheduler_loop() -> None:
+    """Inside the crawler: every minute resumes interrupted jobs; every 10 minutes, during the night window, starts the
+    re-crawls that are due. The daily pg_cron call (wa_recrawl) still works and does the same check."""
+    await asyncio.sleep(15)
+    tick = 0
+    while True:
+        try:
+            await resume_interrupted_jobs()
+        except Exception:  # noqa: BLE001
+            log.exception("resume check failed")
+        if RECRAWL_SCHEDULER and tick % 10 == 0:
+            try:
+                await start_due_recrawls("internal")
+            except Exception:  # noqa: BLE001
+                log.exception("scheduled recrawl check failed")
+        tick += 1
+        await asyncio.sleep(60)
+
+
+@app.on_event("startup")
+async def _start_scheduler() -> None:
+    a, b = recrawl_window()
+    log.info("scheduler: night window %02d:00-%02d:00 %s, internal scheduler %s, batch size %d", a, b, RECRAWL_TZ, "on" if RECRAWL_SCHEDULER else "off", BATCH_SIZE)
+    app.state.scheduler = asyncio.create_task(scheduler_loop())
+
+
 class RecrawlReq(BaseModel):
     client_id: str
 
 
 @app.post("/recrawl/scheduled")
-async def recrawl_scheduled(bg: BackgroundTasks, _=Depends(require_system)):
-    """Called daily by pg_cron (job wa_recrawl): re-crawls every client whose frequency is due."""
-    if _recrawl_lock.locked():
-        log.info("scheduled recrawl: previous run still in progress, skipping")
-        return {"status": "already_running"}
-    clients = await sb("GET", "wa_clients", params={"recrawl_frequency": "neq.none", "select": "id,name,domain,status,recrawl_frequency,last_recrawl_at"}) or []
-    at = datetime.now(timezone.utc)
-    due = [c for c in clients if recrawl_due(c, at)]
-    log.info("scheduled recrawl check: %d clients with frequency, %d due: %s", len(clients), len(due), ", ".join(c.get("name") or c["id"] for c in due))
-    if due:
-        bg.add_task(run_scheduled_recrawls, [c["id"] for c in due])
-    return {"status": "started" if due else "nothing_due", "due": [{"id": c["id"], "name": c.get("name")} for c in due]}
+async def recrawl_scheduled(_=Depends(require_system)):
+    """Called by pg_cron (job wa_recrawl): starts, inside the night window, every client whose frequency is due."""
+    out = await start_due_recrawls("pg_cron")
+    log.info("scheduled recrawl check (pg_cron): %s", out.get("status"))
+    return out
 
 
 @app.post("/recrawl")
 async def recrawl_now(req: RecrawlReq, bg: BackgroundTasks, auth=Depends(require_auth)):
-    """'Run now' button: same flow as the automatic re-crawl, for one client."""
+    """'Run now' button: same flow as the automatic re-crawl, for one client (any time of day)."""
     await check_client_access(auth, req.client_id)
     client = await get_client(req.client_id)
     if not client.get("domain"):
@@ -1016,8 +1375,9 @@ async def mark_empty(cid: str, url: str, title: str, words: int, reason: str | N
     await sb("DELETE", "wa_chunks", params={"page_id": f"eq.{page['id']}"})
 
 
-async def index_page(cid: str, url: str, title: str, md: str, anchors: dict[str, str]) -> str:
-    """Returns the outcome: new | updated | unchanged | empty."""
+async def index_page(cid: str, url: str, title: str, md: str, anchors, prev: dict | None) -> str:
+    """Returns the outcome: new | updated | unchanged | empty. `prev` = the page's current row (or None), `anchors` =
+    callable returning the heading → id map (only parsed when the page has to be re-chunked)."""
     text = (md or "").strip()
     words = len(text.split())
     if words < 20:
@@ -1025,26 +1385,31 @@ async def index_page(cid: str, url: str, title: str, md: str, anchors: dict[str,
         return "empty"
     # the fingerprint includes the extraction/chunking version: new rules re-embed every page once, then only changes
     h = hashlib.sha256(f"{EXTRACT_VERSION}:{CHUNKER_VERSION}:{text}".encode()).hexdigest()[:32]
-    existing = await sb("GET", "wa_pages", params={"client_id": f"eq.{cid}", "url": f"eq.{url}", "select": "id,content_hash"})
-    if existing and existing[0].get("content_hash") == h:
-        await upsert_page(cid, url, {"title": title, "status": "ok", "error": None, "last_error": None, "last_crawled_at": now()})
-        return "unchanged"  # same content fingerprint → skip re-embedding (saves money)
+    if prev and prev.get("content_hash") == h:
+        # unchanged: no chunking, no embeddings, no chunk writes; only the verification date moves
+        fields: dict = {"last_crawled_at": now()}
+        if prev.get("status") != "ok" or prev.get("error") or prev.get("last_error"):
+            fields.update(status="ok", error=None, last_error=None)
+        await sb_patch_tolerant("wa_pages", prev["id"], fields, PAGE_EXT_FIELDS)
+        return "unchanged"
 
-    page = await upsert_page(cid, url, {"title": title, "status": "pending", "error": None})
+    # an indexed page keeps serving its old chunks until the new ones are ready (no "pending" gap)
+    page_id = prev["id"] if prev else (await upsert_page(cid, url, {"title": title, "status": "pending", "error": None}))["id"]
     chunks = chunk_markdown(text, title=title)
     vecs = await embed([c["content"] for c in chunks])
+    amap = anchors() if callable(anchors) else (anchors or {})
     rows = []
     for i, (c, v) in enumerate(zip(chunks, vecs)):
-        anchor = anchors.get(c["anchor"]) if c["anchor"] else None
+        anchor = amap.get(c["anchor"]) if c["anchor"] else None
         rows.append({
-            "client_id": cid, "page_id": page["id"], "idx": i, "content": c["content"], "url": url,
+            "client_id": cid, "page_id": page_id, "idx": i, "content": c["content"], "url": url,
             "anchor": anchor, "heading_path": c["heading_path"], "title": title, "embedding": v, "token_count": len(c["content"]) // 4,
         })
-    await sb("DELETE", "wa_chunks", params={"page_id": f"eq.{page['id']}"})
+    await sb("DELETE", "wa_chunks", params={"page_id": f"eq.{page_id}"})
     for i in range(0, len(rows), 50):
         await sb("POST", "wa_chunks", json=rows[i : i + 50])
-    await upsert_page(cid, url, {"status": "ok", "chunk_count": len(rows), "word_count": words, "content_hash": h, "error": None, "last_error": None, "last_crawled_at": now()})
-    return "updated" if existing and existing[0].get("content_hash") else "new"
+    await upsert_page(cid, url, {"title": title, "status": "ok", "chunk_count": len(rows), "word_count": words, "content_hash": h, "error": None, "last_error": None, "last_crawled_at": now()})
+    return "updated" if prev and prev.get("content_hash") else "new"
 
 
 def now() -> str:

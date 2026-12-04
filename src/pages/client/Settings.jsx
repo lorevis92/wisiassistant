@@ -214,7 +214,7 @@ export default function Settings({ client, reload }) {
               <select className="select" value={f.recrawl_frequency} onChange={(e) => set('recrawl_frequency', e.target.value)}>
                 <option value="none">Nessuno</option><option value="daily">Giornaliero</option><option value="weekly">Settimanale</option><option value="monthly">Mensile</option>
               </select>
-              <div className="hint">Ogni notte (02:30 UTC) il sistema rimappa il sito dei clienti in scadenza, rispetta le regole include/exclude, indicizza le pagine nuove, aggiorna solo quelle cambiate e disattiva quelle sparite. Documenti, FAQ e testi caricati a mano non vengono mai toccati. I clienti in pausa vengono saltati.</div>
+              <div className="hint">Parte di notte (tra l’1 e le 6, ora italiana), fuori dagli orari di punta del sito, al ritmo di “Richieste al secondo”. È incrementale: rielabora solo le pagine nuove o cambiate, per le altre aggiorna la data di verifica; le pagine sparite (404/410 confermati) escono dalla base di conoscenza. Le nuove pagine vengono trovate da sitemap e link interni, nel rispetto delle regole include/exclude. Se una pagina non risponde resta l’ultimo contenuto buono. Documenti, FAQ e testi caricati a mano non vengono mai toccati; i clienti in pausa vengono saltati.</div>
             </div>
             {f.crawl_rps !== undefined && (
               <div className="field"><label className="label" htmlFor="crawl-rps">Richieste al secondo verso il sito</label>

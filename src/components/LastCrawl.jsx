@@ -1,0 +1,96 @@
+import { useEffect, useState } from 'react'
+import { supabase } from '../lib/supabase'
+import { StatusBadge } from './ui'
+import { fmtDateTime } from '../lib/utils'
+
+const BASE = 'id,status,trigger,created_at,started_at,finished_at,total_count,done_count,error_count,new_count,updated_count,unchanged_count,removed_count,error,current_url'
+const EXTRA = ',empty_count,duration_s,resumed_count' // migration 0015
+const ACTIVE = ['queued', 'mapping', 'running']
+const TRIGGER = { manual: 'pagine scelte a mano', scheduled: 'automatico', manual_recrawl: 'avviato a mano' }
+
+/** Working time of a job: measured by the crawler (pauses for restarts excluded), else start → end. */
+export function jobDuration(j) {
+  let s = j?.duration_s
+  if (s == null && j?.started_at && j?.finished_at) s = Math.round((new Date(j.finished_at) - new Date(j.started_at)) / 1000)
+  if (s == null || s < 0) return '–'
+  if (s < 60) return `${s} s`
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m} min`
+  return `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ''}`.trim()
+}
+
+async function latest(clientId, statuses) {
+  const q = (cols) => supabase.from('wa_crawl_jobs').select(cols).eq('client_id', clientId).in('status', statuses)
+    .order('created_at', { ascending: false }).limit(1).maybeSingle()
+  let { data, error } = await q(BASE + EXTRA)
+  if (error) ({ data } = await q(BASE))
+  return data || null
+}
+
+/** Outcome of the client's last finished crawl (new, updated, unchanged, removed, errors, duration) + live progress. */
+export default function LastCrawl({ client }) {
+  const [last, setLast] = useState(undefined)
+  const [active, setActive] = useState(null)
+
+  const load = async () => {
+    const [done, run] = await Promise.all([latest(client.id, ['done', 'error']), latest(client.id, ACTIVE)])
+    setLast(done); setActive(run)
+  }
+  useEffect(() => { load() }, [client.id])
+  useEffect(() => {
+    const ch = supabase.channel(`last-crawl-${client.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'wa_crawl_jobs', filter: `client_id=eq.${client.id}` }, (p) => {
+        if (ACTIVE.includes(p.new?.status)) setActive(p.new)
+        else load()
+      }).subscribe()
+    return () => { supabase.removeChannel(ch) }
+  }, [client.id])
+
+  if (last === undefined) return null
+  const items = last ? [
+    ['Nuove', last.new_count],
+    ['Aggiornate', last.updated_count],
+    ['Invariate', last.unchanged_count],
+    ['Rimosse', last.removed_count],
+    ['Errori', last.error_count, last.error_count > 0],
+    ['Durata', jobDuration(last)],
+  ] : []
+
+  return (
+    <div className="card last-crawl">
+      <div className="row between wrap" style={{ gap: 8 }}>
+        <div className="card-title" style={{ margin: 0 }}>Ultimo crawling</div>
+        {last && (
+          <span className="row small secondary" style={{ gap: 8 }}>
+            {fmtDateTime(last.finished_at || last.started_at || last.created_at)} · {TRIGGER[last.trigger] || 'manuale'}
+            <StatusBadge status={last.status === 'error' ? 'failed' : 'ok'} />
+          </span>
+        )}
+      </div>
+      {active && (
+        <div className="small secondary" style={{ marginTop: 10 }}>
+          <StatusBadge status={active.status === 'mapping' ? 'mapping' : 'crawling'} /> In corso: <span className="num">{(active.done_count || 0) + (active.error_count || 0)}/{active.total_count || '…'}</span> pagine
+          {active.status === 'running' && <> · {active.new_count || 0} nuove · {active.updated_count || 0} aggiornate · {active.unchanged_count || 0} invariate</>}
+        </div>
+      )}
+      {!last ? (
+        <p className="small secondary" style={{ margin: '10px 0 0' }}>Nessun crawling completato finora.</p>
+      ) : (
+        <>
+          <dl className="crawl-stats">
+            {items.map(([k, v, bad]) => (
+              <div key={k}><dt>{k}</dt><dd className={bad ? 'bad' : ''}>{v ?? 0}</dd></div>
+            ))}
+          </dl>
+          {(last.empty_count > 0 || last.resumed_count > 0) && (
+            <div className="small muted" style={{ marginTop: 8 }}>
+              {last.empty_count > 0 && <>{last.empty_count} pagine senza contenuto da indicizzare. </>}
+              {last.resumed_count > 0 && <>Ripreso {last.resumed_count === 1 ? 'una volta' : `${last.resumed_count} volte`} dopo un riavvio del crawler, dal punto in cui era arrivato.</>}
+            </div>
+          )}
+          {last.error && <div className="small" style={{ marginTop: 8, color: last.status === 'error' ? 'var(--danger)' : 'var(--textSecondary)' }}>{last.error}</div>}
+        </>
+      )}
+    </div>
+  )
+}

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { supabase, callCrawler } from '../../lib/supabase'
+import { supabase, callCrawler, fetchAll } from '../../lib/supabase'
 import { StatusBadge, Toast, useToast, Modal, EmptyState } from '../../components/ui'
-import { fmtDateTime, matchesPattern, staleYear, urlPathPrefixes } from '../../lib/utils'
+import { fmtDateTime, matchesPattern, staleYear, urlPathPrefixes, batched } from '../../lib/utils'
+import LastCrawl, { jobDuration } from '../../components/LastCrawl'
 
 const StaleBadge = ({ year }) => (year ? <span className="badge yellow" title={`Anno ${year} nel titolo o nell’URL: la pagina potrebbe essere obsoleta`}>⚠ {year}</span> : null)
 
@@ -26,6 +27,7 @@ export default function Crawling({ client, reload }) {
         </div>
         <RulesEditor client={client} reload={reload} setToast={setToast} />
       </div>
+      <LastCrawl client={client} />
       {tab === 'pages' ? <IndexedPages client={client} setToast={setToast} /> : <Discover client={client} reload={reload} setToast={setToast} />}
       <CrawlHistory client={client} />
     </div>
@@ -81,7 +83,7 @@ function Discover({ client, reload, setToast }) {
   const [extraExc, setExtraExc] = useState([])  // session-only exclusions (not saved unless user clicks)
 
   useEffect(() => {
-    supabase.from('wa_pages').select('url').eq('client_id', client.id).then(({ data }) => setIndexed(new Set((data || []).map((p) => p.url))))
+    fetchAll(() => supabase.from('wa_pages').select('url').eq('client_id', client.id).order('id')).then(({ data }) => setIndexed(new Set((data || []).map((p) => p.url))))
   }, [client.id])
 
   // Live job progress
@@ -264,16 +266,20 @@ function IndexedPages({ client, setToast }) {
 
   const load = async () => {
     const base = 'id,url,title,status,chunk_count,enabled,last_crawled_at,error,word_count'
-    let { data, error } = await supabase.from('wa_pages').select(`${base},last_error,last_failed_at`).eq('client_id', client.id).eq('kind', 'page').order('url')
-    if (error) ({ data } = await supabase.from('wa_pages').select(base).eq('client_id', client.id).eq('kind', 'page').order('url')) // migration 0010 not run yet
+    // every page, also beyond the 1000 rows a single request returns (large sites)
+    const q = (cols) => fetchAll(() => supabase.from('wa_pages').select(cols).eq('client_id', client.id).eq('kind', 'page').order('url').order('id'))
+    let { data, error } = await q(`${base},last_error,last_failed_at`)
+    if (error) ({ data } = await q(base)) // migration 0010 not run yet
     setPages(data || [])
   }
   useEffect(() => { load() }, [client.id])
   useEffect(() => {
+    // during a crawl every page changes: reload at most every few seconds, not once per page
+    const later = batched(load, 4000)
     const ch = supabase.channel(`pages-${client.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'wa_pages', filter: `client_id=eq.${client.id}` }, () => load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'wa_pages', filter: `client_id=eq.${client.id}` }, later)
       .subscribe()
-    return () => { supabase.removeChannel(ch) }
+    return () => { later.cancel(); supabase.removeChannel(ch) }
   }, [client.id])
 
   const urls = useMemo(() => (pages || []).map((p) => p.url), [pages])
@@ -431,16 +437,18 @@ function CrawlHistory({ client }) {
       <div className="card-title">Storico esecuzioni</div>
       <div style={{ maxHeight: 320, overflow: 'auto' }}>
         <table className="table">
-          <thead><tr><th>Avvio</th><th>Tipo</th><th>Esito</th><th>Dettaglio</th></tr></thead>
+          <thead><tr><th>Avvio</th><th>Tipo</th><th>Esito</th><th>Durata</th><th>Dettaglio</th></tr></thead>
           <tbody>
             {jobs.map((j) => (
               <tr key={j.id}>
                 <td className="mono small">{fmtDateTime(j.started_at || j.created_at)}</td>
                 <td className="small">{TRIGGER_LABEL[j.trigger] || 'Manuale'}</td>
                 <td>{j.status === 'error' ? <StatusBadge status="failed" /> : j.status === 'done' ? <StatusBadge status="ok" /> : <StatusBadge status={j.status} />}</td>
+                <td className="mono small">{['done', 'error'].includes(j.status) ? jobDuration(j) : ''}</td>
                 <td className="small">
                   {j.summary || (j.status === 'done' ? `${j.done_count} ok · ${j.error_count} errori` : '')}
-                  {j.mapped_count != null ? <span className="secondary"> · {j.mapped_count} URL mappati</span> : null}
+                  {j.mapped_count != null ? <span className="secondary"> · {j.mapped_count} URL {j.status === 'done' || j.status === 'error' ? 'trovati' : 'nella sitemap'}</span> : null}
+                  {j.resumed_count > 0 ? <span className="secondary"> · ripreso dopo un riavvio</span> : null}
                   {j.error ? <div style={{ color: j.status === 'error' ? 'var(--danger)' : 'var(--textSecondary)' }}>{j.error}</div> : null}
                 </td>
               </tr>

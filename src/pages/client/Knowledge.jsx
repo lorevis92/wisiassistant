@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase, callFunction } from '../../lib/supabase'
 import { StatusBadge, Toast, useToast, Modal, EmptyState, Spinner } from '../../components/ui'
-import { fmtDateTime } from '../../lib/utils'
+import { fmtDateTime, batched } from '../../lib/utils'
 import DocumentUploader from '../../components/DocumentUploader'
 
 /** Manual knowledge: PDF / text / FAQ entries. Each becomes a "page" of kind 'document' or 'faq' and gets chunked+embedded by the `ingest` function. */
@@ -20,9 +20,10 @@ export default function Knowledge({ client }) {
   }
   useEffect(() => { load() }, [client.id])
   useEffect(() => {
+    const later = batched(load, 4000) // a crawl changes many pages: reload once they settle
     const ch = supabase.channel(`kb-${client.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'wa_pages', filter: `client_id=eq.${client.id}` }, () => load()).subscribe()
-    return () => { supabase.removeChannel(ch) }
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'wa_pages', filter: `client_id=eq.${client.id}` }, later).subscribe()
+    return () => { later.cancel(); supabase.removeChannel(ch) }
   }, [client.id])
 
   const addFaq = async (e) => {

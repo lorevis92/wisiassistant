@@ -83,3 +83,12 @@ export function staleYear(url, title, now = new Date()) {
   const newest = Math.max(...years)
   return newest <= current - 2 ? newest : null
 }
+
+/** Calls `fn` at most once every `ms` (the last call wins): for realtime events that arrive in bursts, e.g. a crawl
+ * touching hundreds of pages. `.cancel()` drops a pending call. */
+export function batched(fn, ms) {
+  let t = null
+  const run = () => { if (!t) t = setTimeout(() => { t = null; fn() }, ms) }
+  run.cancel = () => { clearTimeout(t); t = null }
+  return run
+}

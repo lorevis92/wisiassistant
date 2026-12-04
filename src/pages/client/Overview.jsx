@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { Stat, EmptyState, useToast, Toast } from '../../components/ui'
 import BarChart from '../../components/BarChart'
+import LastCrawl from '../../components/LastCrawl'
 import { modelLabel } from '../../lib/models'
 import { daysAgo, fmtDateTime } from '../../lib/utils'
 import { standaloneUrl, widgetSnippet } from '../../lib/brand'
@@ -130,6 +131,8 @@ export default function Overview({ client }) {
           )}
         </div>
       </div>
+
+      <LastCrawl client={client} />
 
       <div className="grid2">
         <div className="card">

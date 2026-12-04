@@ -472,3 +472,16 @@ button.org-card-new:hover .org-new-plus { transform: rotate(90deg) scale(1.06); 
 
 .name-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 380px) { .name-row { grid-template-columns: 1fr; } }
+
+/* Last crawl outcome (client page) */
+.crawl-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; margin: 14px 0 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.crawl-stats > div { padding: 10px 14px; border-left: 1px solid var(--border); min-width: 0; }
+.crawl-stats > div:first-child { border-left: none; }
+.crawl-stats dt { font-size: var(--fs-xs); color: var(--textSecondary); }
+.crawl-stats dd { margin: 4px 0 0; font-family: var(--font-display); font-weight: 600; font-size: 1.35rem; line-height: 1.1; color: var(--heading); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.crawl-stats dd.bad { color: var(--danger); }
+@media (max-width: 800px) {
+  .crawl-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .crawl-stats > div:nth-child(3n + 1) { border-left: none; }
+  .crawl-stats > div:nth-child(n + 4) { border-top: 1px solid var(--border); }
+}
