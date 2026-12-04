@@ -433,13 +433,33 @@ export function chunkMarkdown(text: string, opts: { maxChars?: number; title?: s
   return out
 }
 
-export async function sendEmail(to: string[], subject: string, html: string, text?: string) {
+/**
+ * Whether emails can be sent (Resend). `reason` explains, in Italian, what is missing: shown by the panel instead of a
+ * generic error. Without REPORT_FROM_EMAIL Resend's test sender only delivers to the Resend account's own address.
+ */
+export function emailStatus() {
+  const key = !!Deno.env.get('RESEND_API_KEY')
+  const from = !!Deno.env.get('REPORT_FROM_EMAIL')
+  const reason = !key
+    ? 'L’invio delle email non è ancora configurato: manca la chiave del servizio email (segreto RESEND_API_KEY su Supabase). Puoi intanto scaricare il PDF e inviarlo tu.'
+    : !from
+      ? 'Manca il mittente (segreto REPORT_FROM_EMAIL, con un dominio verificato su Resend): senza, Resend consegna solo all’indirizzo del proprio account.'
+      : null
+  return { configured: key, from_configured: from, reason }
+}
+
+export class EmailNotConfigured extends Error {}
+
+export type EmailAttachment = { filename: string; content: Uint8Array }
+const toBase64 = (b: Uint8Array) => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s) }
+
+export async function sendEmail(to: string[], subject: string, html: string, text?: string, attachments: EmailAttachment[] = []) {
   const key = Deno.env.get('RESEND_API_KEY')
   const from = Deno.env.get('REPORT_FROM_EMAIL') || 'Sardesk <onboarding@resend.dev>'
-  if (!key) throw new Error('RESEND_API_KEY mancante')
+  if (!key) throw new EmailNotConfigured(emailStatus().reason || 'RESEND_API_KEY mancante')
   const r = await fetch('https://api.resend.com/emails', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ from, to, subject, html, text }),
+    body: JSON.stringify({ from, to, subject, html, text, ...(attachments.length ? { attachments: attachments.map((a) => ({ filename: a.filename, content: toBase64(a.content) })) } : {}) }),
   })
   const j = await r.json()
   if (!r.ok) throw new Error(j.message || 'Resend error')

@@ -1,7 +1,7 @@
 -- =====================================================================================================================
 -- Sardesk — SCHEMA COMPLETO per un progetto Supabase VUOTO (generato da scripts/build-schema.mjs, non modificare a mano)
 --
--- Contiene, nell'ordine, le migrazioni 0001 → 0019 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
+-- Contiene, nell'ordine, le migrazioni 0001 → 0020 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
 -- pg_net), tabelle wa_, funzioni, trigger, policy RLS, realtime, bucket di storage wa-documents (privato) e wa-avatars
 -- (pubblico) con le loro policy, impostazioni iniziali in wa_settings (iscrizione libera spenta, Inbox e Lead spenti) e
 -- il job pg_cron senza segreti wa_ratelimit_cleanup.
@@ -2364,6 +2364,20 @@ revoke execute on function public.wa_check_audio_budget(text, int, int) from pub
 grant execute on function public.wa_check_audio_budget(text, int, int) to service_role;
 
 -- =====================================================================================================================
+-- >>> 0020_report_brand.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0020: ASPETTO DEI REPORT (PDF ed email).
+-- Idempotente, aggiunge solo una colonna; i report (wa_reports) e la loro logica non cambiano.
+--
+--  - wa_clients.report_brand: { logo_url, color } del cliente per il PDF e per l'email dei report.
+--    Vuoto = marchio Sardesk. Il logo deve essere PNG o JPG (formati che un PDF può incorporare).
+-- =====================================================================================================================
+
+alter table public.wa_clients add column if not exists report_brand jsonb not null default '{}'::jsonb;
+comment on column public.wa_clients.report_brand is 'Aspetto dei report PDF/email: {"logo_url": "https://…png|jpg", "color": "#rrggbb"}; vuoto = Sardesk';
+
+-- =====================================================================================================================
 -- >>> verifica finale
 -- =====================================================================================================================
 do $$
@@ -2378,7 +2392,7 @@ begin
   if (select count(*) from storage.buckets where id in ('wa-documents', 'wa-avatars')) < 2 then
     raise exception 'Sardesk: bucket di storage mancanti';
   end if;
-  raise notice 'Sardesk: schema completo (fino a 0019_voice_messages.sql).';
+  raise notice 'Sardesk: schema completo (fino a 0020_report_brand.sql).';
 end $$;
 
 notify pgrst, 'reload schema';

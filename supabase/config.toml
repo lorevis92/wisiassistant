@@ -25,3 +25,6 @@ verify_jwt = true   # chiamata dal Team (utente collegato)
 
 [functions.check-email]
 verify_jwt = true   # pagina di iscrizione: basta la chiave anon (JWT)
+
+[functions.report-pdf]
+verify_jwt = true   # PDF dei report: membri con accesso al cliente

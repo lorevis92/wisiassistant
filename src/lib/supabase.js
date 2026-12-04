@@ -30,6 +30,25 @@ export async function callFunction(name, body) {
   return json
 }
 
+/** Calls an Edge Function that returns a file (report PDF): { blob, filename }. */
+export async function callFunctionFile(name, body) {
+  const { data: { session } } = await supabase.auth.getSession()
+  const res = await fetch(`${FUNCTIONS_URL}/${name}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${session?.access_token || SUPABASE_ANON_KEY}` },
+    body: JSON.stringify(body || {}),
+  })
+  if (!res.ok) {
+    const text = await res.text()
+    let j
+    try { j = JSON.parse(text) } catch { j = {} }
+    throw new Error(j.error || j.message || (res.status === 404 ? 'Funzione report-pdf non ancora pubblicata su Supabase' : `Errore ${res.status}`))
+  }
+  const cd = res.headers.get('content-disposition') || ''
+  const filename = /filename="([^"]+)"/.exec(cd)?.[1] || 'report.pdf'
+  return { blob: await res.blob(), filename }
+}
+
 /** Calls the crawler service (Railway) with the admin session token. */
 export async function callCrawler(path, body, method = 'POST') {
   const { data: { session } } = await supabase.auth.getSession()

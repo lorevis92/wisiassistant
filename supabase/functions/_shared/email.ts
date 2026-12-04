@@ -44,6 +44,8 @@ export type EmailParts = {
   brandSuffix?: string
   /** max width of the card (reports are wider) */
   width?: number
+  /** a client's own look (reports, wa_clients.report_brand): logo instead of the Sardesk mark, accent colour on the top bar */
+  brand?: { name?: string; logoUrl?: string | null; color?: string | null }
 }
 
 export function p(html: string) {
@@ -66,6 +68,8 @@ export function linkFallback(url: string) {
 
 export function emailHtml(e: EmailParts) {
   const w = e.width || 560
+  const custom = /^#[0-9a-f]{6}$/i.test(String(e.brand?.color || ''))
+  const accent = custom ? String(e.brand!.color) : C.teal
   const pre = e.preheader ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${escHtml(e.preheader)}&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>` : ''
   const code = e.code ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:6px 0 18px"><tr><td style="padding:14px 22px;border-radius:12px;background-color:${C.soft};border:1px solid ${C.border};font-family:'SFMono-Regular',Menlo,Consolas,monospace;font-size:28px;font-weight:700;letter-spacing:6px;color:${C.heading}">${e.code}</td></tr></table>` : ''
   return `<!doctype html>
@@ -83,11 +87,13 @@ ${pre}
 <tr><td align="center" style="padding:28px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:${w}px;width:100%">
 <tr><td style="padding:0 6px 14px;font-family:${FONT};font-size:17px;font-weight:800;letter-spacing:-0.3px;color:${C.heading}">
-<span style="color:${C.teal}">&#9650;</span>&nbsp;Sardesk${e.brandSuffix ? `<span style="font-weight:500;color:${C.muted}">&nbsp;&middot;&nbsp;${escHtml(e.brandSuffix)}</span>` : ''}
+${e.brand?.logoUrl
+    ? `<img src="${escHtml(e.brand.logoUrl)}" alt="${escHtml(e.brand.name || e.brandSuffix || '')}" height="36" style="display:block;height:36px;width:auto;max-width:200px;border:0">`
+    : `<span style="color:${accent}">&#9650;</span>&nbsp;Sardesk${e.brandSuffix ? `<span style="font-weight:500;color:${C.muted}">&nbsp;&middot;&nbsp;${escHtml(e.brandSuffix)}</span>` : ''}`}
 </td></tr>
 <tr><td bgcolor="${C.card}" style="background-color:${C.card};border:1px solid ${C.border};border-radius:18px;overflow:hidden">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-<tr><td height="5" bgcolor="${C.teal}" style="height:5px;line-height:5px;font-size:0;background-color:${C.teal};background-image:linear-gradient(90deg,${C.teal},${C.violet})">&nbsp;</td></tr>
+<tr><td height="5" bgcolor="${accent}" style="height:5px;line-height:5px;font-size:0;background-color:${accent};${custom ? '' : `background-image:linear-gradient(90deg,${C.teal},${C.violet})`}">&nbsp;</td></tr>
 <tr><td style="padding:30px 30px 14px">
 <h1 style="margin:0 0 16px;font-family:${FONT};font-size:22px;line-height:1.3;font-weight:700;letter-spacing:-0.3px;color:${C.heading}">${escHtml(e.title)}</h1>
 ${e.body.join('\n')}
@@ -121,30 +127,76 @@ export function emailText(e: EmailParts) {
   ].filter((x, i, a) => !(x === '' && a[i - 1] === '')).join('\n').trim()
 }
 
-/** Minimal markdown → email HTML (report bodies): headings, bold, lists, links, paragraphs, in the layout's colours. */
+/** Key figures of a report as an email table (same figures and order as the PDF's "In numeri"). */
+export function figuresEmailHtml(figures: { label: string; value: string; note?: string }[], color?: string | null) {
+  if (!figures.length) return ''
+  const accent = /^#[0-9a-f]{6}$/i.test(String(color || '')) ? String(color) : C.link
+  const cells = figures.map((f) => `<td width="33%" valign="top" style="padding:4px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="border-left:3px solid ${accent};background-color:${C.soft};padding:10px 12px;border-radius:0 8px 8px 0">
+<div style="font-family:${FONT};font-size:12px;line-height:1.4;color:${C.muted}">${escHtml(f.label)}</div>
+<div style="font-family:${FONT};font-size:20px;line-height:1.3;font-weight:700;color:${C.heading}">${escHtml(f.value)}</div>
+${f.note ? `<div style="font-family:${FONT};font-size:12px;line-height:1.4;color:${C.muted}">${escHtml(f.note)}</div>` : ''}
+</td></tr></table></td>`)
+  const rows: string[] = []
+  for (let i = 0; i < cells.length; i += 3) rows.push(`<tr>${cells.slice(i, i + 3).join('')}${'<td width="33%"></td>'.repeat(3 - cells.slice(i, i + 3).length)}</tr>`)
+  return `<h2 style="margin:6px 0 8px;font-family:${FONT};font-size:17px;line-height:1.35;font-weight:700;color:${C.heading}">In numeri</h2>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 -4px 10px">${rows.join('')}</table>`
+}
+
+/**
+ * Minimal markdown → email HTML (report bodies), in the layout's colours: headings, bold, links, bullet and numbered
+ * lists, tables, quotes, paragraphs. A leading "# title" is dropped (the email already has its title), like the PDF.
+ */
 export function mdToEmailHtml(md: string) {
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const inline = (s: string) => s.replace(/\*\*([^*]+)\*\*/g, `<b style="color:${C.heading}">$1</b>`).replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, `<a href="$2" style="color:${C.link}">$1</a>`)
+  const inline = (s: string) => esc(s)
+    .replace(/\*\*([^*]+)\*\*/g, `<b style="color:${C.heading}">$1</b>`)
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, `<a href="$2" style="color:${C.link}">$1</a>`)
+  const cells = (l: string) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
+  const isNum = (c: string) => /^[\s€$%+\-–.,\d]+$/.test(c) && /\d/.test(c)
+  const lines = String(md || '').replace(/\r\n/g, '\n').split('\n')
+  let start = 0
+  while (start < lines.length && !lines[start].trim()) start++
+  if (/^#\s+/.test(lines[start] || '')) start++
   let html = ''
-  let inList = false
-  for (const raw of String(md || '').split('\n')) {
-    const l = raw.trimEnd()
+  let list: 'ul' | 'ol' | null = null
+  const close = () => { if (list) { html += `</${list}>`; list = null } }
+  for (let i = start; i < lines.length; i++) {
+    const l = lines[i].trimEnd()
     const h = /^(#{1,3})\s+(.*)$/.exec(l)
     if (h) {
-      if (inList) { html += '</ul>'; inList = false }
+      close()
       const size = h[1].length === 1 ? 20 : h[1].length === 2 ? 17 : 15
-      html += `<h${h[1].length + 1} style="margin:22px 0 8px;font-family:${FONT};font-size:${size}px;line-height:1.35;font-weight:700;color:${C.heading}">${inline(esc(h[2]))}</h${h[1].length + 1}>`
+      html += `<h${h[1].length + 1} style="margin:22px 0 8px;font-family:${FONT};font-size:${size}px;line-height:1.35;font-weight:700;color:${C.heading}">${inline(h[2])}</h${h[1].length + 1}>`
       continue
     }
-    if (/^\s*[-*]\s+/.test(l)) {
-      if (!inList) { html += `<ul style="margin:4px 0 14px;padding:0 0 0 20px;font-family:${FONT};font-size:15px;line-height:1.6;color:${C.text}">`; inList = true }
-      html += `<li style="margin:3px 0">${inline(esc(l.replace(/^\s*[-*]\s+/, '')))}</li>`
+    if (/^\s*\|.*\|\s*$/.test(l) && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1] || '')) {
+      close()
+      const head = cells(l)
+      const rows: string[][] = []
+      i += 2
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(cells(lines[i++]))
+      i--
+      const right = head.map((_, c) => rows.length > 0 && rows.every((r) => !r[c] || isNum(r[c])))
+      const td = (c: string, k: number, th: boolean) => `<td align="${right[k] ? 'right' : 'left'}" style="padding:7px 8px;border-bottom:1px solid ${th ? C.muted : C.border};font-family:${FONT};font-size:14px;line-height:1.45;color:${th ? C.heading : C.text};${th ? `font-weight:700;background-color:${C.soft};` : ''}">${inline(c)}</td>`
+      html += `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:6px 0 16px;border-collapse:collapse"><tr>${head.map((c, k) => td(c, k, true)).join('')}</tr>${rows.map((r) => `<tr>${head.map((_, k) => td(r[k] || '', k, false)).join('')}</tr>`).join('')}</table>`
       continue
     }
-    if (inList) { html += '</ul>'; inList = false }
+    const li = /^\s*([-*+]|\d{1,3}[.)])\s+(.*)$/.exec(l)
+    if (li) {
+      const kind = /\d/.test(li[1]) ? 'ol' : 'ul'
+      if (list !== kind) { close(); html += `<${kind} style="margin:4px 0 14px;padding:0 0 0 22px;font-family:${FONT};font-size:15px;line-height:1.6;color:${C.text}">`; list = kind }
+      html += `<li style="margin:3px 0">${inline(li[2])}</li>`
+      continue
+    }
+    close()
+    const q = /^\s*>\s?(.*)$/.exec(l)
+    if (q) { html += `<p style="margin:0 0 14px;padding:2px 0 2px 12px;border-left:3px solid ${C.border};font-family:${FONT};font-size:15px;line-height:1.6;color:${C.muted};font-style:italic">${inline(q[1])}</p>`; continue }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { html += `<hr style="border:0;border-top:1px solid ${C.border};margin:16px 0">`; continue }
     if (!l.trim()) continue
-    html += p(inline(esc(l)))
+    html += p(inline(l))
   }
-  if (inList) html += '</ul>'
+  close()
   return html
 }

@@ -50,6 +50,7 @@ export default function Settings({ client, reload }) {
     ...(client.crawl_rps !== undefined ? { crawl_rps: client.crawl_rps ?? 1 } : {}),
     report_recipients: (client.report_recipients || []).join(', '),
     report_auto_send: !!client.report_auto_send,
+    ...(client.report_brand !== undefined ? { report_brand: { logo_url: '', color: '', ...(client.report_brand || {}) } } : {}), // migration 0020
     telegram_bot_token: client.telegram_bot_token || '',
     whatsapp_phone_id: client.whatsapp_phone_id || '',
     whatsapp_token: client.whatsapp_token || '',
@@ -71,6 +72,10 @@ export default function Settings({ client, reload }) {
       domain: domain && !/^https?:\/\//i.test(domain) ? `https://${domain}` : domain,
       allowed_domains: f.allowed_domains.split('\n').map((s) => s.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean),
       report_recipients: f.report_recipients.split(',').map((s) => s.trim()).filter(Boolean),
+      ...(f.report_brand ? { report_brand: {
+        ...(f.report_brand.logo_url ? { logo_url: f.report_brand.logo_url } : {}),
+        ...(/^#[0-9a-f]{6}$/i.test(f.report_brand.color || '') ? { color: f.report_brand.color } : {}),
+      } } : {}),
       confidence_threshold: Number(f.confidence_threshold), temperature: Number(f.temperature), rate_limit_per_hour: Number(f.rate_limit_per_hour),
       ...(f.crawl_rps !== undefined ? { crawl_rps: Math.min(10, Math.max(0.1, Number(f.crawl_rps) || 1)) } : {}),
       widget: {
@@ -290,9 +295,55 @@ export default function Settings({ client, reload }) {
                 </select></div>
             </div>
             <div className="field"><label className="label">Destinatari (separati da virgola)</label><input className="input mono" placeholder="direzione@cliente.ch, marketing@cliente.ch" value={f.report_recipients} onChange={(e) => set('report_recipients', e.target.value)} /></div>
+            <ReportBrand client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast} />
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * Look of the report PDF and email (wa_clients.report_brand, migration 0020): the client's logo and main colour instead
+ * of the Sardesk mark and teal. Logo: PNG or JPG (what a PDF can embed), stored in the public avatars bucket.
+ */
+function ReportBrand({ client, brand, onChange, setToast }) {
+  const [uploading, setUploading] = useState(false)
+  if (!brand) return <div className="hint">Esegui la migrazione 0020 per usare il logo e il colore del cliente nei report PDF.</div>
+  const color = /^#[0-9a-f]{6}$/i.test(brand.color || '') ? brand.color : ''
+  const pick = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (!['image/png', 'image/jpeg'].includes(file.type)) return setToast('Per il PDF serve un logo PNG o JPG')
+    if (file.size > 2 * 1024 * 1024) return setToast('Logo troppo grande (max 2 MB)')
+    setUploading(true)
+    const path = `${client.id}/report-logo-${Date.now()}.${file.type === 'image/png' ? 'png' : 'jpg'}`
+    const { error } = await supabase.storage.from('wa-avatars').upload(path, file, { contentType: file.type, cacheControl: '31536000', upsert: false })
+    setUploading(false)
+    if (error) return setToast(`Caricamento non riuscito: ${error.message}`)
+    onChange({ ...brand, logo_url: supabase.storage.from('wa-avatars').getPublicUrl(path).data.publicUrl })
+    setToast('Logo caricato: ricorda di salvare')
+  }
+  return (
+    <div className="field" style={{ marginTop: 6 }}>
+      <label className="label">Aspetto del report PDF ed email</label>
+      <div className="row wrap" style={{ gap: 12, alignItems: 'center' }}>
+        <div style={{ width: 150, height: 52, border: '1px solid var(--border)', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fff', overflow: 'hidden' }}>
+          {brand.logo_url ? <img src={brand.logo_url} alt="Logo del cliente" style={{ maxWidth: 138, maxHeight: 42 }} /> : <span className="small" style={{ color: '#0B1020', fontWeight: 700 }}><span style={{ color: '#07766F' }}>▲</span> Sardesk</span>}
+        </div>
+        <label className="btn sm" style={{ cursor: 'pointer' }}>
+          {uploading ? 'Caricamento…' : brand.logo_url ? 'Cambia logo' : 'Carica logo'}
+          <input type="file" accept="image/png,image/jpeg" hidden onChange={pick} disabled={uploading} />
+        </label>
+        {brand.logo_url && <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, logo_url: '' })}>Togli logo</button>}
+        <label className="row small" style={{ gap: 6, alignItems: 'center' }}>
+          Colore principale
+          <input type="color" value={color || '#07766F'} onChange={(e) => onChange({ ...brand, color: e.target.value })} aria-label="Colore principale del report" style={{ width: 40, height: 28, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'none' }} />
+        </label>
+        {color && <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, color: '' })}>Colore Sardesk</button>}
+      </div>
+      <div className="hint">Senza logo e colore il report usa il marchio Sardesk. Logo PNG o JPG, meglio orizzontale su sfondo trasparente o bianco. Un colore molto chiaro viene usato solo per barre e filetti, mai per il testo, così il PDF resta leggibile in stampa.</div>
     </div>
   )
 }

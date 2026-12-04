@@ -68,6 +68,29 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   parte delle pagine fallisce finisce in errore, non "completato".
 - Pagine indicizzate: filtro per stato (OK, con errore, escluse, vuote) e "Riprova tutte quelle in errore".
 
+## Report in PDF (migrazione 0020)
+
+- **Un solo file**: la funzione `report-pdf` genera sul server un PDF A4 vero con pdf-lib
+  (`supabase/functions/_shared/report-pdf.ts`). Il testo è selezionabile e il font Geist è incorporato (licenza OFL,
+  in `_shared/fonts`), quindi accenti, €, virgolette e trattini sono identici ovunque. Le emoji vengono tolte. Lo
+  stesso file serve per l'anteprima, il download e l'allegato dell'email.
+- **Contenuto**:
+  - intestazione con logo (o marchio Sardesk), nome del cliente, periodo e data di generazione;
+  - "In numeri", con le cifre chiave e le conversazioni per canale come grafico a barre;
+  - il testo del report, con titoli, elenchi, tabelle (intestazione ripetuta a cambio pagina), citazioni e link
+    cliccabili;
+  - piè di pagina con "Pagina X di N".
+- **Marchio del cliente**: in *Impostazioni → Report periodici* si caricano il logo (PNG o JPG) e il colore principale
+  (`wa_clients.report_brand`). Un colore molto chiaro viene usato solo per barre e filetti, mai per il testo.
+- **Pagina Report**:
+  - "Anteprima", che mostra il PDF col testo che stai modificando, anche se non ancora salvato;
+  - "Scarica PDF";
+  - "Copia testo", che copia il testo semplice con elenchi e tabelle leggibili.
+- **Email**: `send-report` allega il PDF e usa lo stesso aspetto nel corpo (logo, colore, cifre chiave, tabelle). Se
+  manca `RESEND_API_KEY` il pulsante "Approva e invia" è disattivato e spiega il motivo (`send-report` con
+  `{ mode: 'status' }`). Senza `REPORT_FROM_EMAIL` avvisa che Resend consegna solo all'indirizzo del proprio account.
+- I dati e la logica dei report (`generate-report`) non cambiano.
+
 ## Messaggi vocali (migrazione 0019)
 
 La voce diventa testo; l'assistente risponde sempre per iscritto, con le stesse fonti e regole.
