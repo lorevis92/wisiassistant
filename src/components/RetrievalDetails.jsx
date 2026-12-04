@@ -71,6 +71,19 @@ export function Timings({ timings, client }) {
     </div>
   )
 }
+/** Where a page date comes from (crawler/dates.py) */
+const DATE_SRC = { jsonld: 'dati strutturati', meta: 'metadati', html: 'pagina', url: 'indirizzo', sitemap: 'sitemap', header: 'server' }
+/** A source's date as the assistant saw it (retrieval v4): declared by the site, or estimated from the text. */
+function SourceDate({ date, available }) {
+  if (!date) return available ? <span className="secondary"> · senza data</span> : null
+  if (date.estimated) return <span className="secondary" title="Il sito non dichiara date: è la data più significativa citata nel testo"> · data stimata dal testo: {date.estimated}</span>
+  const parts = [
+    date.published && `pubblicata ${date.published}${date.published_source ? ` (${DATE_SRC[date.published_source] || date.published_source})` : ''}`,
+    date.modified && date.modified !== date.published && `aggiornata ${date.modified}${date.modified_source ? ` (${DATE_SRC[date.modified_source] || date.modified_source})` : ''}`,
+  ].filter(Boolean)
+  return <span className="secondary" title="Data dichiarata dal sito"> · {parts.join(', ')}</span>
+}
+
 const linkOf = (h) => (h.url && !String(h.url).startsWith('wisi://') ? `${h.url}${h.anchor ? `#${h.anchor}` : ''}` : null)
 
 export default function RetrievalDetails({ retrieval, sources, clientTimings }) {
@@ -89,6 +102,13 @@ export default function RetrievalDetails({ retrieval, sources, clientTimings }) 
             <div className="why-meta">
               <span>Ricerca: <b>“{retrieval.search_query}”</b>{retrieval.search_query !== retrieval.question ? ' (riscritta dalla chat)' : ''}</span>
               <span>Miglior corrispondenza: <b>{pct(retrieval.best_similarity)}</b> (soglia {pct(retrieval.threshold)}) {retrieval.confident ? <span className="badge green">Pertinente</span> : <span className="badge yellow">Poco pertinente</span>}</span>
+              {retrieval.now && (
+                <span>
+                  Data di oggi usata: <b>{retrieval.now.label}</b> ({retrieval.now.timezone})
+                  {retrieval.time_sensitive ? ' · domanda legata al tempo: leggera precedenza ai contenuti più recenti' : ''}
+                  {retrieval.dates_available === false ? ' · date delle pagine non disponibili (migrazione 0018 da eseguire)' : ''}
+                </span>
+              )}
               <span>Ricerca {retrieval.mode === 'hybrid' ? 'ibrida (significato + parole chiave)' : 'solo semantica (migrazione 0009 da eseguire)'} · {Math.round((retrieval.context_chars || 0) / 100) / 10}k caratteri passati al modello</span>
             </div>
           ) : <div className="why-meta"><span>Risposta precedente all’aggiornamento: sono disponibili solo le pagine principali.</span></div>}
@@ -109,6 +129,7 @@ export default function RetrievalDetails({ retrieval, sources, clientTimings }) 
                     <span className="small" style={{ minWidth: 0 }}>
                       <b style={{ color: 'var(--heading)' }}>{h.title || (h.kind === 'document' ? 'Documento' : 'Pagina')}</b>
                       {h.heading_path ? <span className="secondary"> › {h.heading_path}</span> : null}
+                      {retrieval?.now && <SourceDate date={h.date} available={retrieval.dates_available !== false} />}
                       {link && <> · <a href={link} target="_blank" rel="noopener">apri</a></>}
                     </span>
                     <span className="row" style={{ gap: 6 }}>

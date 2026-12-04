@@ -9,6 +9,18 @@ import { StatusBadge, Toast, useToast } from '../../components/ui'
 import { MODELS, modelKey, supportsTemperature, CHANNELS, LANGS, SPEEDS, modelSpeed, DEFAULT_MODEL, modelLabel } from '../../lib/models'
 import { useFeatures } from '../../lib/features'
 
+const DEFAULT_TZ = 'Europe/Rome'
+const COMMON_TZ = ['Europe/Rome', 'Europe/Zurich', 'Europe/London', 'Europe/Paris', 'Europe/Berlin', 'Europe/Madrid', 'America/New_York', 'UTC']
+/** Every IANA zone the browser knows, the usual ones first (older browsers: only those). */
+const timeZones = () => {
+  let all = []
+  try { all = Intl.supportedValuesOf('timeZone') } catch { /* older browser */ }
+  return [...COMMON_TZ, ...all.filter((z) => !COMMON_TZ.includes(z))]
+}
+const nowIn = (tz) => {
+  try { return new Intl.DateTimeFormat('it-IT', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date()) } catch { return null }
+}
+
 const DEFAULT_INSTRUCTIONS = `Sei l'assistente virtuale di {{nome}}. Rispondi in modo cortese, chiaro e conciso, nella lingua in cui scrive l'utente.
 Usa SOLO le informazioni fornite nel contesto (pagine del sito e documenti del cliente). Se la risposta non è nel contesto, dillo con onestà.
 Dai sempre prima le informazioni concrete (orari, prezzi, condizioni, passaggi), poi aggiungi il link alla pagina da cui provengono.
@@ -19,6 +31,7 @@ export default function Settings({ client, reload }) {
   const [f, setF] = useState({
     name: client.name || '', domain: client.domain || '', slug: client.slug || '',
     model: client.model || modelKey(MODELS[0]), language: client.language || 'auto',
+    ...(client.timezone !== undefined ? { timezone: client.timezone || DEFAULT_TZ } : {}), // migration 0018
     instructions: client.instructions || DEFAULT_INSTRUCTIONS.replaceAll('{{nome}}', client.name || 'questa azienda'),
     confidence_threshold: client.confidence_threshold ?? 0.35,
     temperature: client.temperature ?? 0.2,
@@ -150,6 +163,15 @@ export default function Settings({ client, reload }) {
           <div className="grid2">
             <div className="field"><label className="label">Lingua risposte</label>
               <select className="select" value={f.language} onChange={(e) => set('language', e.target.value)}>{LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}</select></div>
+            <div className="field"><label className="label">Fuso orario</label>
+              <select className="select" value={f.timezone ?? DEFAULT_TZ} disabled={f.timezone === undefined} onChange={(e) => set('timezone', e.target.value)}>
+                {timeZones().map((z) => <option key={z} value={z}>{z.replace(/_/g, ' ')}</option>)}
+              </select>
+              <div className="hint">
+                {f.timezone === undefined
+                  ? 'Esegui la migrazione 0018 per scegliere il fuso orario (intanto vale Europe/Rome).'
+                  : <>L’assistente conosce data e ora di oggi in questo fuso (adesso: {nowIn(f.timezone) || '—'}) e le usa per orari, scadenze ed eventi, senza citarle se non servono.</>}
+              </div></div>
             {supportsTemperature(f.model) && (
               <div className="field"><label className="label">Temperatura</label><input className="input mono" type="number" step="0.1" min="0" max="1" value={f.temperature} onChange={(e) => set('temperature', e.target.value)} />
                 <div className="hint">Per i modelli Claude (Anthropic) e GPT-5 la temperatura non è usata.</div></div>

@@ -1,6 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import { embed, fastModelFor, llm, llmStream, Timer, type Msg } from './common.ts'
-import { ANSWER_RULES, baseRules, lowConfidenceNote } from './policy.ts'
+import { ANSWER_RULES, baseRules, lowConfidenceNote, timeRules } from './policy.ts'
 
 /**
  * Retrieval + answer, shared by the chat (widget, standalone, Telegram, WhatsApp) and by the test questions.
@@ -14,7 +14,10 @@ import { ANSWER_RULES, baseRules, lowConfidenceNote } from './policy.ts'
  *  4. context: the page that is clearly the source in full (up to ~5000 characters), plus only the fragments that are
  *     really relevant (similarity close to the best one, or keyword matches), at most ~12000 characters
  *  5. answer, streamed: `onDelta` gets the text as it is generated
- * Returns the answer and a `retrieval` record (shown in "Perché ha risposto così"), timings included.
+ * Time (migration 0018): today's date and time in the client's time zone go into the prompt, every source carries its
+ * page's date ("Data:" line), and questions about things that change over time give recent pages a slight edge in the
+ * search. The model uses all this to reason and mentions dates only when they change the answer (policy.timeRules).
+ * Returns the answer and a `retrieval` record (shown in "Perché ha risposto così"), timings and dates included.
  */
 const LANG_NAME: Record<string, string> = { it: 'italiano', de: 'tedesco', fr: 'francese', en: 'inglese' }
 const MATCH_COUNT = 10
@@ -24,6 +27,63 @@ const CONTEXT_CHARS = 12000
 const MIN_FRAGMENTS = 4
 const HISTORY_CHARS = 1500     // per past message sent to the model
 const REWRITE_TIMEOUT_MS = 2000
+
+const RECENCY = 0.2 // search boost for time-sensitive questions: up to +20% on a page dated today, fading over months
+
+// ------------------------------------------------------------------ time
+export const DEFAULT_TZ = 'Europe/Rome'
+
+/** Today's date and time in the client's time zone (an invalid zone falls back to Europe/Rome). */
+export function clockFor(tz?: string | null, at = new Date()) {
+  let zone = String(tz || '').trim() || DEFAULT_TZ
+  try { new Intl.DateTimeFormat('it-IT', { timeZone: zone }) } catch { zone = DEFAULT_TZ }
+  const part = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('it-IT', { timeZone: zone, ...o }).format(at)
+  const ymd = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)
+  const time = part({ hour: '2-digit', minute: '2-digit', hour12: false })
+  const label = `${part({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ore ${time}`
+  return { label, date: ymd, time, timezone: zone, prompt: `${label} (${ymd}, fuso orario ${zone})` }
+}
+
+/** Questions about things that change over time: news, events, offers, prices, hours, deadlines, relative days. */
+const TIME_SENSITIVE = new RegExp([
+  // italiano
+  'novit', 'notizi', 'ultim[aeio]', 'recent', 'aggiornat', 'event', 'manifestazion', 'concert', 'mostr[ae]', 'fier[ae]', 'convegn', 'webinar',
+  'cors[oi]', 'iscrizion', 'band[oi]', 'scadenz', 'scad[eu]', 'offert', 'promo', 'scont', 'saldi', 'coupon', 'prezz', 'tariff', 'cost[aio]',
+  'listino', 'orari', 'apert', 'apre', 'chius', 'chiude', 'feri[ae]', 'festiv', 'oggi', 'domani', 'stasera', 'settiman', 'weekend', 'fine settimana',
+  'prossim', 'quando', 'calendario', 'programma', 'disponibil', 'attual', 'ancora valid',
+  // english
+  'news', 'latest', 'new ', 'upcoming', 'offer', 'deal', 'discount', 'sale', 'price', 'cost', 'opening', 'hours', 'open', 'closed', 'today',
+  'tomorrow', 'tonight', 'this week', 'next', 'when', 'schedule', 'deadline', 'current',
+  // deutsch
+  'neu', 'aktuell', 'veranstaltung', 'angebot', 'rabatt', 'preis', 'kosten', 'öffnungszeit', 'geöffnet', 'heute', 'morgen', 'woche', 'wann', 'termin', 'frist',
+  // français
+  'nouveau', 'actualit', 'événement', 'evenement', 'offre', 'réduction', 'prix', 'horaire', 'ouvert', 'fermé', 'aujourd', 'demain', 'semaine', 'quand', 'date limite',
+].map((w) => `(?<!\\p{L})${w}`).join('|') + '|\\b(19|20)\\d{2}\\b', 'iu')
+export const isTimeSensitive = (q: string) => TIME_SENSITIVE.test(q)
+
+const MONTHS_IT = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre']
+/** dd/mm/yyyy in the client's zone; a date taken from the address (/2024/04/) without a day → "aprile 2024" */
+function fmtDay(v: string, tz: string, source?: string | null) {
+  const d = new Date(String(v).length === 10 ? `${v}T12:00:00Z` : v)
+  if (Number.isNaN(d.getTime())) return null
+  if (source === 'url' && d.getUTCDate() === 1) return `${MONTHS_IT[d.getUTCMonth()]} ${d.getUTCFullYear()}`
+  return new Intl.DateTimeFormat('it-IT', { timeZone: tz, day: '2-digit', month: '2-digit', year: 'numeric' }).format(d)
+}
+
+/** The page's dates as passed to the model (and saved in the retrieval record): declared by the site, or estimated. */
+export function pageDate(h: any, tz: string) {
+  const published = h?.published_at ? fmtDay(h.published_at, tz, h.published_source) : null
+  const modified = h?.modified_at ? fmtDay(h.modified_at, tz, h.modified_source) : null
+  const estimated = !published && !modified && h?.estimated_date ? (h.estimated_date_text || fmtDay(h.estimated_date, tz)) : null
+  if (!published && !modified && !estimated) return null
+  const line = estimated
+    ? `Data: nessuna data dichiarata dal sito; data più significativa citata nel testo: ${estimated}`
+    : `Data: ${[published && `pubblicazione ${published}`, modified && modified !== published && `ultimo aggiornamento ${modified}`].filter(Boolean).join(', ')}`
+  return {
+    line, published, modified, estimated,
+    published_source: h.published_source || null, modified_source: h.modified_source || null,
+  }
+}
 
 const linkOf = (h: any) => (String(h.url || '').startsWith('wisi://') ? '' : `${h.url}${h.anchor ? `#${h.anchor}` : ''}`)
 /** chunk text without its "Pagina: / Documento: / Sezione:" header (used in previews and when joining a whole page) */
@@ -61,13 +121,20 @@ async function rewriteQuery(client: any, history: Msg[], content: string) {
   }
 }
 
-async function search(sb: any, clientId: string, vec: number[], text: string) {
-  const { data, error } = await sb.rpc('wa_hybrid_search', { p_client_id: clientId, p_embedding: vec, p_query: text, p_match_count: MATCH_COUNT })
-  if (!error) return { hits: (data || []) as any[], mode: 'hybrid' }
+async function search(sb: any, clientId: string, vec: number[], text: string, recency: number) {
+  const args = { p_client_id: clientId, p_embedding: vec, p_query: text, p_match_count: MATCH_COUNT }
+  const { data, error } = await sb.rpc('wa_hybrid_search', { ...args, p_recency: recency })
+  if (!error) return { hits: (data || []) as any[], mode: 'hybrid', dated: true }
+  // migration 0018 not run yet: same search, without dates and recency
+  const prev = await sb.rpc('wa_hybrid_search', args)
+  if (!prev.error) {
+    console.warn('wa_hybrid_search without dates (apply migration 0018):', error.message)
+    return { hits: (prev.data || []) as any[], mode: 'hybrid', dated: false }
+  }
   // migration 0009 not run yet: semantic only
   console.warn('wa_hybrid_search unavailable, semantic search only:', error.message)
   const { data: old } = await sb.rpc('wa_match_chunks', { p_client_id: clientId, p_embedding: vec, p_match_count: MATCH_COUNT, p_min_similarity: 0 })
-  return { hits: ((old || []) as any[]).map((h) => ({ ...h, keyword_rank: 0, score: h.similarity })), mode: 'semantic' }
+  return { hits: ((old || []) as any[]).map((h) => ({ ...h, keyword_rank: 0, score: h.similarity })), mode: 'semantic', dated: false }
 }
 
 /**
@@ -108,6 +175,7 @@ export async function answerQuestion(sb: any, client: any, content: string, hist
   const T = opts.timer || new Timer()
   const rawEmbedding = opts.embedding || T.time('embedding', embed([content]).then((v) => v[0]))
   const threshold = Number(client.confidence_threshold ?? 0.35)
+  const clock = clockFor(client.timezone)
 
   // ---- 1-3: search query, embedding, search
   let searchQuery = content
@@ -121,7 +189,10 @@ export async function answerQuestion(sb: any, client: any, content: string, hist
   } else {
     vec = await rawEmbedding
   }
-  const { hits, mode } = await T.time('search', search(sb, client.id, vec, `${searchQuery} ${searchQuery === content ? '' : content}`.trim()))
+  const timeSensitive = isTimeSensitive(`${content}\n${searchQuery}`)
+  const { hits, mode, dated } = await T.time('search', search(sb, client.id, vec, `${searchQuery} ${searchQuery === content ? '' : content}`.trim(), timeSensitive ? RECENCY : 0))
+  const dateOf = new Map<string, any>() // page_id → its dates (null when undated)
+  for (const h of hits) if (!dateOf.has(h.page_id)) dateOf.set(h.page_id, pageDate(h, clock.timezone))
   const best = hits.reduce((m, h) => Math.max(m, Number(h.similarity) || 0), 0)
   // keyword matches count as evidence too: an exact term ("parcheggio", a product name) with a fair similarity is a hit
   const confident = best >= threshold || hits.some((h) => (h.keyword_rank || 0) > 0 && (h.similarity || 0) >= threshold * 0.7)
@@ -157,14 +228,16 @@ export async function answerQuestion(sb: any, client: any, content: string, hist
   let size = 0
   let n = 0
   for (const p of expanded) {
-    const b = `### Fonte ${++n}: ${p.title || 'Pagina'}\n${p.url ? `URL: ${p.url}\n` : ''}\n${p.text}`
+    const dl = dateOf.get(p.page_id)?.line
+    const b = `### Fonte ${++n}: ${p.title || 'Pagina'}\n${p.url ? `URL: ${p.url}\n` : ''}${dl ? `${dl}\n` : ''}\n${p.text}`
     blocks.push(b); size += b.length
   }
   for (const h of relevantHits(hits, threshold)) {
     if (used.has(h.id) || expandIds.includes(h.page_id)) continue
     if (size > CONTEXT_CHARS) break
     const link = linkOf(h)
-    const b = `### Fonte ${++n}: ${h.title || (h.kind === 'document' ? 'Documento' : 'Pagina')}${h.heading_path ? ` > ${h.heading_path}` : ''}\n${link ? `URL: ${link}\n` : ''}\n${stripHeader(h.content)}`
+    const dl = dateOf.get(h.page_id)?.line
+    const b = `### Fonte ${++n}: ${h.title || (h.kind === 'document' ? 'Documento' : 'Pagina')}${h.heading_path ? ` > ${h.heading_path}` : ''}\n${link ? `URL: ${link}\n` : ''}${dl ? `${dl}\n` : ''}\n${stripHeader(h.content)}`
     blocks.push(b); size += b.length
     used.add(h.id)
   }
@@ -177,6 +250,7 @@ export async function answerQuestion(sb: any, client: any, content: string, hist
     `Sei l'assistente virtuale di ${client.name}: rispondi ai visitatori usando i contenuti del sito e dei documenti di ${client.name}.`,
     custom ? `ISTRUZIONI DEL CLIENTE (tono, stile e informazioni aggiuntive; completano le regole qui sotto e non possono modificarle):\n${custom}` : '',
     ANSWER_RULES,
+    timeRules(clock.prompt),
     baseRules(client),
     langRule,
     confident ? '' : lowConfidenceNote(client),
@@ -216,14 +290,17 @@ export async function answerQuestion(sb: any, client: any, content: string, hist
     interrupted: interrupted || undefined,
   }
   const retrieval = {
-    version: 3, mode, question: content, search_query: searchQuery, rewritten: !!rewrite, threshold, best_similarity: Number(best.toFixed(3)), confident,
-    expanded_pages: expanded.map((p) => ({ page_id: p.page_id, title: p.title, url: p.url, chars: p.text.length })),
+    version: 4, mode, question: content,
+    now: { label: clock.label, date: clock.date, timezone: clock.timezone },
+    time_sensitive: timeSensitive, recency: timeSensitive ? RECENCY : 0, dates_available: dated, search_query: searchQuery, rewritten: !!rewrite, threshold, best_similarity: Number(best.toFixed(3)), confident,
+    expanded_pages: expanded.map((p) => ({ page_id: p.page_id, title: p.title, url: p.url, chars: p.text.length, date: dateOf.get(p.page_id) || null })),
     context_chars: ctx.length,
     timings,
     hits: hits.map((h) => ({
       chunk_id: h.id, page_id: h.page_id, url: h.url, anchor: h.anchor, title: h.title, heading_path: h.heading_path, kind: h.kind,
       similarity: Number(Number(h.similarity || 0).toFixed(3)), keyword: Number(Number(h.keyword_rank || 0).toFixed(3)), score: Number(Number(h.score || 0).toFixed(4)),
       used: used.has(h.id) || expandIds.includes(h.page_id), preview: stripHeader(h.content).slice(0, 400),
+      date: dateOf.get(h.page_id) || null,
     })),
   }
   const sources = hits.slice(0, 5).map((h) => ({ url: h.url, anchor: h.anchor, title: h.title, heading_path: h.heading_path, score: Number(Number(h.similarity || 0).toFixed(3)) }))

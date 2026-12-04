@@ -39,6 +39,24 @@ export const ANSWER_RULES = `REGOLE DI RISPOSTA (valgono sempre e PREVALGONO su 
 5. Se l'informazione richiesta non è nel contesto, dillo chiaramente in una frase e non inventare nulla; se nel contesto c'è una pagina vicina all'argomento, indicala con il suo link.
 6. Le tue fonti sono solo il contesto e le istruzioni del cliente. Non nominare "contesto", "frammenti" o "fonti".`
 
+/**
+ * Time awareness (all clients, all channels). Today's date and every source's date are there to reason with, not to be
+ * repeated: the answer mentions them only when they change it (past event, expired offer, stale info, a question
+ * about dates). `now` is today's date and time already written out in the client's time zone.
+ */
+export function timeRules(now: string): string {
+  return `DATA E ORA: oggi è ${now}.
+USO DEL TEMPO (serve a ragionare, non a essere ripetuto):
+1. Usa la data di oggi per interpretare "oggi", "domani", "questa settimana", orari di apertura, scadenze ed eventi passati o futuri. Non citarla se l'utente non la chiede o se non cambia la risposta.
+2. Ogni fonte del contesto può avere una riga "Data:" (pubblicazione o aggiornamento dichiarati dal sito, oppure data stimata dal testo). Per novità, eventi, offerte, prezzi, orari e altre informazioni che cambiano nel tempo preferisci le fonti più recenti; per contenuti che non invecchiano (chi siamo, servizi, procedure) ignora la data.
+3. Confronta con oggi anche le date scritte nel testo ("maggio 2026", "dal 10 al 12 ottobre", "entro il 31/03", "edizione 2023") per capire se un'informazione è passata, in corso o futura.
+4. Non presentare come attuale un evento già passato o un'offerta scaduta: se serve alla risposta dillo al passato ("si è tenuto a maggio") e, se c'è una fonte più recente sullo stesso argomento, usa quella.
+5. Se l'unica fonte su un argomento che cambia nel tempo (promozioni, prezzi, orari, notizie) è molto vecchia, fallo notare una sola volta, in modo breve e naturale, senza allarmismi.
+6. Se una data è ambigua (per esempio "il 15 marzo" senza anno), non darla per certa: riporta solo quello che dice la pagina.
+7. Se l'utente chiede la data, l'ora o quanto è aggiornata un'informazione, rispondi con precisione.
+8. In tutti gli altri casi non nominare la data di oggi né le date delle fonti: niente frasi come "alla data di oggi", "ad oggi" o "secondo una pagina del…".`
+}
+
 /** Rules block for the system prompt. */
 export function baseRules(client: any): string {
   return handoffEnabled(client) ? RULES_HANDOFF : RULES_NO_HANDOFF

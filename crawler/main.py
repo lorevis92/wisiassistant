@@ -42,6 +42,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from chunking import CHUNKER_VERSION, chunk_markdown, slugify
+from dates import page_dates
 
 logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(asctime)s %(levelname)s [crawler] %(message)s", force=True)
 log = logging.getLogger("crawler")
@@ -477,9 +478,10 @@ def _local(tag: Any) -> str:
     return str(tag).rsplit("}", 1)[-1].lower()
 
 
-def parse_sitemap(url: str, r: httpx.Response) -> tuple[list[str], list[str]] | None:
+def parse_sitemap(url: str, r: httpx.Response, lastmods: dict[str, str] | None = None) -> tuple[list[str], list[str]] | None:
     """(child sitemaps, page URLs) of an XML sitemap / sitemap index (also .gz, any namespace) or of an HTML sitemap
-    page; None when the answer is not a sitemap."""
+    page; None when the answer is not a sitemap. `lastmods` (optional) receives each page's <lastmod>, by raw URL."""
+    lastmods = {} if lastmods is None else lastmods
     body = r.content or b""
     if url.lower().endswith(".gz") or body[:2] == b"\x1f\x8b":
         try:
@@ -500,6 +502,9 @@ def parse_sitemap(url: str, r: httpx.Response) -> tuple[list[str], list[str]] | 
                 loc = next((c.text.strip() for c in el if _local(c.tag) == "loc" and c.text and c.text.strip()), None)
                 if loc:
                     (subs if kind == "sitemap" else pages).append(loc)
+                    lastmod = next((c.text.strip() for c in el if _local(c.tag) == "lastmod" and c.text and c.text.strip()), None)
+                    if kind == "url" and lastmod:
+                        lastmods[loc] = lastmod
         return subs, pages
     if "html" in ctype or b"<html" in head or b"<!doctype html" in head:
         try:
@@ -541,15 +546,54 @@ async def read_sitemap(url: str, root: str, c: httpx.AsyncClient, throttle: "Thr
         return None
     if r.status_code != 200:
         return None
-    parsed = parse_sitemap(url, r)
+    raw_lastmods: dict[str, str] = {}
+    parsed = parse_sitemap(url, r, raw_lastmods)
     if not parsed:
         return None
     subs, pages = parsed
+    remember_lastmods(raw_lastmods, url, root)
     subs = [s for s in subs if s.startswith("http") and same_site(s, root)]
     paths = [urlparse(p).path for p in pages]
     slash = sum(1 if x.endswith("/") else -1 for x in paths if x not in ("", "/") and "." not in x.rsplit("/", 1)[-1])
     pages = [n for p in pages if (n := normalize(p, url, site=root)) and same_site(n, root)]
     return subs, pages, slash
+
+
+# <lastmod> of every page seen in a sitemap (mapping, re-crawl seeds, job start), by normalized URL: one of the page
+# dates (dates.py). In memory only, bounded.
+SITEMAP_LASTMOD: dict[str, str] = {}
+_LASTMOD_READ: dict[str, float] = {}  # host → when its sitemaps were last read for dates
+
+
+def remember_lastmods(raw: dict[str, str], base: str, root: str) -> None:
+    if len(SITEMAP_LASTMOD) > 200_000:
+        SITEMAP_LASTMOD.clear()
+    for loc, lm in raw.items():
+        if (n := normalize(loc, base, site=root)):
+            SITEMAP_LASTMOD[n] = lm
+    if raw:
+        _LASTMOD_READ[urlparse(root).netloc.lower()] = time.monotonic()
+
+
+def sitemap_lastmod(*urls: str) -> str | None:
+    for u in urls:
+        if u and (lm := SITEMAP_LASTMOD.get(u) or SITEMAP_LASTMOD.get(u.rstrip("/")) or SITEMAP_LASTMOD.get(u.rstrip("/") + "/")):
+            return lm
+    return None
+
+
+async def ensure_sitemap_lastmods(site: str | None) -> None:
+    """Before a crawl job: the site's sitemaps, read once an hour at most, for the pages' <lastmod> dates. Best effort."""
+    if not site:
+        return
+    host = urlparse(site if site.startswith("http") else f"https://{site}").netloc.lower()
+    if host and time.monotonic() - _LASTMOD_READ.get(host, -1e9) < 3600:
+        return
+    try:
+        await asyncio.wait_for(sitemap_seeds(site), timeout=40)
+    except Exception as e:  # noqa: BLE001
+        log.info("sitemap lastmod read failed site=%s: %s", site, e)
+    _LASTMOD_READ.setdefault(host, time.monotonic())
 
 
 async def fetch_sitemap_urls(root: str, c: httpx.AsyncClient) -> set[str]:
@@ -1184,6 +1228,7 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
     await patch_job(job_id, start)
     await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": "crawling"})
     existing = await load_existing(cid)
+    await ensure_sitemap_lastmods(root or client.get("domain"))
     if not plan.get("indexed_before"):
         plan["indexed_before"] = sum(1 for r in existing.values() if r.get("status") == "ok")
     sem = asyncio.Semaphore(CONCURRENCY)
@@ -1382,7 +1427,9 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                 counts["empty"] += 1
                 st["done"] += 1
                 return
-            outcome = await index_page(cid, page_url, title, md, lambda: extract_anchor_map(res.html or ""), target)
+            dates = page_dates(res.html or "", page_url, md, headers=getattr(res, "response_headers", None) or None,
+                               sitemap_lastmod=sitemap_lastmod(page_url, u, final_url))
+            outcome = await index_page(cid, page_url, title, md, lambda: extract_anchor_map(res.html or ""), target, dates)
             counts[outcome] += 1
             if target and target.get("status") == "gone" and outcome != "empty":
                 # it had disappeared and is back: re-enable it (only pages the crawler itself disabled)
@@ -1866,7 +1913,8 @@ async def http_fallback(url: str):
         md = markdown_from_html(r.text, str(r.url))
         title_tag = BeautifulSoup(r.text[:20000], "html.parser").title
         return SimpleNamespace(success=True, status_code=200, html=r.text, markdown=md, redirected_url=str(r.url),
-                               metadata={"title": title_tag.get_text(strip=True) if title_tag else ""}, via_http=True)
+                               metadata={"title": title_tag.get_text(strip=True) if title_tag else ""}, via_http=True,
+                               response_headers=dict(r.headers))
     except Exception as e:  # noqa: BLE001
         log.info("HTTP fallback failed url=%s: %s", url, e)
         return None
@@ -1915,7 +1963,8 @@ EXPAND_JS = """
 """
 
 
-PAGE_EXT_FIELDS = {"last_error", "last_failed_at"}  # migration 0010
+DATE_FIELDS = {"published_at", "published_source", "modified_at", "modified_source", "estimated_date", "estimated_date_text"}  # migration 0018
+PAGE_EXT_FIELDS = {"last_error", "last_failed_at"} | DATE_FIELDS  # migrations 0010, 0018
 
 
 async def upsert_page(cid: str, url: str, fields: dict) -> dict:
@@ -1927,7 +1976,7 @@ async def upsert_page(cid: str, url: str, fields: dict) -> dict:
         base = {k: v for k, v in fields.items() if k not in PAGE_EXT_FIELDS}
         if base == fields or ("column" not in str(e).lower() and "PGRST204" not in str(e)):
             raise
-        log.warning("wa_pages: last_error / last_failed_at missing (apply migration 0010_crawl_robustness.sql)")
+        log.warning("wa_pages: extended columns missing (apply migrations 0010 and 0018): %s", str(e)[:200])
         if "last_error" in fields and "error" not in base and "status" not in base:
             base["error"] = f"Ultimo tentativo fallito: {fields['last_error']}"[:300]
         rows = await sb("POST", "wa_pages", params={"on_conflict": "client_id,url"}, json={"client_id": cid, "url": url, "kind": "page", **base}, prefer="resolution=merge-duplicates,return=representation")
@@ -1940,9 +1989,11 @@ async def mark_empty(cid: str, url: str, title: str, words: int, reason: str | N
     await sb("DELETE", "wa_chunks", params={"page_id": f"eq.{page['id']}"})
 
 
-async def index_page(cid: str, url: str, title: str, md: str, anchors, prev: dict | None) -> str:
+async def index_page(cid: str, url: str, title: str, md: str, anchors, prev: dict | None, dates: dict | None = None) -> str:
     """Returns the outcome: new | updated | unchanged | empty. `prev` = the page's current row (or None), `anchors` =
-    callable returning the heading → id map (only parsed when the page has to be re-chunked)."""
+    callable returning the heading → id map (only parsed when the page has to be re-chunked), `dates` = the page's
+    dates (dates.page_dates), written even when the text is unchanged (no re-embedding needed to date old pages)."""
+    dates = dates or {}
     text = (md or "").strip()
     words = len(text.split())
     if words < 20:
@@ -1952,7 +2003,7 @@ async def index_page(cid: str, url: str, title: str, md: str, anchors, prev: dic
     h = hashlib.sha256(f"{EXTRACT_VERSION}:{CHUNKER_VERSION}:{text}".encode()).hexdigest()[:32]
     if prev and prev.get("content_hash") == h:
         # unchanged: no chunking, no embeddings, no chunk writes; only the verification date moves
-        fields: dict = {"last_crawled_at": now()}
+        fields: dict = {"last_crawled_at": now(), **dates}
         if prev.get("status") != "ok" or prev.get("error") or prev.get("last_error"):
             fields.update(status="ok", error=None, last_error=None)
         await sb_patch_tolerant("wa_pages", prev["id"], fields, PAGE_EXT_FIELDS)
@@ -1973,7 +2024,7 @@ async def index_page(cid: str, url: str, title: str, md: str, anchors, prev: dic
     await sb("DELETE", "wa_chunks", params={"page_id": f"eq.{page_id}"})
     for i in range(0, len(rows), 50):
         await sb("POST", "wa_chunks", json=rows[i : i + 50])
-    await upsert_page(cid, url, {"title": title, "status": "ok", "chunk_count": len(rows), "word_count": words, "content_hash": h, "error": None, "last_error": None, "last_crawled_at": now()})
+    await upsert_page(cid, url, {"title": title, "status": "ok", "chunk_count": len(rows), "word_count": words, "content_hash": h, "error": None, "last_error": None, "last_crawled_at": now(), **dates})
     return "updated" if prev and prev.get("content_hash") else "new"
 
 

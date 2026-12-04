@@ -68,6 +68,29 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   parte delle pagine fallisce finisce in errore, non "completato".
 - Pagine indicizzate: filtro per stato (OK, con errore, escluse, vuote) e "Riprova tutte quelle in errore".
 
+## L'assistente conosce il tempo (migrazione 0018)
+
+Le informazioni sul tempo servono all'assistente per scegliere le fonti e ragionare, non per essere ripetute: date e
+orari compaiono nella risposta solo quando la cambiano (evento passato, offerta scaduta, informazione vecchia su un tema
+che cambia, domanda sulla data).
+
+- **Data e ora di oggi** nel prompt di ogni risposta, con il giorno della settimana, nel fuso del cliente
+  (*Impostazioni → Fuso orario*, `wa_clients.timezone`, default `Europe/Rome`). Regole in `_shared/policy.ts`
+  (`timeRules`).
+- **Date delle pagine** salvate dal crawler (`crawler/dates.py`) in `wa_pages`: pubblicazione e ultima modifica
+  dichiarate dal sito (JSON-LD `datePublished`/`dateModified`, metadati `article:published_time`/`modified_time` e
+  simili, `<time>` di WordPress, data nell'indirizzo `/2024/04/`, `lastmod` della sitemap, intestazione `Last-Modified`
+  se non è solo "adesso"), ciascuna con la sua origine. Se il sito non dichiara nulla, la data più significativa citata
+  nel testo viene salvata a parte come **data stimata** (`estimated_date`, con il testo originale). Le date si
+  aggiornano a ogni crawl anche per le pagine invariate, senza ricalcolare gli embedding.
+- **Ogni fonte arriva al modello con la sua riga "Data:"**. Il modello preferisce le fonti recenti per novità, eventi,
+  offerte, prezzi e orari, ignora la data per i contenuti che non invecchiano, confronta con oggi anche le date scritte
+  nel testo e non dà per certe le date ambigue.
+- **Ricerca**: per le domande sensibili al tempo (`isTimeSensitive` in `_shared/answer.ts`) `wa_hybrid_search` dà un
+  leggero vantaggio ai frammenti recenti (fino a +20% sul punteggio, che si attenua in qualche mese); i vecchi restano.
+- **Trasparenza**: solo in *Perché ha risposto così* si vedono la data di oggi usata, se la domanda è stata considerata
+  legata al tempo e la data di ogni fonte (dichiarata, con l'origine, o stimata).
+
 ## Mapping veloce e trasparente (migrazione 0017)
 
 - **Prima le sitemap**: robots.txt, `sitemap.xml`, indici, `.gz` e sitemap HTML (`sitemap.html`, `page-sitemap.html`,
