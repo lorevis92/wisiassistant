@@ -40,6 +40,8 @@ Deno.serve(async (req) => {
   let body: any
   try { body = await T.time('request', req.json()) } catch { return err('JSON non valido') }
   const sb = admin()
+  // the visitor's country only from the platform's request headers, never from the body
+  if (body && typeof body === 'object') { delete body.country; delete body.country_source; Object.assign(body, countryFromHeaders(req)) }
 
   try {
     switch (body.mode) {
@@ -77,6 +79,15 @@ Deno.serve(async (req) => {
 })
 
 // ------------------------------------------------------------------ helpers
+/** Country of the request when the hosting platform adds it (Cloudflare, Vercel, CloudFront…); nothing otherwise. */
+function countryFromHeaders(req: Request): { country?: string; country_source?: string } {
+  for (const h of ['cf-ipcountry', 'x-vercel-ip-country', 'cloudfront-viewer-country', 'x-country-code', 'x-geo-country']) {
+    const v = (req.headers.get(h) || '').trim().toUpperCase()
+    if (/^[A-Z]{2}$/.test(v) && v !== 'XX' && v !== 'T1') return { country: v, country_source: 'ip' }
+  }
+  return {}
+}
+
 // Client configuration cache (per isolate): config, every message and poll read the same row. Changes made in the
 // panel (model, instructions, pause…) apply within CLIENT_TTL_MS.
 const CLIENT_TTL_MS = 30_000

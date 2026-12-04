@@ -58,12 +58,16 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
   let conv: any = found
   const isNew = !conv
   if (!conv) {
-    const { data } = await sb.from('wa_conversations').insert({
+    const row: any = {
       client_id: client.id, channel: b.channel || 'web', external_id: b.external_id || null, visitor_id: b.visitor_id || null,
       visitor_label: b.visitor_label || null, page_url: b.page_url || null,
       lead_name: lead?.name || null, lead_email: lead?.email || null, lead_phone: lead?.phone || null,
-    }).select().single()
-    conv = data
+    }
+    // visitor's country when known (request headers, WhatsApp prefix): report statistics only (migration 0021)
+    const geo = b.country && /^[A-Z]{2}$/.test(b.country) ? { country: b.country, country_source: b.country_source || null } : {}
+    let ins = await sb.from('wa_conversations').insert({ ...row, ...geo }).select().single()
+    if (ins.error && geo.country) ins = await sb.from('wa_conversations').insert(row).select().single() // 0021 not run yet
+    conv = ins.data
     if (lead?.email || lead?.phone) await sb.from('wa_leads').insert({ client_id: client.id, conversation_id: conv.id, name: lead.name, email: lead.email, phone: lead.phone, channel: b.channel || 'web' })
   } else if (lead?.email && !conv.lead_email) {
     await sb.from('wa_conversations').update({ lead_name: lead.name, lead_email: lead.email, lead_phone: lead.phone || null }).eq('id', conv.id)

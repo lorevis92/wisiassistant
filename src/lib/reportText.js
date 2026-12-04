@@ -18,3 +18,18 @@ export function reportPlainText(md, { title, period } = {}) {
     .trim()
   return [title, period].filter(Boolean).concat(['', body]).join('\n').trim()
 }
+
+const SECTION_TITLES = { intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni', quality: 'Qualità e lacune', conclusions: 'Conclusioni e priorità' }
+
+/** Markdown of a sectioned report (same as contentToMarkdown in supabase/functions/_shared/report-data.ts). */
+export function contentToMarkdown(content) {
+  const t = content?.text || {}
+  const out = []
+  if (t.intro) out.push(`## ${SECTION_TITLES.intro}\n\n${t.intro}`)
+  if (t.numbers) out.push(`## ${SECTION_TITLES.numbers}\n\n${t.numbers}`)
+  const th = content?.themes?.categories || []
+  if (th.length || t.themes) out.push(`## ${SECTION_TITLES.themes}\n\n${t.themes || ''}\n\n${th.map((c) => `- **${c.name}** (${String(c.pct).replace('.', ',')}%): ${c.description}`).join('\n')}`.trim())
+  if (t.quality) out.push(`## ${SECTION_TITLES.quality}\n\n${t.quality}`)
+  if (t.conclusions) out.push(`## ${SECTION_TITLES.conclusions}\n\n${t.conclusions}`)
+  return out.join('\n\n')
+}

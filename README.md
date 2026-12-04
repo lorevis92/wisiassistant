@@ -68,6 +68,41 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   parte delle pagine fallisce finisce in errore, non "completato".
 - Pagine indicizzate: filtro per stato (OK, con errore, escluse, vuote) e "Riprova tutte quelle in errore".
 
+## Report a sezioni, stile presentazione (migrazione 0021, fase 1)
+
+- **Periodi sul calendario**: mensile, trimestrale, semestrale, annuale o personalizzato, scelti con un clic in *Genera
+  report* (es. "Trimestre luglio–settembre 2026"). La generazione automatica a fine periodo si imposta in *Impostazioni
+  → Report periodici*: crea una bozza da approvare, e la invia subito solo con "Invio automatico". Restano anche le
+  cadenze settimanale e quindicinale. Il codice dei periodi è in `_shared/periods.ts`, con la copia `src/lib/periods.js`.
+- **Dati** (`_shared/report-data.ts`), tutti contati dal periodo:
+  - conversazioni, messaggi e media per conversazione;
+  - feedback, canali e vocali;
+  - paesi (`wa_conversations.country`, dalle intestazioni della richiesta o dal prefisso WhatsApp: senza dati la
+    tabella non compare);
+  - andamento per giorno, settimana o mese;
+  - confronto col periodo precedente, quando ci sono dati;
+  - temi: il modello li nomina e classifica le conversazioni, le percentuali sono contate (su un campione di 250, se
+    sono di più);
+  - qualità: risposte con link a una fonte, rimandi agli uffici riconosciuti dal testo, pagine più citate.
+  
+  I testi (introduzione, commenti, qualità e lacune, conclusioni) sono scritti dal modello solo su questi dati, senza
+  numeri inventati né benefici non calcolabili. Si modificano prima dell'approvazione.
+- **PDF** (`_shared/report-pdf-v2.ts`):
+  - copertina con titolo, periodo, loghi e immagine di sfondo facoltativa;
+  - indice con i numeri di pagina;
+  - una sezione per pagina in formato 16:9 o 4:3, oppure A4 verticale compatto;
+  - grafici a barre e a colonne;
+  - piè di pagina con loghi e numero di pagina.
+  
+  Sezioni attivabili e riordinabili per cliente (`wa_clients.report_settings`). I report precedenti si aprono come
+  prima.
+- **Loghi**: per cliente più loghi (cliente, gestore, altro), ognuno in copertina e/o nel piè di pagina, più colore e
+  immagine di copertina (`wa_clients.report_brand`). Per organizzazione, in *Team → Gestore del servizio nei report*,
+  nome, logo, sito ed email di chi gestisce il servizio (`wa_organizations.report_brand`), usati di default per tutti
+  i clienti. Il logo del gestore va in `wa-avatars/org/<org_id>/`, scrivibile solo dagli admin dell'organizzazione.
+- **Fase 2 (prossimo passaggio)**: esempi di conversazioni scelti automaticamente, sostituibili, anonimizzati e
+  approvati prima di entrare nel PDF.
+
 ## Report in PDF (migrazione 0020)
 
 - **Un solo file**: la funzione `report-pdf` genera sul server un PDF A4 vero con pdf-lib

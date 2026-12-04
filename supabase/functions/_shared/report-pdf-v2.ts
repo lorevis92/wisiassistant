@@ -1,0 +1,461 @@
+// deno-lint-ignore-file no-explicit-any
+/**
+ * Report in sections (wa_reports.content version 2, migration 0021) → PDF.
+ *  - layout 'landscape' (presentation, 16:9 or 4:3): cover, index, one section per page (continues on the next page
+ *    when it is longer), footer with logos and page number
+ *  - layout 'portrait' (A4, more compact): cover, index, sections one after the other
+ * Sections (wa_clients.report_settings.sections, enabled and ordered per client): cover, index, intro, numbers, themes,
+ * quality, conclusions. A section without data is left out (never invented numbers).
+ * Text selectable, Geist embedded (same fonts and helpers as the earlier report-pdf.ts).
+ */
+import { PDFDocument, PDFName, PDFString, rgb, type PDFFont, type PDFImage, type PDFPage } from 'npm:pdf-lib@1.17.1'
+import fontkit from 'npm:@pdf-lib/fontkit@1.1.1'
+import { CHANNEL, brandColor, fmtDay, fontBytes, hex, inline, luminance, num, parseMarkdown, type Run } from './report-pdf.ts'
+
+export const DEFAULT_SECTIONS = ['cover', 'index', 'intro', 'numbers', 'themes', 'quality', 'conclusions']
+export const SECTION_NAME: Record<string, string> = {
+  cover: 'Copertina', index: 'Indice', intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni',
+  quality: 'Qualità e lacune', conclusions: 'Conclusioni e priorità',
+}
+const INK = '#0B1020', TEXT = '#3A4254', MUTED = '#6B7385', LINE = '#E1E5EE', SOFT = '#F4F6FA'
+
+export type BrandV2 = {
+  color: string
+  cover: Uint8Array | null
+  logos: { bytes: Uint8Array; role: string; cover: boolean; footer: boolean }[]
+  manager: { name?: string; website?: string; email?: string } | null
+}
+
+/** Sections in the client's order, only the enabled ones (unknown ids ignored, missing ones appended as enabled). */
+export function sectionList(settings: any) {
+  const saved = Array.isArray(settings?.sections) ? settings.sections.filter((s: any) => DEFAULT_SECTIONS.includes(s?.id)) : []
+  const ids = saved.map((s: any) => s.id)
+  const all = [...saved, ...DEFAULT_SECTIONS.filter((id) => !ids.includes(id)).map((id) => ({ id, enabled: true }))]
+  return all.filter((s: any) => s.enabled !== false).map((s: any) => s.id as string)
+}
+
+const COUNTRY = (code: string) => { try { return new Intl.DisplayNames(['it'], { type: 'region' }).of(code) || code } catch { return code } }
+const pctTxt = (v: number) => `${String(Math.round(v * 10) / 10).replace('.', ',')}%`
+const MONTHS_SHORT = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic']
+
+export async function renderSectionedPdf(report: any, client: any, brand: BrandV2, settings: any): Promise<Uint8Array> {
+  const content = report.content || {}
+  const st = content.stats || {}
+  const text = content.text || {}
+  const tz = client?.timezone || 'Europe/Rome'
+  const landscape = settings?.layout !== 'portrait'
+  const [W, H] = landscape ? (settings?.aspect === '4:3' ? [800, 600] : [960, 540]) : [595.28, 841.89]
+  const S = landscape ? 1 : 0.84 // type scale
+  const MX = landscape ? 58 : 50, TOP = landscape ? 46 : 52, BOTTOM = landscape ? 58 : 62
+  const BODY = 12.5 * S, LH = BODY * 1.5
+
+  const doc = await PDFDocument.create()
+  doc.registerFontkit(fontkit)
+  const fb = fontBytes()
+  const F = {
+    regular: await doc.embedFont(fb.regular, { subset: true }),
+    bold: await doc.embedFont(fb.semibold, { subset: true }),
+    italic: await doc.embedFont(fb.italic, { subset: true }),
+  }
+  const name = String(client?.name || 'Cliente')
+  const period = content.period?.label || ''
+  doc.setTitle(`Report Assistente Virtuale ${name}${period ? ` · ${period}` : ''}`)
+  doc.setAuthor(brand.manager?.name || name)
+  doc.setSubject(period ? `Report dell’assistente virtuale, ${period}` : 'Report dell’assistente virtuale')
+  doc.setCreator('Sardesk'); doc.setProducer('Sardesk'); doc.setLanguage('it-IT')
+  doc.setCreationDate(new Date(report.created_at || Date.now()))
+
+  const accentHex = brandColor(brand.color)
+  const accent = hex(accentHex)
+  const accentText = luminance(accentHex) > 0.35 ? hex(INK) : accent
+  const charset = new Set(F.regular.getCharacterSet())
+  const FALLBACK: Record<string, string> = { '→': '->', '←': '<-', '✓': 'v', '✔': 'v', '✗': 'x', '★': '*', '≥': '>=', '≤': '<=', ' ': ' ', '\t': '    ' }
+  const clean = (s: string) => Array.from(String(s ?? '')).map((ch) => {
+    if (charset.has(ch.codePointAt(0)!)) return ch
+    if (FALLBACK[ch] !== undefined) return FALLBACK[ch]
+    return /[‍️\p{Extended_Pictographic}]/u.test(ch) ? '' : '?'
+  }).join('').replace(/ {2,}/g, ' ')
+  const width = (s: string, size: number, font: PDFFont) => font.widthOfTextAtSize(clean(s), size)
+
+  // images
+  const embed = async (b: Uint8Array | null): Promise<PDFImage | null> => {
+    if (!b || b.length < 8) return null
+    try { return b[0] === 0x89 ? await doc.embedPng(b) : b[0] === 0xff ? await doc.embedJpg(b) : null } catch { return null }
+  }
+  const logos: { img: PDFImage; role: string; cover: boolean; footer: boolean }[] = []
+  for (const l of brand.logos) { const img = await embed(l.bytes); if (img) logos.push({ img, role: l.role, cover: l.cover, footer: l.footer }) }
+  const coverImg = await embed(brand.cover)
+
+  // ---------------------------------------------------------------- page machinery
+  let page: PDFPage = null as any
+  let y = 0
+  let section = '' // title of the section in progress (continuation pages repeat it)
+  const sectionStart: { id: string; title: string; page: number }[] = []
+  const pageIndex = () => doc.getPageCount() - 1
+  const footerFrom = { value: 1 } // pages without footer before this index (cover)
+
+  function addPage() { page = doc.addPage([W, H]); y = H - TOP }
+  const titleSize = (landscape ? 24 : 17) * (landscape ? 1 : 1)
+  function drawSectionTitle(title: string, cont: boolean) {
+    page.drawRectangle({ x: MX, y: y - titleSize + 2, width: 4, height: titleSize - 2, color: accent })
+    page.drawText(clean(cont ? `${title} (continua)` : title), { x: MX + 14, y: y - titleSize + 3, size: titleSize, font: F.bold, color: hex(INK) })
+    if (landscape && period) {
+      const p = clean(period)
+      page.drawText(p, { x: W - MX - F.regular.widthOfTextAtSize(p, 10), y: y - titleSize + 6, size: 10, font: F.regular, color: hex(MUTED) })
+    }
+    y -= titleSize + (landscape ? 26 : 16)
+  }
+  /** Starts a section: new page in the presentation layout; in A4 only when there is not enough room. */
+  let fresh = true // the cover and the index pages are never shared with a section
+  function startSection(id: string, title: string) {
+    section = title
+    if (landscape || fresh || y - 140 < BOTTOM) addPage()
+    else y -= 18
+    fresh = false
+    sectionStart.push({ id, title, page: pageIndex() })
+    drawSectionTitle(title, false)
+  }
+  function ensure(h: number) {
+    if (y - h >= BOTTOM) return
+    addPage()
+    if (section) drawSectionTitle(section, true)
+  }
+
+  // ---------------------------------------------------------------- text
+  type Piece = { text: string; font: PDFFont; run: Run; w: number }
+  const fontOf = (r: Run) => (r.style === 'bold' ? F.bold : r.style === 'italic' ? F.italic : F.regular)
+  function wrap(runs: Run[], size: number, maxW: number): Piece[][] {
+    const lines: Piece[][] = [[]]
+    let lineW = 0
+    const push = (p: Piece) => { lines[lines.length - 1].push(p); lineW += p.w }
+    for (const r of runs) {
+      const font = fontOf(r)
+      for (const tok of clean(r.text).split(/(\s+)/)) {
+        if (!tok) continue
+        if (/^\s+$/.test(tok)) { if (lineW > 0) push({ text: ' ', font, run: r, w: font.widthOfTextAtSize(' ', size) }); continue }
+        let w = font.widthOfTextAtSize(tok, size)
+        if (lineW + w > maxW && lineW > 0) {
+          const cur = lines[lines.length - 1]
+          while (cur.length && cur[cur.length - 1].text === ' ') cur.pop()
+          lines.push([]); lineW = 0
+        }
+        let rest = tok
+        while (w > maxW) {
+          let n = rest.length
+          while (n > 1 && font.widthOfTextAtSize(rest.slice(0, n), size) > maxW - lineW) n--
+          push({ text: rest.slice(0, n), font, run: r, w: font.widthOfTextAtSize(rest.slice(0, n), size) })
+          lines.push([]); lineW = 0
+          rest = rest.slice(n); w = font.widthOfTextAtSize(rest, size)
+        }
+        if (rest) push({ text: rest, font, run: r, w })
+      }
+    }
+    return lines.filter((l, i) => l.length || i === 0)
+  }
+  function addLink(x: number, yy: number, w: number, h: number, url: string) {
+    const ref = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [x, yy, x + w, yy + h], Border: [0, 0, 0], A: { Type: 'Action', S: 'URI', URI: PDFString.of(url) } }))
+    const annots = page.node.lookup(PDFName.of('Annots')) as any
+    if (annots) annots.push(ref); else page.node.set(PDFName.of('Annots'), doc.context.obj([ref]))
+  }
+  function drawLines(lines: Piece[][], x: number, size: number, lh: number, color = hex(TEXT)) {
+    for (const line of lines) {
+      ensure(lh)
+      let cx = x
+      const base = y - size
+      for (const p of line) {
+        page.drawText(p.text, { x: cx, y: base, size, font: p.font, color: p.run.link ? accentText : p.run.style === 'bold' ? hex(INK) : color })
+        if (p.run.link) {
+          page.drawLine({ start: { x: cx, y: base - 1.5 }, end: { x: cx + p.w, y: base - 1.5 }, thickness: 0.5, color: accentText })
+          addLink(cx, base - 3, p.w, size + 4, p.run.link)
+        }
+        cx += p.w
+      }
+      y -= lh
+    }
+  }
+  const maxText = Math.min(W - 2 * MX, landscape ? 760 : W)
+  function markdown(md: string, x = MX, maxW = maxText) {
+    for (const b of parseMarkdown(md || '')) {
+      if (b.t === 'h') { ensure(LH * 2); y -= 4; drawLines(wrap(b.runs.map((r) => ({ ...r, style: 'bold' as const })), BODY * 1.08, maxW), x, BODY * 1.08, LH, hex(INK)) }
+      else if (b.t === 'p' || b.t === 'quote') { drawLines(wrap(b.runs, BODY, maxW), x, BODY, LH); y -= BODY * 0.55 }
+      else if (b.t === 'li') {
+        const ind = x + 4 + b.level * 16, mw = b.marker === '•' ? 13 : width(b.marker, BODY, F.bold) + 7
+        const lines = wrap(b.runs, BODY, maxW - (ind - x) - mw)
+        ensure(LH)
+        if (b.marker === '•') page.drawCircle({ x: ind + 3, y: y - BODY * 0.62, size: 2.1, color: accent })
+        else page.drawText(clean(b.marker), { x: ind, y: y - BODY, size: BODY, font: F.bold, color: hex(INK) })
+        drawLines(lines, ind + mw, BODY, LH)
+        y -= 3
+      } else if (b.t === 'table') {
+        for (const r of [b.head, ...b.rows]) drawLines(wrap(r.flatMap((c, i) => [...(i ? [{ text: ' · ', style: 'regular' as const }] : []), ...c]), BODY, maxW), x, BODY, LH)
+      }
+    }
+  }
+  const note = (s: string) => { const sz = 9 * (landscape ? 1 : 0.95); drawLines(wrap([{ text: s, style: 'regular' }], sz, W - 2 * MX), MX, sz, sz * 1.45, hex(MUTED)) }
+
+  // ---------------------------------------------------------------- figures
+  function tiles(items: { label: string; value: string; note?: string; delta?: string }[], cols: number) {
+    const gap = 12, tw = (W - 2 * MX - gap * (cols - 1)) / cols, th = (landscape ? 84 : 66)
+    for (let i = 0; i < items.length; i += cols) {
+      ensure(th + gap)
+      items.slice(i, i + cols).forEach((f, j) => {
+        const x = MX + j * (tw + gap)
+        page.drawRectangle({ x, y: y - th, width: tw, height: th, color: hex(SOFT), borderColor: hex(LINE), borderWidth: 0.6 })
+        page.drawRectangle({ x, y: y - th, width: 3.5, height: th, color: accent })
+        page.drawText(clean(f.label), { x: x + 14, y: y - 18 * S, size: 9.5 * S, font: F.regular, color: hex(MUTED) })
+        page.drawText(clean(f.value), { x: x + 14, y: y - 44 * S, size: 22 * S, font: F.bold, color: hex(INK) })
+        const sub = [f.delta, f.note].filter(Boolean).join(' · ')
+        if (sub) {
+          let t = clean(sub)
+          while (t.length > 4 && F.regular.widthOfTextAtSize(t, 8.5 * S) > tw - 24) t = `${t.slice(0, -2)}…`
+          page.drawText(t, { x: x + 14, y: y - th + 12, size: 8.5 * S, font: F.regular, color: hex(MUTED) })
+        }
+      })
+      y -= th + gap
+    }
+  }
+  /** Horizontal bars: one hue, value labels in ink, a recessive axis line. */
+  function hbars(x: number, top: number, w: number, rows: { label: string; value: number; text: string }[], title?: string) {
+    let yy = top
+    if (title) { page.drawText(clean(title), { x, y: yy - 11 * S, size: 11 * S, font: F.bold, color: hex(INK) }); yy -= 26 * S }
+    const labelW = Math.min(w * 0.42, Math.max(...rows.map((r) => width(r.label, 9.5 * S, F.regular))) + 12)
+    const valueW = Math.max(...rows.map((r) => width(r.text, 9.5 * S, F.bold))) + 10
+    const barMax = Math.max(20, w - labelW - valueW)
+    const max = Math.max(...rows.map((r) => r.value), 1)
+    const rowH = 21 * S, top0 = yy
+    for (const r of rows) {
+      let l = clean(r.label)
+      while (l.length > 4 && F.regular.widthOfTextAtSize(l, 9.5 * S) > labelW - 8) l = `${l.slice(0, -2)}…`
+      page.drawText(l, { x, y: yy - 14 * S, size: 9.5 * S, font: F.regular, color: hex(TEXT) })
+      const bw = Math.max(2, (r.value / max) * barMax)
+      page.drawRectangle({ x: x + labelW, y: yy - 16 * S, width: bw, height: 12 * S, color: accent })
+      page.drawText(clean(r.text), { x: x + labelW + bw + 5, y: yy - 14 * S, size: 9.5 * S, font: F.bold, color: hex(INK) })
+      yy -= rowH
+    }
+    page.drawLine({ start: { x: x + labelW, y: top0 - 2 }, end: { x: x + labelW, y: yy + 2 }, thickness: 0.6, color: hex(LINE) })
+    return top - yy
+  }
+  const hbarsHeight = (n: number, title: boolean) => n * 21 * S + (title ? 26 * S : 0) + 6
+  /** Conversations over time: columns, max value marked, sparse date labels. */
+  function columns(x: number, top: number, w: number, h: number, tl: any, title: string) {
+    page.drawText(clean(title), { x, y: top - 11 * S, size: 11 * S, font: F.bold, color: hex(INK) })
+    const b = tl.buckets as { key: string; count: number }[]
+    const max = Math.max(...b.map((v) => v.count), 1)
+    const ch = h - 26 * S - 18, base = top - 26 * S - ch
+    const step = w / b.length, cw = Math.max(1.5, Math.min(26, step - Math.max(1.5, step * 0.22)))
+    page.drawLine({ start: { x, y: base }, end: { x: x + w, y: base }, thickness: 0.6, color: hex(LINE) })
+    page.drawLine({ start: { x, y: base + ch }, end: { x: x + w, y: base + ch }, thickness: 0.4, color: hex(LINE), dashArray: [2, 3] })
+    page.drawText(num(max), { x, y: base + ch + 3, size: 8 * S, font: F.regular, color: hex(MUTED) })
+    const every = Math.ceil(b.length / (landscape ? 12 : 8))
+    b.forEach((v, i) => {
+      const bh = (v.count / max) * ch
+      const cx = x + i * step + (step - cw) / 2
+      if (bh > 0) page.drawRectangle({ x: cx, y: base, width: cw, height: Math.max(1, bh), color: accent })
+      if (i % every === 0 || i === b.length - 1) {
+        const k = v.key
+        const lab = tl.unit === 'month' ? `${MONTHS_SHORT[Number(k.slice(5, 7)) - 1]}${b.length > 12 || i === 0 ? ` ${k.slice(2, 4)}` : ''}` : `${Number(k.slice(8, 10))}/${Number(k.slice(5, 7))}`
+        page.drawText(lab, { x: cx + cw / 2 - width(lab, 7.5 * S, F.regular) / 2, y: base - 11, size: 7.5 * S, font: F.regular, color: hex(MUTED) })
+      }
+    })
+    return h
+  }
+
+  // ---------------------------------------------------------------- cover
+  const sections = sectionList(settings)
+  const generated = fmtDay(report.created_at || new Date(), tz)
+  if (sections.includes('cover')) {
+    addPage()
+    if (coverImg) {
+      const s = Math.max(W / coverImg.width, H / coverImg.height)
+      page.drawImage(coverImg, { x: (W - coverImg.width * s) / 2, y: (H - coverImg.height * s) / 2, width: coverImg.width * s, height: coverImg.height * s })
+      page.drawRectangle({ x: 0, y: 0, width: landscape ? W * 0.62 : W, height: landscape ? H : H * 0.58, color: rgb(1, 1, 1), opacity: 0.93 })
+    } else {
+      page.drawRectangle({ x: 0, y: 0, width: W, height: H, color: hex(SOFT) })
+      if (landscape) page.drawRectangle({ x: W * 0.62, y: 0, width: W * 0.38, height: H, color: accent, opacity: 0.12 })
+    }
+    page.drawRectangle({ x: 0, y: H - 8, width: W, height: 8, color: accent })
+    const cx = MX + (landscape ? 6 : 0)
+    // logos on the cover
+    let lx = cx
+    const lh = landscape ? 46 : 40
+    for (const l of logos.filter((l) => l.cover)) {
+      const s = Math.min(lh / l.img.height, 170 / l.img.width)
+      page.drawImage(l.img, { x: lx, y: H - 40 - lh + (lh - l.img.height * s) / 2, width: l.img.width * s, height: l.img.height * s })
+      lx += l.img.width * s + 26
+    }
+    const maxW = (landscape ? W * 0.62 : W) - cx - MX
+    let ty = landscape ? H * 0.62 : H * 0.5
+    const big = (landscape ? 34 : 28)
+    for (const l of wrap([{ text: 'Report Assistente Virtuale', style: 'bold' }], big, maxW)) { y = ty; drawLines([l], cx, big, big * 1.15, hex(INK)); ty -= big * 1.15 }
+    for (const l of wrap([{ text: name, style: 'bold' }], big, maxW)) { y = ty; drawLines([l], cx, big, big * 1.15, accentText); ty -= big * 1.15 }
+    ty -= 16
+    page.drawRectangle({ x: cx, y: ty, width: 56, height: 3, color: accent })
+    ty -= 30
+    if (period) { page.drawText(clean(period), { x: cx, y: ty, size: 17 * (landscape ? 1 : 0.95), font: F.bold, color: hex(INK) }); ty -= 24 }
+    page.drawText(clean(`Generato il ${generated}`), { x: cx, y: ty, size: 10.5, font: F.regular, color: hex(MUTED) }); ty -= 17
+    if (brand.manager?.name) page.drawText(clean(`A cura di ${brand.manager.name}`), { x: cx, y: ty, size: 10.5, font: F.regular, color: hex(MUTED) })
+    footerFrom.value = 1
+  } else footerFrom.value = 0
+
+  // index page placeholder (filled at the end, when the page numbers are known)
+  let indexPage: PDFPage | null = null
+  if (sections.includes('index')) {
+    addPage()
+    indexPage = page
+    section = 'Indice'
+    drawSectionTitle('Indice', false)
+    fresh = true
+  }
+
+  // ---------------------------------------------------------------- sections
+  const prev = content.previous
+  const dPct = (cur?: number | null, old?: number | null) => {
+    if (!prev || cur == null || old == null || !old) return undefined
+    const v = Math.round(((cur - old) / old) * 1000) / 10
+    return `${v > 0 ? '+' : ''}${String(v).replace('.', ',')}% sul periodo precedente`
+  }
+  const dPts = (cur?: number | null, old?: number | null) => {
+    if (!prev || cur == null || old == null) return undefined
+    const v = cur - old
+    return `${v > 0 ? '+' : ''}${v} punti sul periodo precedente`
+  }
+
+  for (const id of sections) {
+    if (id === 'intro' && text.intro) { startSection(id, SECTION_NAME.intro); markdown(text.intro) }
+
+    if (id === 'numbers' && st.conversations !== undefined) {
+      startSection(id, SECTION_NAME.numbers)
+      const ps = prev?.stats || {}
+      const items: any[] = [
+        { label: 'Conversazioni', value: num(st.conversations), delta: dPct(st.conversations, ps.conversations) },
+        { label: 'Messaggi', value: num(st.messages), delta: dPct(st.messages, ps.messages) },
+      ]
+      if (st.avg_messages != null) items.push({ label: 'Messaggi per conversazione', value: String(st.avg_messages).replace('.', ','), note: 'in media' })
+      if (st.answered_rate != null) items.push({ label: 'Domande con risposta', value: `${st.answered_rate}%`, delta: dPts(st.answered_rate, ps.answered_rate) || (st.no_answer ? `${num(st.no_answer)} senza risposta` : undefined) })
+      items.push({ label: 'Feedback positivi', value: num(st.thumbs_up), delta: dPct(st.thumbs_up, ps.thumbs_up) })
+      items.push({ label: 'Feedback negativi', value: num(st.thumbs_down), delta: dPct(st.thumbs_down, ps.thumbs_down) })
+      if (st.voice_messages) items.push({ label: 'Messaggi vocali', value: num(st.voice_messages), note: `${String(st.voice_minutes ?? 0).replace('.', ',')} minuti trascritti` })
+      if (st.escalations !== undefined) items.push({ label: 'Passate a un operatore', value: num(st.escalations) })
+      if (st.leads !== undefined) items.push({ label: 'Contatti raccolti', value: num(st.leads) })
+      tiles(items, landscape ? 4 : 3)
+      if (prev) note(`Periodo precedente di confronto: ${prev.label}.`)
+      if (text.numbers) { y -= 6; markdown(text.numbers) }
+
+      // charts: over time + channels side by side (landscape), one under the other (A4)
+      const channels = Object.entries(st.by_channel || {}).map(([k, v]) => ({ label: CHANNEL[k] || k, value: Number(v) || 0 })).sort((a, b) => b.value - a.value)
+      const chRows = channels.map((c) => ({ ...c, text: `${num(c.value)} (${pctTxt((100 * c.value) / Math.max(1, st.conversations))})` }))
+      const tl = st.timeline?.buckets?.length > 1 ? st.timeline : null
+      const unitTitle = tl ? `Conversazioni per ${tl.unit === 'day' ? 'giorno' : tl.unit === 'week' ? 'settimana' : 'mese'}` : ''
+      if (landscape) {
+        const h = Math.max(tl ? 190 : 0, chRows.length ? hbarsHeight(chRows.length, true) : 0)
+        if (tl || chRows.length) {
+          if (y - h - 20 < BOTTOM) { addPage(); drawSectionTitle(section, true) } else y -= 16
+          const top = y
+          const gap = 36, leftW = chRows.length ? (W - 2 * MX - gap) * 0.58 : W - 2 * MX
+          if (tl) columns(MX, top, leftW, 190, tl, unitTitle)
+          if (chRows.length) hbars(tl ? MX + leftW + gap : MX, top, tl ? W - 2 * MX - leftW - gap : (W - 2 * MX) * 0.6, chRows, 'Canali')
+          y = top - h - 10
+        }
+      } else {
+        if (tl) { ensure(170); y -= 10; columns(MX, y, W - 2 * MX, 160, tl, unitTitle); y -= 170 }
+        if (chRows.length) { ensure(hbarsHeight(chRows.length, true)); y -= 6; y -= hbars(MX, y, W - 2 * MX, chRows, 'Canali') }
+      }
+      // countries
+      if (st.countries?.length) {
+        const rows = st.countries.slice(0, 10).map((c: any) => ({ label: COUNTRY(c.code), value: c.count, text: `${num(c.count)} (${pctTxt((100 * c.count) / Math.max(1, st.conversations))})` }))
+        const h = hbarsHeight(rows.length, true) + 30
+        if (landscape) { if (y - h < BOTTOM) { addPage(); drawSectionTitle(section, true) } } else ensure(h)
+        y -= 8
+        y -= hbars(MX, y, landscape ? (W - 2 * MX) * 0.6 : W - 2 * MX, rows, 'Provenienza geografica')
+        note(`Paese rilevato dalla connessione o dal prefisso del numero WhatsApp.${st.countries_unknown ? ` ${num(st.countries_unknown)} conversazioni senza paese rilevato non sono incluse.` : ''}${st.countries.length > 10 ? ' Sono mostrati i primi 10 paesi.' : ''}`)
+      }
+    }
+
+    if (id === 'themes' && content.themes?.categories?.length) {
+      startSection(id, SECTION_NAME.themes)
+      const cats = content.themes.categories
+      if (text.themes) { markdown(text.themes); y -= 4 }
+      const rows = cats.map((c: any) => ({ label: c.name, value: c.pct, text: pctTxt(c.pct) }))
+      const h = hbarsHeight(rows.length, false)
+      ensure(h + 10)
+      if (landscape) {
+        // chart left, descriptions right
+        const top = y, gap = 34, leftW = (W - 2 * MX - gap) * 0.5
+        hbars(MX, top, leftW, rows)
+        let ry = top, done = 0
+        const rx = MX + leftW + gap, rw = W - MX - rx
+        for (const c of cats) {
+          const lines = wrap([{ text: `${c.name}: `, style: 'bold' }, { text: c.description, style: 'regular' }], 10, rw)
+          if (ry - lines.length * 14 < BOTTOM) break
+          y = ry; drawLines(lines, rx, 10, 14); ry = y - 6; done++
+        }
+        y = Math.min(top - h, ry) - 6
+        // descriptions that did not fit next to the chart continue below, full width
+        for (const c of cats.slice(done)) { drawLines(wrap([{ text: `${c.name}: `, style: 'bold' }, { text: c.description, style: 'regular' }], 10, W - 2 * MX), MX, 10, 14); y -= 6 }
+      } else {
+        y -= hbars(MX, y, W - 2 * MX, rows)
+        y -= 6
+        for (const c of cats) { drawLines(wrap([{ text: `${c.name}: `, style: 'bold' }, { text: c.description, style: 'regular' }], BODY * 0.92, W - 2 * MX), MX, BODY * 0.92, BODY * 1.35); y -= 3 }
+      }
+      note(`Classificazione automatica delle conversazioni in temi${content.themes.sampled ? `, su un campione di ${num(content.themes.classified)} conversazioni su ${num(content.themes.total)}` : `, su ${num(content.themes.classified)} conversazioni`}. Le percentuali sono calcolate sulle conversazioni classificate.`)
+    }
+
+    if (id === 'quality' && (st.quality || text.quality)) {
+      startSection(id, SECTION_NAME.quality)
+      const q = st.quality
+      if (q) {
+        const items: any[] = [
+          { label: 'Risposte con link a una fonte', value: `${q.with_source_rate}%`, note: `${num(q.with_source)} su ${num(q.answers)} risposte` },
+        ]
+        if (st.answered_rate != null) items.push({ label: 'Domande senza risposta', value: num(st.no_answer), note: `${100 - st.answered_rate}% delle domande` })
+        items.push({ label: 'Risposte che rimandano agli uffici', value: `${q.referral_rate}%`, note: `${num(q.referrals)} risposte` })
+        tiles(items, 3)
+      }
+      if (text.quality) markdown(text.quality)
+      if (q?.top_pages?.length) {
+        const rows = q.top_pages.map((p: any) => ({ label: p.title || p.url, value: p.count, text: num(p.count) }))
+        const h = hbarsHeight(rows.length, true)
+        if (landscape) { if (y - h < BOTTOM) { addPage(); drawSectionTitle(section, true) } } else ensure(h)
+        y -= 8
+        y -= hbars(MX, y, landscape ? (W - 2 * MX) * 0.75 : W - 2 * MX, rows, 'Pagine più citate nelle risposte')
+      }
+      if (q) note('Fonti: link alle pagine del sito presenti nelle risposte. I rimandi agli uffici sono riconosciuti dal testo della risposta (es. “contattare”, “rivolgersi”, “ufficio”).')
+    }
+
+    if (id === 'conclusions' && text.conclusions) { startSection(id, SECTION_NAME.conclusions); markdown(text.conclusions) }
+  }
+
+  // ---------------------------------------------------------------- index (now that page numbers are known)
+  const pages = doc.getPages()
+  if (indexPage) {
+    let iy = H - TOP - titleSize - (landscape ? 30 : 20)
+    const size = landscape ? 15 : 12
+    sectionStart.forEach((s, i) => {
+      const n = String(s.page + 1)
+      const label = `${i + 1}.  ${s.title}`
+      indexPage!.drawText(clean(label), { x: MX + 14, y: iy, size, font: F.regular, color: hex(INK) })
+      const lw = F.regular.widthOfTextAtSize(clean(label), size), nw = F.bold.widthOfTextAtSize(n, size)
+      const x1 = MX + 14 + lw + 8, x2 = W - MX - nw - 8
+      if (x2 > x1) indexPage!.drawLine({ start: { x: x1, y: iy + 2 }, end: { x: x2, y: iy + 2 }, thickness: 0.6, color: hex(LINE), dashArray: [1, 3] })
+      indexPage!.drawText(n, { x: W - MX - nw, y: iy, size, font: F.bold, color: hex(INK) })
+      iy -= size * (landscape ? 2.1 : 1.9)
+    })
+  }
+
+  // ---------------------------------------------------------------- footer: logos + page number
+  const footLogos = logos.filter((l) => l.footer)
+  pages.forEach((p, i) => {
+    if (i < footerFrom.value) return
+    p.drawLine({ start: { x: MX, y: 40 }, end: { x: W - MX, y: 40 }, thickness: 0.5, color: hex(LINE) })
+    let lx = MX
+    for (const l of footLogos) {
+      const s = Math.min(18 / l.img.height, 90 / l.img.width)
+      p.drawImage(l.img, { x: lx, y: 14 + (18 - l.img.height * s) / 2, width: l.img.width * s, height: l.img.height * s })
+      lx += l.img.width * s + 16
+    }
+    if (!footLogos.length) p.drawText(clean(`${name}${period ? ` · ${period}` : ''}`), { x: MX, y: 22, size: 8, font: F.regular, color: hex(MUTED) })
+    const right = `${i + 1} / ${pages.length}`
+    p.drawText(right, { x: W - MX - F.regular.widthOfTextAtSize(right, 8.5), y: 22, size: 8.5, font: F.regular, color: hex(MUTED) })
+  })
+  return await doc.save()
+}

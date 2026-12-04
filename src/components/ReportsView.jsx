@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { supabase, callFunction, callFunctionFile } from '../lib/supabase'
-import { reportPlainText } from '../lib/reportText'
+import { reportPlainText, contentToMarkdown } from '../lib/reportText'
+import { KIND_LABEL, periodLabel, periodOptions } from '../lib/periods'
 import { StatusBadge, Toast, useToast, Modal, EmptyState } from './ui'
 import { fmtDate, fmtDateTime, daysAgo, todayIso } from '../lib/utils'
 
@@ -33,6 +34,9 @@ export default function ReportsView({ client }) {
   const [toast, setToast] = useToast()
   const [genOpen, setGenOpen] = useState(false)
   const [range, setRange] = useState({ from: daysAgo(7), to: todayIso() })
+  const [kind, setKind] = useState('monthly')
+  const options = kind === 'custom' ? [] : periodOptions(kind, todayIso(), kind === 'monthly' ? 12 : kind === 'annual' ? 3 : 6)
+  const [pick, setPick] = useState(null) // chosen calendar period
   const [busy, setBusy] = useState(false)
   const [tab, setTab] = useState('text') // text | preview
   const [pdf, setPdf] = useState({ url: null, loading: false, error: null, for: null })
@@ -51,7 +55,13 @@ export default function ReportsView({ client }) {
   useEffect(() => () => { if (pdfUrl.current) URL.revokeObjectURL(pdfUrl.current) }, [])
 
   /** PDF of a report; `draft` = the text being edited (subject, body_md), used for the preview, not saved. */
-  const fetchPdf = (r, draft) => callFunctionFile('report-pdf', { report_id: r.id, ...(draft ? { subject: draft.subject, body_md: draft.body_md } : {}) })
+  const v2 = (r) => r?.content?.version === 2
+  /** body text that goes with a sectioned report's edited texts (email, "Copia testo") */
+  const withBody = (r) => (v2(r) ? { ...r, body_md: contentToMarkdown(r.content) } : r)
+  const fetchPdf = (r, draft) => callFunctionFile('report-pdf', { report_id: r.id, ...(draft ? { subject: draft.subject, body_md: withBody(draft).body_md, ...(v2(draft) ? { content: { text: draft.content.text, themes: draft.content.themes } } : {}) } : {}) })
+  const setText = (k, v) => setEdit({ ...edit, content: { ...edit.content, text: { ...(edit.content.text || {}), [k]: v } } })
+  const setTheme = (i, k, v) => setEdit({ ...edit, content: { ...edit.content, themes: { ...edit.content.themes, categories: edit.content.themes.categories.map((c, j) => (j === i ? { ...c, [k]: v } : c)) } } })
+  const fields = (r) => { const w = withBody(r); return { subject: w.subject, body_md: w.body_md, ...(v2(r) ? { content: r.content } : {}) } }
   const download = async (r, draft) => {
     setDownloading(r.id)
     try { const { blob, filename } = await fetchPdf(r, draft); saveBlob(blob, filename) } catch (e) { setToast(`PDF non scaricato: ${e.message}`) }
@@ -69,23 +79,27 @@ export default function ReportsView({ client }) {
   const open = (r, which = 'text') => { setEdit(r); setTab(which); if (which === 'preview') preview(r) }
   const showTab = (which) => { setTab(which); if (which === 'preview') preview(edit) }
   const copyText = async (r) => {
-    const text = reportPlainText(r.body_md, { title: r.subject, period: periodText(r) })
+    const text = reportPlainText(withBody(r).body_md, { title: r.subject, period: r.content?.period?.label ? `Periodo: ${r.content.period.label}` : periodText(r) })
     try { await navigator.clipboard.writeText(text); setToast('Testo del report copiato') } catch { setToast('Copia non riuscita: seleziona il testo e copialo a mano') }
   }
 
   const generate = async () => {
     setBusy(true)
-    try { await callFunction('generate-report', { client_id: client.id, period_start: range.from, period_end: range.to }); setToast('Report generato come bozza'); setGenOpen(false); load() } catch (e) { setToast(e.message) }
+    const p = kind === 'custom' ? { start: range.from, end: range.to } : pick
+    if (!p) { setBusy(false); return setToast('Scegli il periodo') }
+    try { await callFunction('generate-report', { client_id: client.id, period_start: p.start, period_end: p.end, kind }); setToast('Report generato come bozza da approvare'); setGenOpen(false); load() } catch (e) { setToast(e.message) }
     setBusy(false)
   }
   const save = async () => {
-    await supabase.from('wa_reports').update({ subject: edit.subject, body_md: edit.body_md }).eq('id', edit.id)
+    const { error } = await supabase.from('wa_reports').update(fields(edit)).eq('id', edit.id)
+    if (error) return setToast(error.message)
     setToast('Salvato'); load()
   }
   const approveAndSend = async () => {
     setBusy(true)
     try {
-      await supabase.from('wa_reports').update({ subject: edit.subject, body_md: edit.body_md, status: 'approved' }).eq('id', edit.id)
+      const { error } = await supabase.from('wa_reports').update({ ...fields(edit), status: 'approved' }).eq('id', edit.id)
+      if (error) throw error
       await callFunction('send-report', { report_id: edit.id })
       setToast('Report inviato con il PDF allegato'); setEdit(null); load()
     } catch (e) { setToast(e.message); load() }
@@ -110,12 +124,13 @@ export default function ReportsView({ client }) {
       <div className="card flush">
         {reports?.length === 0 ? <EmptyState icon="chart" title="Nessun report ancora">I report arrivano qui come bozze secondo la cadenza scelta in Impostazioni{client ? ', oppure generane uno adesso.' : '.'}</EmptyState> : (
         <table className="table">
-          <thead><tr><th>Periodo</th><th>Oggetto</th><th>Vocali</th><th>Stato</th><th>Creato</th><th>Inviato</th><th></th></tr></thead>
+          <thead><tr><th>Periodo</th><th>Tipo</th><th>Oggetto</th><th>Vocali</th><th>Stato</th><th>Creato</th><th>Inviato</th><th></th></tr></thead>
           <tbody>
             {reports === null && <tr><td colSpan={7} className="empty">Caricamento…</td></tr>}
             {reports?.map((r) => (
               <tr key={r.id}>
-                <td className="mono small">{fmtDate(r.period_start)} → {fmtDate(r.period_end)}</td>
+                <td className="small">{r.content?.period?.label || periodLabel(r.kind, r.period_start, r.period_end)}<div className="mono secondary" style={{ fontSize: 11 }}>{fmtDate(r.period_start)} → {fmtDate(r.period_end)}</div></td>
+                <td className="small">{KIND_LABEL[r.kind] || (r.content ? '' : 'Precedente')}</td>
                 <td><span className="truncate" style={{ maxWidth: 360 }}>{r.subject}</span></td>
                 <td className="mono small" title="Messaggi vocali trascritti e minuti di audio nel periodo">{voiceStat(r.stats)}</td>
                 <td><StatusBadge status={r.status} /></td>
@@ -136,12 +151,31 @@ export default function ReportsView({ client }) {
         )}
       </div>
 
-      <Modal open={genOpen} title="Genera report" onClose={() => setGenOpen(false)}>
-        <div className="row">
-          <div><label className="label">Da</label><input type="date" className="input" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></div>
-          <div><label className="label">A</label><input type="date" className="input" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></div>
+      <Modal open={genOpen} title="Genera report" onClose={() => setGenOpen(false)} width={640}>
+        <div className="row wrap" role="radiogroup" aria-label="Tipo di report" style={{ gap: 6, marginBottom: 12 }}>
+          {Object.entries(KIND_LABEL).map(([k, l]) => (
+            <button key={k} type="button" role="radio" aria-checked={kind === k} className={`btn sm ${kind === k ? 'primary' : ''}`} onClick={() => { setKind(k); setPick(null) }}>{l}</button>
+          ))}
         </div>
-        <div className="hint">Il report analizza conversazioni, temi ricorrenti e domande senza risposta del periodo e propone contenuti da aggiungere al sito.</div>
+        {kind === 'custom' ? (
+          <div className="row">
+            <div><label className="label">Da</label><input type="date" className="input" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></div>
+            <div><label className="label">A</label><input type="date" className="input" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></div>
+          </div>
+        ) : (
+          <div className="row wrap" role="radiogroup" aria-label="Periodo" style={{ gap: 6 }}>
+            {options.map((o) => (
+              <button key={o.start} type="button" role="radio" aria-checked={pick?.start === o.start} className={`chip ${pick?.start === o.start ? 'on' : ''}`} onClick={() => setPick(o)}
+                style={{ cursor: 'pointer', borderColor: pick?.start === o.start ? 'var(--accent, var(--teal))' : undefined, fontWeight: pick?.start === o.start ? 600 : 400 }}>
+                {o.label}{o.current ? ' (in corso)' : ''}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="hint" style={{ marginTop: 10 }}>
+          Il report conta conversazioni, messaggi, feedback, canali, paesi e vocali del periodo, li confronta con il periodo precedente quando ci sono dati, classifica i temi e scrive introduzione, commenti e conclusioni a partire da questi numeri. Arriva come bozza: puoi modificare tutti i testi prima di approvarlo.
+          {pick?.current ? ' Il periodo scelto non è ancora finito: i numeri arrivano fino a oggi.' : ''}
+        </div>
         <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}><button className="btn primary" disabled={busy} onClick={generate}>{busy ? 'Generazione…' : 'Genera bozza'}</button></div>
       </Modal>
 
@@ -161,7 +195,9 @@ export default function ReportsView({ client }) {
             {tab === 'text' ? (
               <>
                 <div className="field"><label className="label">Oggetto email</label><input className="input" value={edit.subject || ''} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} disabled={edit.status === 'sent'} /></div>
-                <div className="field"><label className="label">Contenuto (Markdown)</label><textarea className="textarea mono" style={{ minHeight: 380 }} value={edit.body_md || ''} onChange={(e) => setEdit({ ...edit, body_md: e.target.value })} disabled={edit.status === 'sent'} /></div>
+                {v2(edit) ? <SectionsEditor report={edit} setText={setText} setTheme={setTheme} disabled={edit.status === 'sent'} /> : (
+                  <div className="field"><label className="label">Contenuto (Markdown)</label><textarea className="textarea mono" style={{ minHeight: 380 }} value={edit.body_md || ''} onChange={(e) => setEdit({ ...edit, body_md: e.target.value })} disabled={edit.status === 'sent'} /></div>
+                )}
               </>
             ) : (
               <div className="report-preview">
@@ -193,6 +229,44 @@ export default function ReportsView({ client }) {
           </>
         )}
       </Modal>
+    </div>
+  )
+}
+
+const TEXTS = [
+  ['intro', 'Introduzione', 'Sintesi del periodo: di cosa hanno chiesto gli utenti, in modo concreto.'],
+  ['numbers', 'Numero di conversazioni: commento', 'Commento ai numeri e al confronto con il periodo precedente (i numeri nel PDF sono calcolati e non si modificano).'],
+  ['themes', 'Temi: commento', 'Cosa indicano i temi principali.'],
+  ['quality', 'Qualità e lacune', 'Risposte con fonte, domande senza risposta, rimandi agli uffici, contenuti mancanti.'],
+  ['conclusions', 'Conclusioni e priorità', 'Cosa emerge e cosa migliorare nel periodo successivo.'],
+]
+
+/** Editable texts of a sectioned report; the figures stay as computed. */
+function SectionsEditor({ report, setText, setTheme, disabled }) {
+  const t = report.content?.text || {}
+  const cats = report.content?.themes?.categories || []
+  return (
+    <div className="col" style={{ gap: 4 }}>
+      <div className="hint" style={{ marginTop: 0 }}>Testi generati dai dati di {report.content?.period?.label || 'questo periodo'}: puoi correggerli prima dell’approvazione. Markdown semplice: **grassetto**, elenchi con “- ”, link [testo](https://…).</div>
+      {TEXTS.map(([k, label, hint]) => (
+        <div className="field" key={k}>
+          <label className="label" htmlFor={`rt-${k}`}>{label}</label>
+          <textarea id={`rt-${k}`} className="textarea" style={{ minHeight: k === 'conclusions' || k === 'quality' ? 150 : 100 }} value={t[k] || ''} onChange={(e) => setText(k, e.target.value)} disabled={disabled} />
+          <div className="hint">{hint}{!t[k] ? ' Vuoto: la parte di testo non compare nel PDF.' : ''}</div>
+        </div>
+      ))}
+      {cats.length > 0 && (
+        <div className="field">
+          <label className="label">Temi (nome e descrizione; le percentuali sono calcolate)</label>
+          {cats.map((c, i) => (
+            <div key={i} className="row wrap" style={{ gap: 8, marginBottom: 6, alignItems: 'flex-start' }}>
+              <input className="input" style={{ flex: '1 1 180px' }} aria-label={`Nome del tema ${i + 1}`} value={c.name} onChange={(e) => setTheme(i, 'name', e.target.value)} disabled={disabled} />
+              <input className="input" style={{ flex: '3 1 320px' }} aria-label={`Descrizione del tema ${i + 1}`} value={c.description} onChange={(e) => setTheme(i, 'description', e.target.value)} disabled={disabled} />
+              <span className="mono small" style={{ alignSelf: 'center', minWidth: 52, textAlign: 'right' }}>{String(c.pct).replace('.', ',')}%</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

@@ -55,7 +55,7 @@ Deno.serve(async (req) => {
 
   for (const im of inbound) {
     if (!(client.channels || []).includes(im.channel)) continue
-    const base = { channel: im.channel, external_id: im.from, visitor_label: im.label || `${im.channel}-${im.from}` }
+    const base = { channel: im.channel, external_id: im.from, visitor_label: im.label || `${im.channel}-${im.from}`, ...(im.channel === 'whatsapp' ? phoneCountry(im.from) : {}) }
     if (im.audio) {
       let t: { text: string; seconds: number }
       try {
@@ -78,6 +78,20 @@ Deno.serve(async (req) => {
   }
   return json({ ok: true })
 })
+
+/** Country from the international prefix of a WhatsApp number (most common prefixes; unknown → nothing). */
+const PREFIX: [string, string][] = [
+  ['39', 'IT'], ['41', 'CH'], ['33', 'FR'], ['49', 'DE'], ['43', 'AT'], ['34', 'ES'], ['44', 'GB'], ['351', 'PT'], ['32', 'BE'], ['31', 'NL'],
+  ['352', 'LU'], ['377', 'MC'], ['378', 'SM'], ['356', 'MT'], ['30', 'GR'], ['385', 'HR'], ['386', 'SI'], ['40', 'RO'], ['48', 'PL'], ['420', 'CZ'],
+  ['36', 'HU'], ['45', 'DK'], ['46', 'SE'], ['47', 'NO'], ['358', 'FI'], ['353', 'IE'], ['355', 'AL'], ['381', 'RS'], ['380', 'UA'], ['90', 'TR'],
+  ['212', 'MA'], ['216', 'TN'], ['20', 'EG'], ['55', 'BR'], ['54', 'AR'], ['52', 'MX'], ['61', 'AU'], ['91', 'IN'], ['86', 'CN'], ['81', 'JP'],
+  ['971', 'AE'], ['7', 'RU'],
+].sort((a, b) => b[0].length - a[0].length) as [string, string][]
+function phoneCountry(num: string) {
+  const n = String(num || '').replace(/\D/g, '')
+  const hit = PREFIX.find(([p]) => n.startsWith(p))
+  return hit ? { country: hit[1], country_source: 'phone' } : {}
+}
 
 /** Cloud API: media id → temporary URL → bytes (in memory only). */
 async function whatsappDownload(token: string, mediaId: string, maxBytes: number) {

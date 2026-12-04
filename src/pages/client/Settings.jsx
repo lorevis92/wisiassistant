@@ -50,7 +50,8 @@ export default function Settings({ client, reload }) {
     ...(client.crawl_rps !== undefined ? { crawl_rps: client.crawl_rps ?? 1 } : {}),
     report_recipients: (client.report_recipients || []).join(', '),
     report_auto_send: !!client.report_auto_send,
-    ...(client.report_brand !== undefined ? { report_brand: { logo_url: '', color: '', ...(client.report_brand || {}) } } : {}), // migration 0020
+    ...(client.report_brand !== undefined ? { report_brand: brandForm(client.report_brand) } : {}), // migration 0020 / 0021
+    ...(client.report_settings !== undefined ? { report_settings: { layout: 'landscape', aspect: '16:9', ...(client.report_settings || {}), sections: sectionsForm(client.report_settings?.sections) } } : {}), // 0021
     telegram_bot_token: client.telegram_bot_token || '',
     whatsapp_phone_id: client.whatsapp_phone_id || '',
     whatsapp_token: client.whatsapp_token || '',
@@ -73,8 +74,10 @@ export default function Settings({ client, reload }) {
       allowed_domains: f.allowed_domains.split('\n').map((s) => s.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean),
       report_recipients: f.report_recipients.split(',').map((s) => s.trim()).filter(Boolean),
       ...(f.report_brand ? { report_brand: {
-        ...(f.report_brand.logo_url ? { logo_url: f.report_brand.logo_url } : {}),
         ...(/^#[0-9a-f]{6}$/i.test(f.report_brand.color || '') ? { color: f.report_brand.color } : {}),
+        logos: (f.report_brand.logos || []).filter((l) => l.url).slice(0, 4),
+        ...(f.report_brand.cover_url ? { cover_url: f.report_brand.cover_url } : {}),
+        use_org_manager: f.report_brand.use_org_manager !== false,
       } } : {}),
       confidence_threshold: Number(f.confidence_threshold), temperature: Number(f.temperature), rate_limit_per_hour: Number(f.rate_limit_per_hour),
       ...(f.crawl_rps !== undefined ? { crawl_rps: Math.min(10, Math.max(0.1, Number(f.crawl_rps) || 1)) } : {}),
@@ -287,7 +290,7 @@ export default function Settings({ client, reload }) {
             <div className="grid2">
               <div className="field"><label className="label">Cadenza</label>
                 <select className="select" value={f.report_frequency} onChange={(e) => set('report_frequency', e.target.value)}>
-                  <option value="none">Nessuna</option><option value="weekly">Settimanale (lunedì)</option><option value="biweekly">Ogni 2 settimane</option><option value="monthly">Mensile (1° del mese)</option>
+                  <option value="none">Nessuna (solo manuale)</option><option value="monthly">Mensile (il 1° del mese)</option><option value="quarterly">Trimestrale (a fine trimestre)</option><option value="semiannual">Semestrale (a fine semestre)</option><option value="annual">Annuale (a fine anno)</option><option value="weekly">Settimanale (lunedì)</option><option value="biweekly">Ogni 2 settimane</option>
                 </select></div>
               <div className="field"><label className="label">Invio</label>
                 <select className="select" value={f.report_auto_send ? '1' : '0'} onChange={(e) => set('report_auto_send', e.target.value === '1')}>
@@ -295,6 +298,8 @@ export default function Settings({ client, reload }) {
                 </select></div>
             </div>
             <div className="field"><label className="label">Destinatari (separati da virgola)</label><input className="input mono" placeholder="direzione@cliente.ch, marketing@cliente.ch" value={f.report_recipients} onChange={(e) => set('report_recipients', e.target.value)} /></div>
+            <div className="hint" style={{ marginTop: -4, marginBottom: 10 }}>A fine periodo il report viene creato in bozza nella pagina Report; con “Invio automatico” parte subito ai destinatari.</div>
+            <ReportLayout settings={f.report_settings} onChange={(v) => set('report_settings', v)} />
             <ReportBrand client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast} />
           </div>
         </div>
@@ -303,47 +308,127 @@ export default function Settings({ client, reload }) {
   )
 }
 
+const SECTION_IDS = ['cover', 'index', 'intro', 'numbers', 'themes', 'quality', 'conclusions']
+const SECTION_LABEL = {
+  cover: 'Copertina', index: 'Indice', intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni',
+  quality: 'Qualità e lacune', conclusions: 'Conclusioni e priorità',
+}
+function sectionsForm(saved) {
+  const list = (Array.isArray(saved) ? saved : []).filter((x) => SECTION_IDS.includes(x?.id)).map((x) => ({ id: x.id, enabled: x.enabled !== false }))
+  return [...list, ...SECTION_IDS.filter((id) => !list.some((x) => x.id === id)).map((id) => ({ id, enabled: true }))]
+}
+function brandForm(rb) {
+  const b = rb || {}
+  const logos = Array.isArray(b.logos) ? b.logos : b.logo_url ? [{ url: b.logo_url, role: 'client', cover: true, footer: true }] : []
+  return { color: b.color || '', cover_url: b.cover_url || '', logos, use_org_manager: b.use_org_manager !== false }
+}
+
+/** Format and sections of the report (wa_clients.report_settings, migration 0021). */
+function ReportLayout({ settings, onChange }) {
+  if (!settings) return <div className="hint">Esegui la migrazione 0021 per scegliere formato e sezioni del report.</div>
+  const secs = settings.sections
+  const move = (i, d) => { const n = [...secs]; const j = i + d; if (j < 0 || j >= n.length) return; [n[i], n[j]] = [n[j], n[i]]; onChange({ ...settings, sections: n }) }
+  const toggle = (i) => onChange({ ...settings, sections: secs.map((x, j) => (j === i ? { ...x, enabled: !x.enabled } : x)) })
+  const format = settings.layout === 'portrait' ? 'portrait' : settings.aspect === '4:3' ? '4:3' : '16:9'
+  return (
+    <>
+      <div className="field">
+        <label className="label" htmlFor="report-format">Formato del PDF</label>
+        <select id="report-format" className="select" value={format} onChange={(e) => onChange({ ...settings, layout: e.target.value === 'portrait' ? 'portrait' : 'landscape', aspect: e.target.value === '4:3' ? '4:3' : '16:9' })}>
+          <option value="16:9">Presentazione orizzontale 16:9 (una sezione per pagina)</option>
+          <option value="4:3">Presentazione orizzontale 4:3 (una sezione per pagina)</option>
+          <option value="portrait">Documento verticale A4 (più compatto)</option>
+        </select>
+      </div>
+      <div className="field">
+        <span className="label">Sezioni del report</span>
+        <ul className="report-sections" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          {secs.map((x, i) => (
+            <li key={x.id} className="row" style={{ gap: 8, padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
+              <label className="row" style={{ gap: 8, flex: 1, cursor: 'pointer' }}>
+                <input type="checkbox" className="checkbox" checked={x.enabled} onChange={() => toggle(i)} />
+                <span className="small" style={{ opacity: x.enabled ? 1 : 0.55 }}>{SECTION_LABEL[x.id]}</span>
+              </label>
+              <button type="button" className="btn sm ghost" aria-label={`Sposta su ${SECTION_LABEL[x.id]}`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+              <button type="button" className="btn sm ghost" aria-label={`Sposta giù ${SECTION_LABEL[x.id]}`} disabled={i === secs.length - 1} onClick={() => move(i, 1)}>↓</button>
+            </li>
+          ))}
+        </ul>
+        <div className="hint">Una sezione senza dati nel periodo (per esempio i paesi o i temi) viene omessa da sola. Gli esempi di conversazioni arriveranno con il prossimo aggiornamento.</div>
+      </div>
+    </>
+  )
+}
+
 /**
- * Look of the report PDF and email (wa_clients.report_brand, migration 0020): the client's logo and main colour instead
- * of the Sardesk mark and teal. Logo: PNG or JPG (what a PDF can embed), stored in the public avatars bucket.
+ * Look of the report PDF and email (wa_clients.report_brand, migrations 0020 / 0021): the client's logos with their
+ * role and position (cover, footer of every page), main colour, optional cover image; the service manager's logo comes
+ * from the organisation (Team → Gestore del servizio) unless turned off here. PNG or JPG (what a PDF can embed),
+ * stored in the public avatars bucket.
  */
 function ReportBrand({ client, brand, onChange, setToast }) {
-  const [uploading, setUploading] = useState(false)
-  if (!brand) return <div className="hint">Esegui la migrazione 0020 per usare il logo e il colore del cliente nei report PDF.</div>
+  const [uploading, setUploading] = useState(null)
+  if (!brand) return <div className="hint">Esegui la migrazione 0020 per usare loghi e colore del cliente nei report PDF.</div>
   const color = /^#[0-9a-f]{6}$/i.test(brand.color || '') ? brand.color : ''
-  const pick = async (e) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    if (!['image/png', 'image/jpeg'].includes(file.type)) return setToast('Per il PDF serve un logo PNG o JPG')
-    if (file.size > 2 * 1024 * 1024) return setToast('Logo troppo grande (max 2 MB)')
-    setUploading(true)
-    const path = `${client.id}/report-logo-${Date.now()}.${file.type === 'image/png' ? 'png' : 'jpg'}`
+  const logos = brand.logos || []
+  const upload = async (file, kind) => {
+    if (!file) return null
+    if (!['image/png', 'image/jpeg'].includes(file.type)) { setToast('Serve un’immagine PNG o JPG (anche con sfondo trasparente)'); return null }
+    if (file.size > 2 * 1024 * 1024) { setToast('Immagine troppo grande (max 2 MB)'); return null }
+    setUploading(kind)
+    const path = `${client.id}/report-${kind}-${Date.now()}.${file.type === 'image/png' ? 'png' : 'jpg'}`
     const { error } = await supabase.storage.from('wa-avatars').upload(path, file, { contentType: file.type, cacheControl: '31536000', upsert: false })
-    setUploading(false)
-    if (error) return setToast(`Caricamento non riuscito: ${error.message}`)
-    onChange({ ...brand, logo_url: supabase.storage.from('wa-avatars').getPublicUrl(path).data.publicUrl })
-    setToast('Logo caricato: ricorda di salvare')
+    setUploading(null)
+    if (error) { setToast(`Caricamento non riuscito: ${error.message}`); return null }
+    setToast('Immagine caricata: ricorda di salvare')
+    return supabase.storage.from('wa-avatars').getPublicUrl(path).data.publicUrl
   }
+  const addLogo = async (e) => {
+    const f = e.target.files?.[0]; e.target.value = ''
+    const url = await upload(f, 'logo')
+    if (url) onChange({ ...brand, logos: [...logos, { url, role: logos.some((l) => l.role === 'client') ? 'other' : 'client', cover: true, footer: true }] })
+  }
+  const setLogo = (i, patch) => onChange({ ...brand, logos: logos.map((l, j) => (j === i ? { ...l, ...patch } : l)) })
+  const pickCover = async (e) => { const f = e.target.files?.[0]; e.target.value = ''; const url = await upload(f, 'cover'); if (url) onChange({ ...brand, cover_url: url }) }
   return (
     <div className="field" style={{ marginTop: 6 }}>
-      <label className="label">Aspetto del report PDF ed email</label>
-      <div className="row wrap" style={{ gap: 12, alignItems: 'center' }}>
-        <div style={{ width: 150, height: 52, border: '1px solid var(--border)', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fff', overflow: 'hidden' }}>
-          {brand.logo_url ? <img src={brand.logo_url} alt="Logo del cliente" style={{ maxWidth: 138, maxHeight: 42 }} /> : <span className="small" style={{ color: '#0B1020', fontWeight: 700 }}><span style={{ color: '#07766F' }}>▲</span> Sardesk</span>}
+      <span className="label">Loghi e aspetto del report (PDF ed email)</span>
+      {logos.map((l, i) => (
+        <div key={l.url} className="row wrap" style={{ gap: 10, alignItems: 'center', padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
+          <div style={{ width: 120, height: 44, border: '1px solid var(--border)', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fff' }}>
+            <img src={l.url} alt="" style={{ maxWidth: 108, maxHeight: 36 }} />
+          </div>
+          <select className="select" style={{ width: 'auto' }} aria-label="Di chi è il logo" value={l.role} onChange={(e) => setLogo(i, { role: e.target.value })}>
+            <option value="client">Cliente</option><option value="manager">Gestore del servizio</option><option value="other">Altro (partner, ente)</option>
+          </select>
+          <label className="row small" style={{ gap: 4 }}><input type="checkbox" className="checkbox" checked={l.cover !== false} onChange={(e) => setLogo(i, { cover: e.target.checked })} /> copertina</label>
+          <label className="row small" style={{ gap: 4 }}><input type="checkbox" className="checkbox" checked={l.footer !== false} onChange={(e) => setLogo(i, { footer: e.target.checked })} /> piè di pagina</label>
+          <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, logos: logos.filter((_, j) => j !== i) })}>Togli</button>
         </div>
+      ))}
+      <div className="row wrap" style={{ gap: 10, alignItems: 'center', marginTop: 8 }}>
+        {logos.length < 4 && (
+          <label className="btn sm" style={{ cursor: 'pointer' }}>
+            {uploading === 'logo' ? 'Caricamento…' : 'Aggiungi logo'}
+            <input type="file" accept="image/png,image/jpeg" hidden onChange={addLogo} disabled={!!uploading} />
+          </label>
+        )}
         <label className="btn sm" style={{ cursor: 'pointer' }}>
-          {uploading ? 'Caricamento…' : brand.logo_url ? 'Cambia logo' : 'Carica logo'}
-          <input type="file" accept="image/png,image/jpeg" hidden onChange={pick} disabled={uploading} />
+          {uploading === 'cover' ? 'Caricamento…' : brand.cover_url ? 'Cambia immagine di copertina' : 'Immagine di copertina'}
+          <input type="file" accept="image/png,image/jpeg" hidden onChange={pickCover} disabled={!!uploading} />
         </label>
-        {brand.logo_url && <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, logo_url: '' })}>Togli logo</button>}
+        {brand.cover_url && <><img src={brand.cover_url} alt="Immagine di copertina" style={{ height: 36, borderRadius: 6 }} /><button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, cover_url: '' })}>Togli immagine</button></>}
         <label className="row small" style={{ gap: 6, alignItems: 'center' }}>
           Colore principale
           <input type="color" value={color || '#07766F'} onChange={(e) => onChange({ ...brand, color: e.target.value })} aria-label="Colore principale del report" style={{ width: 40, height: 28, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'none' }} />
         </label>
         {color && <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, color: '' })}>Colore Sardesk</button>}
       </div>
-      <div className="hint">Senza logo e colore il report usa il marchio Sardesk. Logo PNG o JPG, meglio orizzontale su sfondo trasparente o bianco. Un colore molto chiaro viene usato solo per barre e filetti, mai per il testo, così il PDF resta leggibile in stampa.</div>
+      <label className="row small" style={{ gap: 6, marginTop: 8 }}>
+        <input type="checkbox" className="checkbox" checked={brand.use_org_manager !== false} onChange={(e) => onChange({ ...brand, use_org_manager: e.target.checked })} />
+        Usa il logo e il nome del gestore del servizio impostati per l’organizzazione (Team → Gestore del servizio), se qui non c’è un logo “Gestore”
+      </label>
+      <div className="hint">Loghi e immagine: PNG o JPG fino a 2 MB, anche con sfondo trasparente; i loghi orizzontali rendono meglio. Senza loghi e colore il report usa il marchio Sardesk. Un colore molto chiaro viene usato solo per barre e filetti, mai per il testo.</div>
     </div>
   )
 }

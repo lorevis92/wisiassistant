@@ -22,11 +22,11 @@ const INK = '#0B1020', TEXT = '#3A4254', MUTED = '#6B7385', LINE = '#E1E5EE', SO
 const W = 595.28, H = 841.89
 const MX = 56, TOP = 54, BOTTOM = 70
 
-const CHANNEL = { web: 'Widget del sito', standalone: 'Pagina dedicata', telegram: 'Telegram', whatsapp: 'WhatsApp', instagram: 'Instagram', messenger: 'Messenger', email: 'Email' } as Record<string, string>
+export const CHANNEL = { web: 'Widget del sito', standalone: 'Pagina dedicata', telegram: 'Telegram', whatsapp: 'WhatsApp', instagram: 'Instagram', messenger: 'Messenger', email: 'Email' } as Record<string, string>
 
 export type ReportBrand = { color?: string | null; logo?: Uint8Array | null }
 
-const hex = (h: string) => {
+export const hex = (h: string) => {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(h || '').trim())
   const n = parseInt(m ? m[1] : SARDESK_ACCENT.slice(1), 16)
   return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255)
@@ -34,7 +34,7 @@ const hex = (h: string) => {
 /** A valid #rrggbb or the Sardesk accent. */
 export const brandColor = (c?: string | null) => (/^#[0-9a-f]{6}$/i.test(String(c || '').trim()) ? String(c).trim() : SARDESK_ACCENT)
 /** Relative luminance: a light brand colour is used for bars and rules only, never for text. */
-function luminance(h: string) {
+export function luminance(h: string) {
   const n = parseInt(h.slice(1), 16)
   const ch = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4 }
   return 0.2126 * ch((n >> 16) & 255) + 0.7152 * ch((n >> 8) & 255) + 0.0722 * ch(n & 255)
@@ -42,6 +42,10 @@ function luminance(h: string) {
 
 const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 let FONT_BYTES: { regular: Uint8Array; semibold: Uint8Array; italic: Uint8Array } | null = null
+export function fontBytes() {
+  FONT_BYTES ||= { regular: b64(REGULAR), semibold: b64(SEMIBOLD), italic: b64(ITALIC) }
+  return FONT_BYTES
+}
 
 export function fmtDay(d: string | Date | null | undefined, tz = 'Europe/Rome') {
   if (!d) return ''
@@ -50,7 +54,7 @@ export function fmtDay(d: string | Date | null | undefined, tz = 'Europe/Rome') 
   try { return new Intl.DateTimeFormat('it-IT', { timeZone: tz, day: 'numeric', month: 'long', year: 'numeric' }).format(date) } catch { return date.toISOString().slice(0, 10) }
 }
 export const periodLabel = (r: any, tz?: string) => (r.period_start && r.period_end ? `${fmtDay(r.period_start, tz)} – ${fmtDay(r.period_end, tz)}` : '')
-const num = (v: unknown) => new Intl.NumberFormat('it-IT').format(Number(v) || 0)
+export const num = (v: unknown) => new Intl.NumberFormat('it-IT').format(Number(v) || 0)
 
 /** Key figures shown in the PDF (and in the email): only what the report's stats contain. */
 export function keyFigures(stats: any) {
@@ -69,8 +73,8 @@ export const channelRows = (stats: any) =>
   Object.entries((stats?.by_channel || {}) as Record<string, number>).map(([k, v]) => ({ label: CHANNEL[k] || k, value: Number(v) || 0 })).sort((a, b) => b.value - a.value)
 
 // ------------------------------------------------------------------ markdown → blocks
-type Run = { text: string; style: 'regular' | 'bold' | 'italic'; link?: string; code?: boolean }
-type Block =
+export type Run = { text: string; style: 'regular' | 'bold' | 'italic'; link?: string; code?: boolean }
+export type Block =
   | { t: 'h'; level: number; runs: Run[] }
   | { t: 'p'; runs: Run[] }
   | { t: 'li'; runs: Run[]; level: number; marker: string }
@@ -78,7 +82,7 @@ type Block =
   | { t: 'table'; head: Run[][]; rows: Run[][][] }
   | { t: 'hr' }
 
-function inline(src: string, base: Run['style'] = 'regular'): Run[] {
+export function inline(src: string, base: Run['style'] = 'regular'): Run[] {
   const out: Run[] = []
   const rx = /(\*\*\*([^*]+)\*\*\*|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|(?<![\p{L}\d])_([^_]+)_(?![\p{L}\d])|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\))/gu
   let last = 0
@@ -442,10 +446,46 @@ export async function fetchLogo(url?: string | null): Promise<Uint8Array | null>
 /** Brand settings of a client (migration 0020), with the logo downloaded. */
 export async function reportBrand(client: any): Promise<ReportBrand & { logoUrl: string | null }> {
   const rb = client?.report_brand || {}
-  const logoUrl = typeof rb.logo_url === 'string' && rb.logo_url ? rb.logo_url : null
+  const first = Array.isArray(rb.logos) ? (rb.logos.find((l: any) => l?.role === 'client' && l.url) || rb.logos.find((l: any) => l?.url)) : null
+  const logoUrl = typeof rb.logo_url === 'string' && rb.logo_url ? rb.logo_url : first?.url || null
   return { color: brandColor(rb.color), logo: await fetchLogo(logoUrl), logoUrl }
 }
 
 /** File name: "Report_Nome_Cliente_2026-11-01_2026-11-30.pdf" */
 export const pdfFileName = (report: any, client: any) =>
   `Report_${String(client?.name || 'cliente').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '')}${report.period_start ? `_${report.period_start}_${report.period_end}` : ''}.pdf`
+
+// ------------------------------------------------------------------ sectioned reports (migration 0021)
+/**
+ * Logos and look of a sectioned report: the client's logos (wa_clients.report_brand.logos, each with role and where it
+ * goes: cover / footer; the older single logo_url counts as the client's logo), the cover image, the main colour, and
+ * the service manager from the organisation (wa_organizations.report_brand) unless the client has its own manager logo
+ * or turned it off (use_org_manager = false).
+ */
+export async function brandV2(client: any, org: any) {
+  const rb = client?.report_brand || {}
+  const ob = org?.report_brand || {}
+  const list: { url: string; role: string; cover: boolean; footer: boolean }[] = (Array.isArray(rb.logos) ? rb.logos : [])
+    .filter((l: any) => l && typeof l.url === 'string' && l.url)
+    .map((l: any) => ({ url: l.url, role: l.role || 'client', cover: l.cover !== false, footer: l.footer !== false }))
+  if (!list.length && rb.logo_url) list.push({ url: rb.logo_url, role: 'client', cover: true, footer: true })
+  const useOrg = rb.use_org_manager !== false
+  if (useOrg && ob.logo_url && !list.some((l) => l.role === 'manager')) list.push({ url: ob.logo_url, role: 'manager', cover: true, footer: true })
+  const logos = (await Promise.all(list.slice(0, 4).map(async (l) => ({ ...l, bytes: await fetchLogo(l.url) }))))
+    .filter((l) => l.bytes) as { url: string; role: string; cover: boolean; footer: boolean; bytes: Uint8Array }[]
+  return {
+    color: brandColor(rb.color),
+    cover: await fetchLogo(rb.cover_url),
+    logos,
+    manager: useOrg && (ob.name || org?.name) ? { name: ob.name || org?.name, website: ob.website, email: ob.email } : null,
+    // for the email header: the first client logo that is a real image
+    emailLogoUrl: logos.find((l) => l.role === 'client')?.url || logos[0]?.url || null,
+  }
+}
+
+/** The client's organisation row (manager defaults), or null. */
+export async function loadOrg(sb: any, client: any) {
+  if (!client?.org_id) return null
+  const { data } = await sb.from('wa_organizations').select('*').eq('id', client.org_id).maybeSingle()
+  return data || null
+}
