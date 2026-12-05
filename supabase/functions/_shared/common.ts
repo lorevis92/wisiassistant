@@ -67,7 +67,8 @@ export function requireServiceRole(req: Request): Response | null {
 }
 
 // ------------------------------------------------------------------ EMBEDDINGS
-export async function embed(texts: string[]): Promise<number[][]> {
+/** usage (optional): receives the tokens billed for the embeddings (cost of service calculations, wa_usage_log) */
+export async function embed(texts: string[], usage?: { tokens: number }): Promise<number[][]> {
   const key = Deno.env.get('OPENAI_API_KEY')
   if (!key) throw new Error('OPENAI_API_KEY mancante (serve per gli embedding)')
   const out: number[][] = []
@@ -80,6 +81,7 @@ export async function embed(texts: string[]): Promise<number[][]> {
     const j = await r.json()
     if (!r.ok) throw new Error(j.error?.message || 'Embedding error')
     for (const d of j.data) out.push(d.embedding)
+    if (usage) usage.tokens += Number(j.usage?.total_tokens) || 0
   }
   return out
 }

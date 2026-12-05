@@ -10,7 +10,7 @@ import { getFeatures } from './features.ts'
 import { periodLabel, previousPeriod } from './periods.ts'
 import { activeDays, isLowData, LOW_DATA, writeTexts } from './report-text.ts'
 import { buildExample, pickExamples, scoreConversations } from './report-examples.ts'
-import { buildFaq, faqVisible } from './faq.ts'
+import { buildFaq, faqVisible, logFaqUsage } from './faq.ts'
 
 const PAGE = 1000
 async function fetchAll(make: (from: number, to: number) => any) {
@@ -241,7 +241,12 @@ export async function buildReportContent(sb: any, c: any, start: string, end: st
   // frequent questions grouped by meaning, in the Themes' categories (faq.ts)
   let faq: any = null
   if (convs.length && enabledSections(c).includes('faq')) {
-    try { faq = await buildFaq(sb, c, msgs, { prevMsgs, categories: ((themes as any)?.categories || []).map((t: any) => t.name).filter((n: string) => n !== 'Altro'), conversations: convs.length }) } catch (e) { console.warn('faq', (e as Error).message) }
+    try {
+      faq = await buildFaq(sb, c, msgs, { prevMsgs, categories: ((themes as any)?.categories || []).map((t: any) => t.name).filter((n: string) => n !== 'Altro'), conversations: convs.length })
+      // the calculation's cost goes to wa_usage_log (not to the conversations), and is not kept in the report
+      await logFaqUsage(sb, c.id, faq.usage, { source: 'report', period: `${start}..${end}`, questions: faq.total_questions })
+      delete faq.usage
+    } catch (e) { console.warn('faq', (e as Error).message) }
   }
   let text = { intro: '', numbers: '', themes: '', faq: '', quality: '', conclusions: '' }
   let check: any = null

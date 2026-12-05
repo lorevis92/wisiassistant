@@ -85,6 +85,7 @@ export default function Overview({ client }) {
         <div className="small muted" style={{ marginTop: -6 }}>
           Token usati negli ultimi 30 giorni: <span className="num">{Number(s.tokens_30d || 0).toLocaleString('it-IT')}</span> dai visitatori
           {Number(s.test_tokens_30d) > 0 && <> · <span className="num">{Number(s.test_tokens_30d).toLocaleString('it-IT')}</span> per le prove (scheda Prova), conteggiati a parte</>}
+          {Number(s.faq_tokens_30d) > 0 && <> · <span className="num">{Number(s.faq_tokens_30d).toLocaleString('it-IT')}</span> per il raggruppamento delle domande frequenti</>}
         </div>
       )}
 

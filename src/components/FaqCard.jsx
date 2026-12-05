@@ -22,10 +22,11 @@ export default function FaqCard({ client }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [open, setOpen] = useState(null) // group shown in the drill-down
-  const load = async (refresh = false) => {
+  const load = async () => {
     setError(null); setData(null)
     const [from, to] = PERIODS.find((p) => p.id === period).range()
-    try { setData(await callFunction('faq', { client_id: client.id, from, to, refresh })) } catch (e) { setError(e.message) }
+    // recalculated on the server only when the period has new questions (faq function)
+    try { setData(await callFunction('faq', { client_id: client.id, from, to })) } catch (e) { setError(e.message) }
   }
   useEffect(() => { load() }, [client.id, period])
 
@@ -78,7 +79,7 @@ export default function FaqCard({ client }) {
           ))}
           <div className="small muted" style={{ marginTop: 6 }}>
             {data.considered} domande considerate{data.excluded?.small_talk || data.excluded?.off_topic ? ` · escluse ${(data.excluded.small_talk || 0) + (data.excluded.off_topic || 0)} tra saluti, prove e domande fuori tema` : ''}
-            {data.cached_at ? <> · aggiornato {fmtDateTime(data.cached_at)} · <button type="button" className="btn sm ghost" style={{ padding: '0 4px' }} onClick={() => load(true)}>ricalcola</button></> : null}
+            {data.cached_at ? <> · calcolato {fmtDateTime(data.cached_at)}, si aggiorna da solo quando arrivano domande nuove</> : null}
           </div>
         </>
       )}

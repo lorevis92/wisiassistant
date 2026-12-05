@@ -137,7 +137,8 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
     che restano vengono tolte. L'amministratore vede nell'editor cosa è stato tolto e perché.
 - **Domande più frequenti** (`_shared/faq.ts`, migrazione 0022), nel report e nella home del cliente:
   - **Raggruppamento per significato:** con gli embeddings (salvati una volta per domanda in
-    `wa_question_vectors`), poi una chiamata al modello dà a ogni gruppo un titolo breve e la categoria. Nel report
+    `wa_question_vectors`), poi una chiamata a un modello piccolo e fisso dà a ogni gruppo un titolo breve e la
+    categoria. Il modello è Claude Haiku 5.5, o quello del segreto `FAQ_MODEL`; mai quello del cliente. Nel report
     sono le categorie dei Temi; nella home quelle dell'ultimo report. I gruppi con lo stesso titolo si uniscono.
   - **Esclusioni:** saluti, ringraziamenti, prove e domande fuori tema restano nei totali ma non nell'elenco.
   - **Conteggi:** numero di domande, percentuale sulle domande considerate, 1–2 esempi anonimizzati con le regole
@@ -148,9 +149,13 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   - **Nel report:** sezione attivabile e riordinabile "Domande più frequenti", con commento modificabile. Con pochi
     dati (meno di 20 conversazioni) mostra al massimo 5 gruppi senza percentuali; se nessun gruppo ha più di una
     domanda la sezione non c'è.
-  - **Nella home:** funzione `faq` con filtro per periodo e risultato salvato per 6 ore (`wa_faq_cache`). Con pochi
+  - **Nella home:** funzione `faq` con filtro per periodo. Il risultato salvato (`wa_faq_cache`) si riusa finché nel
+    periodo non arrivano domande nuove, verificato con un'impronta: numero di domande e data dell'ultima. Con pochi
     dati compare la nota "dati ancora pochi". Cliccando un gruppo si vedono le conversazioni, che si aprono in
     Conversazioni (`?c=<id>`).
+  - **Costo:** i token dei titoli e degli embeddings delle domande nuove sono registrati a parte dalle conversazioni
+    (`wa_usage_log`, migrazione 0024), con l'origine (home o report). Nella Panoramica compaiono separati
+    (`faq_tokens_30d`).
 - **Esempi di conversazioni** (`_shared/report-examples.ts`, funzione `report-examples`):
   - **Proposta automatica** al momento della generazione: conversazioni complete (3–10 messaggi), con una risposta
     con fonte, feedback positivo o ringraziamento dell'utente, senza domande senza risposta, feedback negativi o
