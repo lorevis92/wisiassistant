@@ -245,6 +245,36 @@ che cambia, domanda sulla data).
 - **Trasparenza**: solo in *Perché ha risposto così* si vedono la data di oggi usata, se la domanda è stata considerata
   legata al tempo e la data di ogni fonte (dichiarata, con l'origine, o stimata).
 
+## Pagina Crawling come flusso unico
+
+- **Ordine della pagina:**
+  - "Crawling", il flusso operativo, che sostituisce "Scopri & crawla";
+  - "Pagine indicizzate";
+  - storico delle esecuzioni;
+  - regole include/exclude.
+- **Barra dei passi:** 1 Trova le pagine → 2 Scegli le pagine → 3 Avvia il crawling → 4 Risultato. Il passo attuale
+  è evidenziato, quelli fatti sono spuntati.
+- **Passo 1:** ricerca delle pagine con l'avanzamento in tempo reale e le regole attive in un riquadro compatto.
+- **Passo 2:** filtri e selezione veloce: tutte, nessuna, solo nuove, solo modificate (secondo la data delle sitemap
+  rispetto all'ultimo crawling), per sezione del sito.
+- **Barra d'azione:** fissa in basso, con il riepilogo (nuove, modificate, già aggiornate, tempo stimato) e
+  "Avvia il crawling di N pagine". È disattivata con il motivo quando non si può avviare, e chiede una conferma
+  leggera sopra le 300 pagine.
+- **Durante il crawling:** in cima un pannello con:
+  - percentuale, pagine fatte su totali e pagina in lavorazione;
+  - velocità, tempo trascorso e rimanente;
+  - nuove, aggiornate, invariate ed errori;
+  - Pausa/Riprendi e Interrompi (crawler `POST /crawl/control`).
+  
+  Ogni pagina mostra il suo stato: in coda, in lavorazione, fatta o errore con il motivo (crawler
+  `GET /crawl/status`). Il crawling continua sul crawler anche chiudendo il browser. Nel menu del cliente e nella
+  Panoramica c'è l'indicatore "Crawling in corso".
+- **Al termine:** riepilogo con durata, conteggi e avvisi, "Vedi le pagine indicizzate" e "Riprova le pagine con
+  errore".
+- **Crawler:** una pausa vale anche dopo un riavvio (stato `paused`, non ripreso da solo). Un crawling interrotto
+  chiude il job con stato `cancelled` e il contenuto già indicizzato resta. Il risultato della ricerca porta il
+  `lastmod` delle sitemap.
+
 ## Mapping veloce e trasparente (migrazione 0017)
 
 - **Prima le sitemap**: robots.txt, `sitemap.xml`, indici, `.gz` e sitemap HTML (`sitemap.html`, `page-sitemap.html`,

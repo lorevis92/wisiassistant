@@ -97,7 +97,10 @@ export default function ClientPage() {
 
       <nav className="subnav" aria-label="Sezioni del cliente">
         {TABS.filter(([, , flag]) => !flag || features[flag]).map(([path, label]) => (
-          <NavLink key={path} to={`/clients/${id}/${path}`} end={path === ''} className={({ isActive }) => (isActive ? 'active' : '')}>{label}</NavLink>
+          <NavLink key={path} to={`/clients/${id}/${path}`} end={path === ''} className={({ isActive }) => (isActive ? 'active' : '')}>
+            {label}
+            {path === 'crawling' && ['crawling', 'mapping'].includes(client.status) && <span className="nav-live" title="Crawling in corso" aria-label="Crawling in corso" />}
+          </NavLink>
         ))}
       </nav>
 

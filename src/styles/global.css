@@ -552,3 +552,24 @@ button.org-card-new:hover .org-new-plus { transform: rotate(90deg) scale(1.06); 
 .auto-rule .mono { overflow-wrap: anywhere; }
 .map-progress .crawl-stats { margin-top: 12px; }
 .faq-row:hover, .faq-row:focus-visible { background: var(--surfaceAlt) !important; outline: none; }
+
+/* ------------------------------------------------------------------ crawling flow */
+.csteps { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; }
+.cstep { flex: 1 1 150px; display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--textSecondary); font-size: var(--fs-sm); min-width: 0; }
+.cstep-dot { width: 24px; height: 24px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; background: var(--surfaceAlt); color: var(--textMuted); border: 1px solid var(--border); }
+.cstep-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cstep.current { border-color: var(--primaryBorder, var(--teal)); background: var(--primaryLight); color: var(--heading); font-weight: 600; }
+.cstep.current .cstep-dot { background: var(--grad); color: var(--onPrimary, #04070C); border-color: transparent; }
+.cstep.done .cstep-dot { background: color-mix(in srgb, var(--green, #16a34a) 18%, var(--surface)); color: var(--green, #16a34a); border-color: transparent; }
+.cstep.done { color: var(--text); }
+.rules-box { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 10px; background: var(--surfaceAlt); }
+.rules-box > div { flex: 1 1 320px; min-width: 0; }
+.action-bar { position: sticky; bottom: 12px; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border: 1px solid var(--primaryBorder, var(--border)); border-radius: var(--r-card); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 10px 30px -12px rgba(10, 16, 32, .35); }
+.action-summary { flex: 1 1 260px; min-width: 0; }
+.action-bar .btn.primary { flex: none; }
+.crawl-panel { border-color: var(--primaryBorder, var(--border)); }
+.crawl-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--teal, #22E6D6); margin-left: 6px; vertical-align: middle; animation: wa-live 1.4s ease-in-out infinite; }
+@keyframes wa-live { 50% { opacity: .3 } }
+@media (prefers-reduced-motion: reduce) { .nav-live { animation: none; } }
+@media (max-width: 640px) { .action-bar { bottom: 8px; padding: 10px 12px; } .action-bar .btn.primary { width: 100%; } .cstep { flex-basis: 45%; } }

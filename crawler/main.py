@@ -718,6 +718,8 @@ class MapRun:
                 "auto_excluded": {u: r[1] for u, r in self.excluded.items()},
                 "auto_rule": {u: r[0] for u, r in self.excluded.items()},
                 "rule_excluded": sum(1 for u in urls if not allowed_by_rules(u, self.inc, self.exc)),
+                # sitemap <lastmod> of the found pages: the dashboard tells modified pages from up-to-date ones
+                "lastmod": {u: lm for u in urls[:20000] if (lm := sitemap_lastmod(u))},
             })
         return out
 
@@ -1005,6 +1007,12 @@ class CrawlReq(BaseModel):
 
 
 ACTIVE_JOB = "in.(queued,mapping,running)"
+# a paused job holds the client (no second crawl) but is not resumed automatically after a restart
+BUSY_JOB = "in.(queued,mapping,running,paused)"
+# pause / stop asked from the dashboard (POST /crawl/control), read before each page
+JOB_CONTROL: dict[str, str] = {}
+# live state of every page of the jobs of this process (GET /crawl/status): job → {client_id, states {url: [state, detail]}}
+JOB_PAGES: dict[str, dict] = {}
 # columns added by later migrations (0003, 0015): if one is missing, only that column is dropped from the update
 EXT_JOB_FIELDS = {"trigger", "mapped_count", "new_count", "updated_count", "unchanged_count", "removed_count", "summary",
                   "heartbeat_at", "empty_count", "resumed_count", "duration_s"}
@@ -1124,15 +1132,75 @@ async def crawl(req: CrawlReq, bg: BackgroundTasks, auth=Depends(require_auth)):
     urls = sorted({u for u in req.urls if u.startswith("http")})  # never manual content (wisi://…)
     if not urls:
         raise HTTPException(400, "Nessun URL")
-    running = await sb("GET", "wa_crawl_jobs", params={"client_id": f"eq.{req.client_id}", "status": ACTIVE_JOB, "select": "id"})
+    running = await sb("GET", "wa_crawl_jobs", params={"client_id": f"eq.{req.client_id}", "status": BUSY_JOB, "select": "id"})
     if running:
-        raise HTTPException(409, "Un crawl è già in corso per questo cliente")
+        raise HTTPException(409, "Un crawl è già in corso (o in pausa) per questo cliente")
     job = await create_job(req.client_id, "queued", len(urls), "manual")
     plan = new_plan("manual", urls, prev_status=client.get("status") or "new")
     await save_state(job["id"], plan)
     bg.add_task(run_job, client, job["id"], plan)
     return {"job_id": job["id"], "count": len(urls)}
 
+
+
+class CrawlCtlReq(BaseModel):
+    client_id: str
+    action: str  # pause | resume | stop
+
+
+@app.post("/crawl/control")
+async def crawl_control(req: CrawlCtlReq, auth=Depends(require_auth)):
+    """Pause, resume or stop the client's crawl (dashboard). Takes effect before the next page; pages in progress
+    finish. A job paused when the crawler restarted is resumed from its saved state; stopping it closes it."""
+    await check_client_access(auth, req.client_id)
+    if req.action not in ("pause", "resume", "stop"):
+        raise HTTPException(400, "Azione non valida")
+    jobs = await sb("GET", "wa_crawl_jobs", params={"client_id": f"eq.{req.client_id}", "status": BUSY_JOB, "select": "id,status,trigger", "order": "created_at.desc", "limit": "1"})
+    if not jobs:
+        raise HTTPException(404, "Nessun crawling in corso")
+    job = jobs[0]
+    jid = job["id"]
+    here = jid in _running_jobs
+    if req.action == "pause":
+        if not here:
+            raise HTTPException(409, "Il crawling non è in esecuzione in questo momento: riprova tra poco")
+        JOB_CONTROL[jid] = "pause"
+        return {"job_id": jid, "status": "pausing"}
+    if req.action == "resume":
+        if here:
+            JOB_CONTROL.pop(jid, None)
+            return {"job_id": jid, "status": "running"}
+        plan = await load_state(jid)
+        if not plan:
+            raise HTTPException(409, "Stato del crawling non trovato: avvialo di nuovo")
+        client = await get_client(req.client_id)
+        _running_jobs.add(jid)
+        await patch_job(jid, {"status": "running", "heartbeat_at": now()})
+        spawn(_resume(client, jid, plan, False))
+        return {"job_id": jid, "status": "running"}
+    # stop
+    if here:
+        JOB_CONTROL[jid] = "stop"
+        return {"job_id": jid, "status": "stopping"}
+    await patch_job(jid, {"status": "cancelled", "finished_at": now(), "current_url": None, "error": "Interrotto dall’utente mentre era in pausa."})
+    await drop_state(jid)
+    with contextlib.suppress(Exception):
+        c = await get_client(req.client_id)
+        if c.get("status") in ("crawling", "mapping"):
+            await sb("PATCH", "wa_clients", params={"id": f"eq.{req.client_id}"}, json={"status": "ready"})
+    return {"job_id": jid, "status": "cancelled"}
+
+
+@app.get("/crawl/status")
+async def crawl_status(client_id: str, auth=Depends(require_auth_cached)):
+    """Live state of every page of the client's current (or last, while this process runs) crawl:
+    queued | working | done (with the outcome) | error (with the reason)."""
+    await check_access_cached(auth, client_id)
+    for jid, info in reversed(list(JOB_PAGES.items())):
+        if info.get("client_id") == client_id:
+            states = info["states"]
+            return {"job_id": jid, "pages": [[u, s[0], s[1]] for u, s in list(states.items())[:5000]], "total": len(states)}
+    return {"job_id": None, "pages": [], "total": 0}
 
 def page_links(html: str, base: str, root: str) -> set[str]:
     """Same-site links of a crawled page (raw HTML, menus included), normalized."""
@@ -1218,8 +1286,36 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
     root = plan.get("root")
     t_run, elapsed0 = time.monotonic(), float(plan.get("elapsed") or 0)
 
-    def elapsed() -> float:
-        return elapsed0 + time.monotonic() - t_run
+    def elapsed() -> float:  # without the time spent paused
+        return elapsed0 + time.monotonic() - t_run - st.get("paused_s", 0.0)
+
+    # live page states for the dashboard: done before a resume, queued after
+    pages_live = {"client_id": cid, "started": now(), "states": {u: ["done" if i < plan.get("next", 0) else "queued", ""] for i, u in enumerate(queue)}}
+    JOB_PAGES[job_id] = pages_live
+    for old in [k for k in JOB_PAGES if k != job_id and JOB_PAGES[k].get("client_id") == cid]:
+        JOB_PAGES.pop(old, None)
+
+    def page_state(u: str, state: str, detail: str = "") -> None:
+        pages_live["states"][u] = [state, detail[:200]]
+
+    async def wait_if_paused() -> bool:
+        """Pause asked: the job shows 'paused' and waits (heartbeat kept alive). Returns False when it must stop."""
+        if JOB_CONTROL.get(job_id) == "pause":
+            t0 = time.monotonic()
+            await patch_job(job_id, {"status": "paused", "heartbeat_at": now(), "current_url": None})
+            log.info("crawl PAUSED job=%s", job_id)
+            beat = time.monotonic()
+            while JOB_CONTROL.get(job_id) == "pause":
+                await asyncio.sleep(1)
+                if time.monotonic() - beat > 30:
+                    beat = time.monotonic()
+                    with contextlib.suppress(Exception):
+                        await patch_job(job_id, {"heartbeat_at": now()})
+            st["paused_s"] = st.get("paused_s", 0.0) + time.monotonic() - t0
+            if JOB_CONTROL.get(job_id) != "stop":
+                await patch_job(job_id, {"status": "running", "heartbeat_at": now()})
+                log.info("crawl RESUMED job=%s", job_id)
+        return JOB_CONTROL.get(job_id) != "stop"
 
     log.info("crawl %s job=%s client=%s trigger=%s queue=%d next=%d", "RESUME" if resumed else "START", job_id, cid, trigger, len(queue), plan.get("next", 0))
     start = {"status": "running", "total_count": len(queue), "heartbeat_at": now()}
@@ -1346,9 +1442,15 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
 
     async def one(crawler, u: str):
         async with sem:
+            # checked right before the page, with the slot taken: the pages waiting for a slot stay waiting while paused
+            if not await wait_if_paused():
+                return  # stopped: the page stays 'queued' (not processed)
+            page_state(u, "working")
             try:
                 await crawl_one(crawler, u)
             finally:
+                if pages_live["states"].get(u, [""])[0] == "working":
+                    page_state(u, "done")
                 await progress()
 
     async def crawl_one(crawler, u: str):
@@ -1431,6 +1533,7 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                                sitemap_lastmod=sitemap_lastmod(page_url, u, final_url))
             outcome = await index_page(cid, page_url, title, md, lambda: extract_anchor_map(res.html or ""), target, dates)
             counts[outcome] += 1
+            page_state(u, "done", {"new": "nuova", "updated": "aggiornata", "unchanged": "invariata", "empty": "vuota"}.get(outcome, outcome))
             if target and target.get("status") == "gone" and outcome != "empty":
                 # it had disappeared and is back: re-enable it (only pages the crawler itself disabled)
                 await upsert_page(cid, page_url, {"enabled": True})
@@ -1439,6 +1542,7 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
             st["errors"] += 1
             reason = failure_reason((str(e) or type(e).__name__).strip())
             reasons[reason[:200]] += 1
+            page_state(u, "error", reason)
             log.warning("crawl page FAILED job=%s url=%s error=%s", job_id, u, reason[:500])
             try:
                 if was_indexed:
@@ -1483,10 +1587,23 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                 if crawler is not None:
                     with contextlib.suppress(Exception):
                         await crawler.close()
+            if JOB_CONTROL.get(job_id) == "stop":
+                break  # the pages of this batch that were not started stay unprocessed
             plan.update(next=plan["next"] + len(batch), unlinked=sorted(unlinked), counts=dict(counts), reasons=dict(reasons),
                         done=st["done"], errors=st["errors"], elapsed=elapsed())
             await save_state(job_id, plan)
             await progress(force=True)
+            if JOB_CONTROL.get(job_id) == "stop":
+                break
+            for u in queue[plan["next"]:]:  # pages discovered while crawling join the live list
+                pages_live["states"].setdefault(u, ["queued", ""])
+
+        if JOB_CONTROL.pop(job_id, None) == "stop":
+            left = sum(1 for s in pages_live["states"].values() if s[0] == "queued")
+            msg = f"Interrotto dall’utente: {left} pagine non elaborate. Il contenuto già indicizzato resta attivo."
+            log.info("crawl STOPPED job=%s %s", job_id, summary_text())
+            await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": restore, "last_crawl_at": now()})
+            return await finish("cancelled", msg)
 
         held = None
         if gone_list:
@@ -1791,7 +1908,7 @@ async def recrawl_now(req: RecrawlReq, bg: BackgroundTasks, auth=Depends(require
     client = await get_client(req.client_id)
     if not client.get("domain"):
         raise HTTPException(400, "Il cliente non ha un sito principale impostato")
-    if await sb("GET", "wa_crawl_jobs", params={"client_id": f"eq.{req.client_id}", "status": ACTIVE_JOB, "select": "id"}):
+    if await sb("GET", "wa_crawl_jobs", params={"client_id": f"eq.{req.client_id}", "status": BUSY_JOB, "select": "id"}):
         raise HTTPException(409, "Un crawl è già in corso per questo cliente")
     bg.add_task(recrawl_client, req.client_id, "manual_recrawl")
     return {"status": "started"}

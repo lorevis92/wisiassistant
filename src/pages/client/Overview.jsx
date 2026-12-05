@@ -71,6 +71,11 @@ export default function Overview({ client }) {
   return (
     <div className="col" style={{ gap: 16 }}>
       <Toast msg={toast} />
+      {['crawling', 'mapping'].includes(client.status) && (
+        <Link to={`/clients/${client.id}/crawling`} className="callout small row" style={{ gap: 8, textDecoration: 'none', color: 'var(--text)' }}>
+          <span className="nav-live" style={{ marginLeft: 0 }} aria-hidden="true" /> Crawling in corso: segui l’avanzamento nella pagina Crawling
+        </Link>
+      )}
       <div className="grid4">
         <Stat k="Pagine indicizzate" v={s?.pages_indexed ?? '–'} s={`${s?.chunks ?? 0} sezioni di testo`} />
         <Stat k="Conversazioni (30 giorni)" v={s?.conversations_30d ?? '–'} s={`${s?.messages_30d ?? 0} messaggi`} />
