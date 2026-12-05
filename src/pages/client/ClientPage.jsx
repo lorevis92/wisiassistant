@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Navigate, Route, Routes, useParams } from 'react-router-dom'
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { standaloneUrl, BRAND } from '../../lib/brand'
 import { supabase, callCrawler } from '../../lib/supabase'
 import { fmtDateTime } from '../../lib/utils'
@@ -59,6 +59,7 @@ export default function ClientPage() {
   }, [id])
 
   // tabs off-screen on a narrow screen: fade the edge that has more, and bring the active tab into view
+  const here = useLocation().pathname.replace(/\/+$/, '')
   const subnav = useRef(null)
   const [more, setMore] = useState('')
   const edges = () => {
@@ -112,7 +113,10 @@ export default function ClientPage() {
 
       <nav className="subnav" aria-label="Sezioni del cliente" ref={subnav} data-more={more || undefined} onScroll={edges}>
         {TABS.filter(([, , flag]) => !flag || features[flag]).map(([path, label]) => (
-          <NavLink key={path} to={`/clients/${id}/${path}`} end={path === ''} className={({ isActive }) => (isActive ? 'active' : '')}>
+          <NavLink key={path} to={path ? `/clients/${id}/${path}` : `/clients/${id}`} end={path === ''}
+            // Panoramica is active at /clients/:id with or without the trailing slash
+            className={({ isActive }) => (isActive || (path === '' && here === `/clients/${id}`) ? 'active' : '')}
+            aria-current={path === '' && here === `/clients/${id}` ? 'page' : undefined}>
             {label}
             {path === 'crawling' && ['crawling', 'mapping'].includes(client.status) && <span className="nav-live" title="Lettura del sito in corso" aria-label="Lettura del sito in corso" />}
           </NavLink>

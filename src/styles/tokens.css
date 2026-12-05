@@ -149,8 +149,8 @@
   --accent: #E0384A;
   --accentSoft: rgba(224, 56, 74, 0.09);
 
-  --green: #08794C;               /* 4.7:1 on its own soft fill (badges) */
-  --greenSoft: rgba(8, 121, 76, 0.10);
+  --green: #067046;               /* 5.3:1 on its own soft fill (badges), margin for tinted backdrops */
+  --greenSoft: rgba(6, 112, 70, 0.10);
   --yellow: #9A6200;
   --yellowSoft: rgba(154, 98, 0, 0.10);
   --danger: #D6283C;
