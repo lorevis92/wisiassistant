@@ -750,7 +750,8 @@ button.chip.on, .chip.on { border-color: var(--primaryBorder); background: var(-
 @media (max-width: 1100px) { .overview-stats .outcome { grid-column: 1 / -1; } }
 @media (max-width: 560px) {
   .attention-list li { grid-template-columns: 10px minmax(0, 1fr); }
-  .attention-list li > .btn, .attention-list li > .row, .attention-list li > .attention-actions { grid-column: 2; justify-self: start; align-items: flex-start; }
+  .attention-list li > .btn, .attention-list li > .row, .attention-list li > .attention-actions { grid-column: 2; justify-self: start; }
+  .attention-list li > .attention-actions { align-items: flex-start; }
   .outcome-legend { grid-template-columns: minmax(0, 1fr); }
   .outcome-legend > div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
   .outcome-legend dd { margin: 0; }
