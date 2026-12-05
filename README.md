@@ -245,6 +245,38 @@ che cambia, domanda sulla data).
 - **Trasparenza**: solo in *Perché ha risposto così* si vedono la data di oggi usata, se la domanda è stata considerata
   legata al tempo e la data di ogni fonte (dichiarata, con l'origine, o stimata).
 
+## Ricrawl periodico robusto (migrazione 0025)
+
+- **Frequenza per cliente:** spenta, giornaliera, settimanale o mensile (Impostazioni → Crawling). I clienti nuovi
+  partono da settimanale; quelli esistenti non cambiano. Parte nella finestra notturna (`RECRAWL_WINDOW`).
+  "Esegui ora" resta disponibile.
+- **Pagine escluse:** "Elimina e non reindicizzare più" (Pagine indicizzate, Novità) toglie la pagina e i suoi
+  chunk e scrive l'URL in `wa_crawl_exclusions`. Il crawler non la richiede più in nessun ricrawl, crawling o
+  `/crawl` manuale. Nella scelta delle pagine appare come "Esclusa a mano" e non è selezionabile. Le pagine
+  escluse dalle regole del cliente restano escluse come prima. Nella pagina Crawling, "Pagine escluse" ha
+  "Ripristina" e "Ripristina e indicizza ora".
+- **Pagine nuove:** ogni ricrawl parte da home, sitemap e pagine note e segue i link interni, rispettando regole
+  ed esclusioni. Le pagine nuove entrano da sole nella base di conoscenza con `wa_pages.auto_added_at`.
+  Compaiono in "Novità dall'ultimo aggiornamento" (pagina Crawling e Panoramica), con la data e l'azione rapida
+  "Elimina e non reindicizzare più". "Segna come viste" imposta `wa_clients.news_seen_at` e azzera il contatore.
+- **Pagine sparite:** escono solo dopo un 404/410 confermato (seconda richiesta indipendente) in due ricrawl di
+  fila. Il primo imposta `wa_pages.gone_checks = 1` e tiene il contenuto. Qualsiasi altra risposta azzera il
+  contatore. Un errore di altro tipo tiene l'ultimo contenuto valido.
+- **Protezione dai guasti:** prima di scrivere qualsiasi cosa il ricrawl legge un campione di 10 pagine già
+  indicizzate. L'esecuzione si ferma come `review` ("da verificare") senza toccare la base di conoscenza se:
+  - più della metà del campione non è leggibile;
+  - il sito non risponde e non ha sitemap (zero pagine);
+  - dopo 20 pagine gli errori superano il 50%;
+  - alla fine gli errori sono più del 50%, oppure nessuna pagina è stata letta.
+
+  Anche più del 50% delle pagine indicizzate sparite in una volta porta a "da verificare", senza rimozioni.
+  L'avviso compare in testa a tutte le pagine del cliente, nello storico e nelle impostazioni.
+- **Ultimo aggiornamento dei contenuti:** `wa_clients.last_crawl_at` (solo esecuzioni riuscite) è mostrato nella
+  Panoramica. Nei report è in `content.knowledge` / `stats.content_updated_at`, sulla copertina del PDF e nel
+  testo.
+- **Storico:** per ogni esecuzione mostra nuove, aggiornate, invariate, rimosse, errori e durata. Sotto, il
+  dettaglio: URL trovati, pagine non trovate in attesa di conferma, motivo dello stato "da verificare".
+
 ## Pagina Crawling come flusso unico
 
 - **Ordine della pagina:**

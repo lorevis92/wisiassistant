@@ -45,6 +45,7 @@ export function StatusBadge({ status }) {
     running: ['yellow', 'In corso'],
     queued: ['muted', 'In coda'],
     skipped: ['muted', 'Saltato'],
+    review: ['yellow', 'Da verificare'],
     draft: ['yellow', 'Bozza'],
     approved: ['green', 'Approvato'],
     sent: ['green', 'Inviato'],

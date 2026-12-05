@@ -4,6 +4,7 @@ import { supabase, realOnly } from '../../lib/supabase'
 import { Stat, EmptyState, useToast, Toast } from '../../components/ui'
 import BarChart from '../../components/BarChart'
 import LastCrawl from '../../components/LastCrawl'
+import CrawlNews from '../../components/CrawlNews'
 import FaqCard from '../../components/FaqCard'
 import { modelLabel } from '../../lib/models'
 import { daysAgo, fmtDateTime } from '../../lib/utils'
@@ -76,8 +77,9 @@ export default function Overview({ client }) {
           <span className="nav-live" style={{ marginLeft: 0 }} aria-hidden="true" /> Crawling in corso: segui l’avanzamento nella pagina Crawling
         </Link>
       )}
+      <CrawlNews client={client} setToast={setToast} compact />
       <div className="grid4">
-        <Stat k="Pagine indicizzate" v={s?.pages_indexed ?? '–'} s={`${s?.chunks ?? 0} sezioni di testo`} />
+        <Stat k="Pagine indicizzate" v={s?.pages_indexed ?? '–'} s={client.last_crawl_at ? `Contenuti aggiornati il ${fmtDateTime(client.last_crawl_at)}` : `${s?.chunks ?? 0} sezioni di testo`} />
         <Stat k="Conversazioni (30 giorni)" v={s?.conversations_30d ?? '–'} s={`${s?.messages_30d ?? 0} messaggi`} />
         {features.inbox
           ? <Stat k="Risolte dall’assistente" v={s?.resolution_rate != null ? `${s.resolution_rate}%` : '–'} s="senza passaggio a operatore" />
@@ -145,7 +147,8 @@ export default function Overview({ client }) {
             <dt>Lingua</dt><dd>{client.language || 'auto'}</dd>
             {handoffActive(client, features) && <><dt>Email operatore</dt><dd className="mono">{client.escalation_email || '–'}</dd></>}
             <dt>Soglia di confidenza</dt><dd className="num">{client.confidence_threshold ?? 0.35}</dd>
-            <dt>Ultimo crawl</dt><dd className="num">{client.last_crawl_at ? fmtDateTime(client.last_crawl_at) : '–'}</dd>
+            <dt>Ultimo aggiornamento dei contenuti</dt><dd className="num">{client.last_crawl_at ? fmtDateTime(client.last_crawl_at) : '–'}</dd>
+            <dt>Aggiornamento automatico</dt><dd>{{ none: 'Spento', daily: 'Giornaliero', weekly: 'Settimanale', monthly: 'Mensile' }[client.recrawl_frequency || 'none'] || client.recrawl_frequency}{client.last_recrawl_status === 'review' ? ' · ultimo da verificare' : ''}</dd>
           </dl>
           <Link className="btn sm" to={`/clients/${client.id}/settings`} style={{ marginTop: 14 }}>Modifica impostazioni</Link>
           <style>{`.kv{display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:10px 18px;margin:0;font-size:var(--fs-sm)}.kv dt{color:var(--textSecondary)}.kv dd{margin:0;font-weight:500}`}</style>

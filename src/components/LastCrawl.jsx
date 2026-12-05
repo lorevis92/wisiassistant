@@ -5,7 +5,7 @@ import { fmtDateTime } from '../lib/utils'
 
 const BASE = 'id,status,trigger,created_at,started_at,finished_at,total_count,done_count,error_count,new_count,updated_count,unchanged_count,removed_count,error,current_url'
 const EXTRA = ',empty_count,duration_s,resumed_count' // migration 0015
-const ACTIVE = ['queued', 'mapping', 'running']
+const ACTIVE = ['queued', 'mapping', 'running', 'paused']
 const TRIGGER = { manual: 'pagine scelte a mano', scheduled: 'automatico', manual_recrawl: 'avviato a mano' }
 
 /** Working time of a job: measured by the crawler (pauses for restarts excluded), else start → end. */
@@ -33,7 +33,7 @@ export default function LastCrawl({ client }) {
   const [active, setActive] = useState(null)
 
   const load = async () => {
-    const [done, run] = await Promise.all([latest(client.id, ['done', 'error']), latest(client.id, ACTIVE)])
+    const [done, run] = await Promise.all([latest(client.id, ['done', 'error', 'review']), latest(client.id, ACTIVE)])
     setLast(done); setActive(run)
   }
   useEffect(() => { load() }, [client.id])
@@ -63,7 +63,7 @@ export default function LastCrawl({ client }) {
         {last && (
           <span className="row small secondary" style={{ gap: 8 }}>
             {fmtDateTime(last.finished_at || last.started_at || last.created_at)} · {TRIGGER[last.trigger] || 'manuale'}
-            <StatusBadge status={last.status === 'error' ? 'failed' : 'ok'} />
+            <StatusBadge status={last.status === 'error' ? 'failed' : last.status === 'review' ? 'review' : 'ok'} />
           </span>
         )}
       </div>

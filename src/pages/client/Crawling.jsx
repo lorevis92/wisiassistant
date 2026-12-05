@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase, callCrawler, fetchAll } from '../../lib/supabase'
-import { StatusBadge, Toast, useToast, Modal, EmptyState, ConfirmModal } from '../../components/ui'
+import { StatusBadge, Toast, useToast, Modal, EmptyState, ConfirmModal, RowMenu } from '../../components/ui'
+import CrawlNews from '../../components/CrawlNews'
+import { excludeForever, restoreExcluded, loadExclusions } from '../../lib/crawlExclusions'
 import { fmtDateTime, matchesPattern, staleYear, urlPathPrefixes, batched } from '../../lib/utils'
 import LastCrawl, { jobDuration } from '../../components/LastCrawl'
 import { AUTO_RULES, AUTO_RULE_LABEL } from '../../lib/crawlRules'
@@ -39,7 +41,7 @@ export default function Crawling({ client, reload }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'wa_crawl_jobs', filter: `client_id=eq.${client.id}` }, (p) => {
         if (!p.new?.id) return
         setJob((cur) => (!cur || cur.id === p.new.id || p.eventType === 'INSERT' ? p.new : cur))
-        if (['done', 'error', 'cancelled'].includes(p.new.status)) { reload(); if (p.new.status === 'done') setLastDone(p.new) }
+        if (['done', 'error', 'cancelled', 'review'].includes(p.new.status)) { reload(); if (p.new.status === 'done') setLastDone(p.new) }
       }).subscribe()
     return () => { supabase.removeChannel(ch) }
   }, [client.id])
@@ -51,7 +53,7 @@ export default function Crawling({ client, reload }) {
     let seen = ''
     try { seen = localStorage.getItem(seenKey(client.id)) || '' } catch { /* private mode */ }
     const recent = job.finished_at && Date.now() - new Date(job.finished_at).getTime() < 7 * 86400000
-    setSummaryFor(recent && seen !== job.id && ['done', 'error', 'cancelled'].includes(job.status) && job.trigger === 'manual' ? job : null)
+    setSummaryFor(recent && seen !== job.id && ['done', 'error', 'cancelled', 'review'].includes(job.status) && job.trigger === 'manual' ? job : null)
   }, [job?.id, job?.status, active])
   const closeSummary = () => { try { localStorage.setItem(seenKey(client.id), job.id) } catch { /* ignore */ } setSummaryFor(null) }
 
@@ -90,6 +92,7 @@ export default function Crawling({ client, reload }) {
       {active && <CrawlPanel job={job} onControl={control} />}
       {!active && summaryFor && <CrawlSummary job={summaryFor} live={live} onPages={() => { setTab('pages'); closeSummary() }} onRetry={retryErrors} onClose={closeSummary} />}
       {!active && !summaryFor && <LastCrawl client={client} />}
+      <CrawlNews client={client} setToast={setToast} onChange={reload} />
       <div className="tabs" role="tablist" aria-label="Sezioni del crawling">
         <button type="button" role="tab" aria-selected={tab === 'crawl'} className={`tab ${tab === 'crawl' ? 'active' : ''}`} onClick={() => setTab('crawl')}>Crawling</button>
         <button type="button" role="tab" aria-selected={tab === 'pages'} className={`tab ${tab === 'pages' ? 'active' : ''}`} onClick={() => setTab('pages')}>Pagine indicizzate</button>
@@ -98,6 +101,7 @@ export default function Crawling({ client, reload }) {
         ? <CrawlFlow client={client} reload={reload} setToast={setToast} job={job} active={active} live={live} lastDone={lastDone} finished={!!summaryFor} />
         : <IndexedPages client={client} setToast={setToast} />}
       <CrawlHistory client={client} />
+      <ExcludedPages client={client} setToast={setToast} />
       <div className="card tight row between wrap" style={{ gap: 8 }}>
         <span className="small"><b style={{ color: 'var(--heading)' }}>Regole include/exclude</b> <span className="secondary">· valgono per il mapping, il crawling e i re-crawl automatici</span></span>
         <RulesEditor client={client} reload={reload} setToast={setToast} />
@@ -271,8 +275,8 @@ function CrawlSummary({ job, live, onPages, onRetry, onClose }) {
     <div className="card crawl-panel" aria-live="polite">
       <div className="row between wrap" style={{ gap: 8 }}>
         <span className="row wrap" style={{ gap: 8 }}>
-          {job.status === 'done' ? <StatusBadge status="ok" /> : job.status === 'cancelled' ? <span className="badge yellow">Interrotto</span> : <StatusBadge status="failed" />}
-          <b style={{ color: 'var(--heading)' }}>{job.status === 'done' ? 'Crawling completato' : job.status === 'cancelled' ? 'Crawling interrotto' : 'Crawling terminato con errori'}</b>
+          {job.status === 'done' ? <StatusBadge status="ok" /> : job.status === 'cancelled' ? <span className="badge yellow">Interrotto</span> : <StatusBadge status={job.status === 'review' ? 'review' : 'failed'} />}
+          <b style={{ color: 'var(--heading)' }}>{job.status === 'done' ? 'Crawling completato' : job.status === 'cancelled' ? 'Crawling interrotto' : job.status === 'review' ? 'Aggiornamento da verificare' : 'Crawling terminato con errori'}</b>
           <span className="small secondary">{job.finished_at ? fmtDateTime(job.finished_at) : ''}{job.duration_s != null ? ` · durata ${clock(job.duration_s)}` : ''}</span>
         </span>
         <button type="button" className="btn sm ghost" onClick={onClose}>Chiudi</button>
@@ -312,6 +316,9 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
   const [confirmBig, setConfirmBig] = useState(false)
   const [starting, setStarting] = useState(false)
   const [stateFilter, setStateFilter] = useState('') // live list filter while crawling
+  const [manualEx, setManualEx] = useState(new Set()) // "Elimina e non reindicizzare più": never selectable, never "Nuova"
+  useEffect(() => { loadExclusions(client.id).then(({ rows }) => setManualEx(new Set(rows.map((r) => r.url)))) }, [client.id, job?.id])
+  useEffect(() => { if (manualEx.size) setSelected((cur) => { const s = new Set(cur); manualEx.forEach((u) => s.delete(u)); return s.size === cur.size ? cur : s }) }, [manualEx])
 
   useEffect(() => {
     fetchAll(() => supabase.from('wa_pages').select('url,last_crawled_at').eq('client_id', client.id).eq('kind', 'page').order('id'))
@@ -321,7 +328,7 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
   const [autoEx, setAutoEx] = useState({})       // url → reason: service / tracking pages excluded by the crawler
   const [autoRule, setAutoRule] = useState({})   // url → automatic rule id
   const [showService, setShowService] = useState(false)
-  const excluded = (u) => (client.exclude_patterns || []).concat(extraExc).some((p) => matchesPattern(u, p))
+  const excluded = (u) => manualEx.has(u) || (client.exclude_patterns || []).concat(extraExc).some((p) => matchesPattern(u, p))
   const included = (u) => !(client.include_patterns || []).length || client.include_patterns.some((p) => matchesPattern(u, p))
   /** new: never indexed · modified: the sitemap says it changed after the last crawl · current: indexed, no newer date */
   const kindOf = (u) => {
@@ -346,7 +353,7 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
     const c = { new: 0, modified: 0 }
     for (const u of urls) if (!autoEx[u] && !excluded(u)) { const k = kindOf(u); if (k !== 'current') c[k]++ }
     return c
-  }, [urls, indexed, lastmod, autoEx, extraExc])
+  }, [urls, indexed, lastmod, autoEx, extraExc, manualEx])
 
   // the URLs of a finished / stopped / paused mapping → list + preselection (new or modified pages, not excluded)
   const applyResult = (r, announce) => {
@@ -431,7 +438,7 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
   const estimate = selected.size * secPerPage
 
   const runCrawl = async () => {
-    const list = Array.from(selected)
+    const list = Array.from(selected).filter((u) => !manualEx.has(u))
     if (!list.length) return
     setStarting(true)
     try {
@@ -558,11 +565,12 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
                   const ex = excluded(u); const svc = autoEx[u]; const k = kindOf(u)
                   return (
                     <tr key={u} style={{ opacity: ex || (svc && !selected.has(u)) ? 0.45 : 1 }}>
-                      <td><input type="checkbox" className="checkbox" checked={selected.has(u)} onChange={() => toggle(u)} aria-label={svc ? `Includi comunque (${svc})` : `Seleziona ${u}`} /></td>
+                      <td><input type="checkbox" className="checkbox" checked={selected.has(u)} disabled={manualEx.has(u)} onChange={() => toggle(u)} aria-label={manualEx.has(u) ? `${u}: esclusa a mano` : svc ? `Includi comunque (${svc})` : `Seleziona ${u}`} /></td>
                       <td className="mono cell-main"><span className="truncate" style={{ maxWidth: 'min(700px, 56vw)' }} title={u}>{u}</span>{svc && <div className="small muted" style={{ fontFamily: 'var(--font-ui)' }}>Esclusa automaticamente: {svc}</div>}</td>
                       <td data-label="Stato"><span className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
                         {live[u] && finished ? <LiveState s={live[u]} /> : null}
-                        {svc ? <span className="badge muted" title={AUTO_RULE_LABEL[autoRule[u]] || svc}>Esclusa automaticamente</span> : ex ? <span className="badge muted">Esclusa</span>
+                        {manualEx.has(u) ? <span className="badge muted" title="Eliminata con “Elimina e non reindicizzare più”: ripristinala da “Pagine escluse”">Esclusa a mano</span>
+                          : svc ? <span className="badge muted" title={AUTO_RULE_LABEL[autoRule[u]] || svc}>Esclusa automaticamente</span> : ex ? <span className="badge muted">Esclusa dalle regole</span>
                           : k === 'new' ? <span className="badge">Nuova</span> : k === 'modified' ? <span className="badge yellow" title={`Modificata il ${fmtDateTime(lastmod[u])} secondo la sitemap`}>Modificata</span> : <span className="badge green">Già aggiornata</span>}
                         <StaleBadge year={staleYear(u)} />
                       </span></td>
@@ -727,6 +735,13 @@ function IndexedPages({ client, setToast }) {
     if (error) return setToast(error.message)
     setSel(new Set()); setToast(`${list.length} pagine eliminate`); load()
   }
+  const [askExclude, setAskExclude] = useState(null) // ids waiting for confirmation
+  const excludeIds = async (list) => {
+    try {
+      const n = await excludeForever(client.id, (pages || []).filter((p) => list.includes(p.id)))
+      setSel(new Set()); setToast(`${n} ${n === 1 ? 'pagina eliminata ed esclusa' : 'pagine eliminate ed escluse'}: non verranno più indicizzate`); load()
+    } catch (e) { setToast(e.message) }
+  }
   const setEnabled = async (list, enabled) => {
     await supabase.from('wa_pages').update({ enabled }).in('id', list)
     setSel(new Set()); load()
@@ -790,12 +805,18 @@ function IndexedPages({ client, setToast }) {
         <button className="btn sm" disabled={!sel.size} onClick={() => setEnabled(ids(), false)}>Disattiva</button>
         <button className="btn sm" disabled={!sel.size} onClick={() => setEnabled(ids(), true)}>Attiva</button>
         <button className="btn sm danger" disabled={!sel.size} onClick={() => del(ids())}>Elimina ({sel.size})</button>
+        <button className="btn sm danger" disabled={!sel.size} title="Elimina e aggiungi alle pagine escluse: nessun crawling o aggiornamento la indicizzerà di nuovo" onClick={() => setAskExclude(ids())}>Elimina e non reindicizzare più ({sel.size})</button>
         <button className="btn sm danger" onClick={deleteByPattern}>Elimina per prefisso…</button>
         {prefix && <button className="btn sm danger" onClick={() => del(visible.map((p) => p.id))}>Elimina gruppo {prefix}</button>}
       </div>
 
+      <ConfirmModal open={!!askExclude} title="Eliminare e non reindicizzare più?" confirmLabel="Elimina ed escludi" onClose={() => setAskExclude(null)}
+        onConfirm={async () => { const l = askExclude; setAskExclude(null); await excludeIds(l) }}>
+        <p style={{ margin: 0 }}>{askExclude?.length === 1 ? 'La pagina esce' : `Le ${askExclude?.length} pagine escono`} dalla base di conoscenza e non verranno più indicizzate da nessun crawling o aggiornamento automatico.
+          Puoi rimetterle in qualsiasi momento con “Ripristina” in “Pagine escluse”.</p>
+      </ConfirmModal>
       {pages === null ? <div className="empty">Caricamento…</div> : pages.length === 0 ? (
-        <EmptyState icon="pages" title="Nessuna pagina indicizzata">Apri “Scopri & crawla”, mappa il sito e scegli le pagine da cui l’assistente deve imparare.</EmptyState>
+        <EmptyState icon="pages" title="Nessuna pagina indicizzata">Nella scheda “Crawling” trova le pagine del sito e scegli le pagine da cui l’assistente deve imparare.</EmptyState>
       ) : (
         <div className="table-wrap" style={{ maxHeight: 560 }}>
           <table className="table stack stack-wide">
@@ -821,7 +842,13 @@ function IndexedPages({ client, setToast }) {
                   </td>
                   <td className="mono nowrap" data-label="Contenuto">{p.chunk_count || 0} chunk<div className="cell-meta">{(p.word_count || 0).toLocaleString('it-IT')} parole</div></td>
                   <td className="mono small nowrap" data-label="Ultimo crawl">{fmtDateTime(p.last_crawled_at)}</td>
-                  <td className="col-actions"><button className="btn sm ghost" aria-label={`Ri-crawla ${p.url}`} title="Ri-crawla questa pagina" onClick={() => recrawl([p.id])}>↻</button></td>
+                  <td className="col-actions"><span className="row" style={{ gap: 2, flexWrap: 'nowrap' }}>
+                    <button className="btn sm ghost" aria-label={`Ri-crawla ${p.url}`} title="Ri-crawla questa pagina" onClick={() => recrawl([p.id])}>↻</button>
+                    <RowMenu label={`Altre azioni per ${p.url}`} items={[
+                      { label: 'Ri-crawla', onClick: () => recrawl([p.id]) },
+                      { label: 'Elimina e non reindicizzare più', danger: true, onClick: () => setAskExclude([p.id]) },
+                    ]} />
+                  </span></td>
                 </tr>
               ))}
             </tbody>
@@ -833,45 +860,129 @@ function IndexedPages({ client, setToast }) {
 }
 
 /* ------------------------------ CRAWL HISTORY ------------------------------ */
-const TRIGGER_LABEL = { manual: 'Manuale', scheduled: 'Automatico', manual_recrawl: 'Re-crawl manuale' }
+const TRIGGER_LABEL = { manual: 'Manuale', scheduled: 'Automatico', manual_recrawl: 'Aggiornamento avviato a mano' }
+const FINISHED = ['done', 'error', 'skipped', 'cancelled', 'review']
+const JOB_BADGE = { error: 'failed', done: 'ok' }
 
+/** Every run with what it did: new pages added, updated, unchanged, removed, errors, duration. */
 function CrawlHistory({ client }) {
   const [jobs, setJobs] = useState(null)
-  const load = () => supabase.from('wa_crawl_jobs').select('*').eq('client_id', client.id).order('created_at', { ascending: false }).limit(20).then(({ data }) => setJobs(data || []))
+  const load = () => supabase.from('wa_crawl_jobs').select('*').eq('client_id', client.id).order('created_at', { ascending: false }).limit(30).then(({ data }) => setJobs(data || []))
   useEffect(() => { load() }, [client.id])
   useEffect(() => {
     const ch = supabase.channel(`jobs-history-${client.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'wa_crawl_jobs', filter: `client_id=eq.${client.id}` }, (p) => {
-        if (p.eventType === 'INSERT' || ['done', 'error', 'skipped'].includes(p.new?.status)) load()
+        if (p.eventType === 'INSERT' || FINISHED.includes(p.new?.status)) load()
       }).subscribe()
     return () => { supabase.removeChannel(ch) }
   }, [client.id])
 
   if (!jobs || !jobs.length) return null
+  const n = (j, k) => (FINISHED.includes(j.status) || j.status === 'paused' || j.status === 'running' ? (j[k] ?? 0) : '')
   return (
     <div className="card">
       <div className="card-title">Storico esecuzioni</div>
-      <div style={{ maxHeight: 320, overflow: 'auto' }}>
-        <table className="table stack">
-          <thead><tr><th>Avvio</th><th>Tipo</th><th>Esito</th><th>Durata</th><th>Dettaglio</th></tr></thead>
+      <div className="table-wrap" style={{ maxHeight: 380 }}>
+        <table className="table stack history-table">
+          <thead><tr><th>Avvio</th><th>Tipo</th><th>Esito</th><th className="num">Nuove</th><th className="num">Aggiornate</th><th className="num">Invariate</th><th className="num">Rimosse</th><th className="num">Errori</th><th>Durata</th></tr></thead>
           <tbody>
-            {jobs.map((j) => (
-              <tr key={j.id}>
-                <td className="mono small nowrap cell-main">{fmtDateTime(j.started_at || j.created_at)}</td>
-                <td className="small" data-label="Tipo">{TRIGGER_LABEL[j.trigger] || 'Manuale'}</td>
-                <td data-label="Esito">{j.status === 'error' ? <StatusBadge status="failed" /> : j.status === 'done' ? <StatusBadge status="ok" /> : <StatusBadge status={j.status} />}</td>
-                <td className="mono small" data-label="Durata">{['done', 'error'].includes(j.status) ? jobDuration(j) : ''}</td>
-                <td className="small" data-label="Dettaglio">
-                  {j.summary || (j.status === 'done' ? `${j.done_count} ok · ${j.error_count} errori` : '')}
-                  {j.mapped_count != null ? <span className="secondary"> · {j.mapped_count} URL {j.status === 'done' || j.status === 'error' ? 'trovati' : 'nella sitemap'}</span> : null}
-                  {j.resumed_count > 0 ? <span className="secondary"> · ripreso dopo un riavvio</span> : null}
-                  {j.error ? <div style={{ color: j.status === 'error' ? 'var(--danger)' : 'var(--textSecondary)' }}>{j.error}</div> : null}
-                </td>
-              </tr>
-            ))}
+            {jobs.map((j) => {
+              const missing = (j.summary || '').split(' · ').find((x) => /non trovate/.test(x))
+              const detail = j.mapped_count != null || j.resumed_count > 0 || missing || j.error
+              return [
+                <tr key={j.id} className={detail ? 'has-detail' : ''}>
+                  <td className="mono small nowrap cell-main">{fmtDateTime(j.started_at || j.created_at)}</td>
+                  <td className="small nowrap" data-label="Tipo">{TRIGGER_LABEL[j.trigger] || 'Manuale'}</td>
+                  <td className="nowrap" data-label="Esito">{j.status === 'cancelled' ? <span className="badge yellow">Interrotto</span> : <StatusBadge status={JOB_BADGE[j.status] || j.status} />}</td>
+                  <td className="num" data-label="Nuove">{n(j, 'new_count')}</td>
+                  <td className="num" data-label="Aggiornate">{n(j, 'updated_count')}</td>
+                  <td className="num" data-label="Invariate">{n(j, 'unchanged_count')}</td>
+                  <td className="num" data-label="Rimosse">{n(j, 'removed_count')}</td>
+                  <td className="num" data-label="Errori" style={j.error_count > 0 ? { color: 'var(--danger)' } : undefined}>{n(j, 'error_count')}</td>
+                  <td className="mono small nowrap" data-label="Durata">{FINISHED.includes(j.status) && j.status !== 'skipped' ? jobDuration(j) : ''}</td>
+                </tr>,
+                detail ? (
+                  <tr key={`${j.id}-d`} className="history-detail">
+                    <td colSpan={9} className="small">
+                      {j.mapped_count != null ? <span className="secondary">{j.mapped_count} URL {FINISHED.includes(j.status) ? 'trovati' : 'nella sitemap'}</span> : null}
+                      {j.resumed_count > 0 ? <span className="secondary"> · ripreso dopo un riavvio</span> : null}
+                      {missing ? <span className="secondary">{j.mapped_count != null ? ' · ' : ''}{missing}</span> : null}
+                      {j.error ? <div style={{ color: j.status === 'error' ? 'var(--danger)' : j.status === 'review' ? 'var(--yellow)' : 'var(--textSecondary)' }}>{j.error}</div> : null}
+                    </td>
+                  </tr>
+                ) : null,
+              ]
+            })}
           </tbody>
         </table>
       </div>
+    </div>
+  )
+}
+
+/* ------------------------------ EXCLUDED PAGES ------------------------------ */
+/** Pages deleted with "Elimina e non reindicizzare più": never indexed again until "Ripristina". */
+function ExcludedPages({ client, setToast }) {
+  const [rows, setRows] = useState(null)
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const [busy, setBusy] = useState('')
+  const load = () => loadExclusions(client.id).then(({ rows: r }) => setRows(r))
+  useEffect(() => { load() }, [client.id])
+  useEffect(() => {
+    const ch = supabase.channel(`excl-${client.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'wa_crawl_exclusions', filter: `client_id=eq.${client.id}` }, () => load())
+      .subscribe()
+    return () => { supabase.removeChannel(ch) }
+  }, [client.id])
+  if (!rows) return null
+  const restore = async (r, crawlNow) => {
+    setBusy(r.id)
+    try {
+      await restoreExcluded([r.id])
+      if (crawlNow) {
+        try { await callCrawler('/crawl', { client_id: client.id, urls: [r.url] }); setToast('Pagina ripristinata e in indicizzazione') } catch (e) { setToast(`Ripristinata. Indicizzazione non avviata: ${e.message}`) }
+      } else setToast('Pagina ripristinata: tornerà con il prossimo aggiornamento')
+      setRows((x) => x.filter((y) => y.id !== r.id))
+    } catch (e) { setToast(e.message) }
+    setBusy('')
+  }
+  const ql = q.toLowerCase()
+  const visible = rows.filter((r) => !ql || r.url.toLowerCase().includes(ql) || (r.title || '').toLowerCase().includes(ql))
+  return (
+    <div className="card">
+      <div className="row between wrap" style={{ gap: 8 }}>
+        <div>
+          <div className="card-title" style={{ margin: 0 }}>Pagine escluse <span className="badge muted">{rows.length}</span></div>
+          <div className="small secondary" style={{ marginTop: 4 }}>
+            Eliminate con “Elimina e non reindicizzare più”: nessun crawling o aggiornamento le richiede di nuovo e non tornano mai come nuove.
+            Quelle escluse dalle regole si gestiscono in “Regole include/exclude”.
+          </div>
+        </div>
+        {rows.length > 0 && <button type="button" className="btn sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Nascondi' : 'Mostra'}</button>}
+      </div>
+      {open && rows.length > 0 && (
+        <>
+          {rows.length > 8 && <input className="input" style={{ maxWidth: 300, marginTop: 10 }} placeholder="Cerca negli URL…" aria-label="Cerca nelle pagine escluse" value={q} onChange={(e) => setQ(e.target.value)} />}
+          <div className="table-wrap" style={{ maxHeight: 360, marginTop: 10 }}>
+            <table className="table stack">
+              <thead><tr><th>URL / titolo</th><th>Esclusa il</th><th className="col-actions"><span className="sr-only">Azioni</span></th></tr></thead>
+              <tbody>
+                {visible.map((r) => (
+                  <tr key={r.id}>
+                    <td className="cell-main"><span className="mono truncate" style={{ maxWidth: 'min(560px, 50vw)' }} title={r.url}>{r.url}</span>{r.title && <div className="small secondary truncate" style={{ maxWidth: 'min(560px, 50vw)' }}>{r.title}</div>}</td>
+                    <td className="mono small nowrap" data-label="Esclusa il">{fmtDateTime(r.created_at)}</td>
+                    <td className="col-actions"><span className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+                      <button type="button" className="btn sm" disabled={busy === r.id} onClick={() => restore(r, false)}>Ripristina</button>
+                      <RowMenu label={`Altre azioni per ${r.url}`} items={[{ label: 'Ripristina e indicizza ora', onClick: () => restore(r, true) }]} />
+                    </span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
     </div>
   )
 }

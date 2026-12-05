@@ -420,6 +420,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
     ty -= 30
     if (period) { page.drawText(clean(period), { x: cx, y: ty, size: 17 * (landscape ? 1 : 0.95), font: F.bold, color: hex(INK) }); ty -= 24 }
     page.drawText(clean(`Generato il ${generated}`), { x: cx, y: ty, size: 10.5, font: F.regular, color: hex(MUTED) }); ty -= 17
+    if (content.knowledge?.last_update) { page.drawText(clean(`Contenuti del sito aggiornati il ${fmtDay(content.knowledge.last_update, tz)}`), { x: cx, y: ty, size: 10.5, font: F.regular, color: hex(MUTED) }); ty -= 17 }
     if (brand.manager?.name) page.drawText(clean(`A cura di ${brand.manager.name}`), { x: cx, y: ty, size: 10.5, font: F.regular, color: hex(MUTED) })
     footerFrom.value = 1
   } else footerFrom.value = 0

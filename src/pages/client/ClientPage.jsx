@@ -85,6 +85,15 @@ export default function ClientPage() {
         </a>
       </div>
 
+      {client.last_recrawl_status === 'review' && (
+        <div className="callout warn row between wrap" role="status" style={{ marginBottom: 16 }}>
+          <span className="small">
+            <StatusBadge status="review" /> <b>Aggiornamento automatico da verificare</b>{client.last_recrawl_at ? ` (${new Date(client.last_recrawl_at).toLocaleString('it-CH')})` : ''}: {client.last_recrawl_error || 'troppi errori durante la lettura del sito'}
+            <span className="secondary"> · Per sicurezza nulla è stato modificato o rimosso: l’assistente continua a usare i contenuti indicizzati in precedenza. Controlla il sito, poi usa “Esegui ora” nelle impostazioni.</span>
+          </span>
+          <NavLink className="btn sm" to={`/clients/${id}/crawling`}>Vedi storico</NavLink>
+        </div>
+      )}
       {client.last_recrawl_status === 'error' && (
         <div className="callout danger row between wrap" style={{ marginBottom: 16 }}>
           <span className="small">

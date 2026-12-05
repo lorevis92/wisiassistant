@@ -264,11 +264,17 @@ export default function Settings({ client, reload }) {
           </div>
           <div className="card">
             <div className="card-title">Crawling</div>
-            <div className="field"><label className="label">Re-crawl automatico del sito</label>
+            <div className="field"><label className="label">Aggiornamento automatico dei contenuti (ricrawl)</label>
               <select className="select" value={f.recrawl_frequency} onChange={(e) => set('recrawl_frequency', e.target.value)}>
-                <option value="none">Nessuno</option><option value="daily">Giornaliero</option><option value="weekly">Settimanale</option><option value="monthly">Mensile</option>
+                <option value="none">Spento</option><option value="daily">Giornaliero</option><option value="weekly">Settimanale</option><option value="monthly">Mensile</option>
               </select>
-              <div className="hint">Parte di notte (tra l’1 e le 6, ora italiana), fuori dagli orari di punta del sito, al ritmo di “Richieste al secondo”. È incrementale: rielabora solo le pagine nuove o cambiate, per le altre aggiorna la data di verifica; le pagine sparite (404/410 confermati) escono dalla base di conoscenza. Le nuove pagine vengono trovate da sitemap e link interni, nel rispetto delle regole include/exclude. Se una pagina non risponde resta l’ultimo contenuto buono. Documenti, FAQ e testi caricati a mano non vengono mai toccati; i clienti in pausa vengono saltati.</div>
+              <div className="hint">
+                Parte di notte (tra l’1 e le 6, ora italiana), fuori dagli orari di punta del sito, al ritmo di “Richieste al secondo”. È incrementale: rielabora solo le pagine nuove o cambiate.
+                Le pagine nuove del sito (sitemap e link interni) vengono aggiunte da sole e segnalate in “Novità dall’ultimo aggiornamento”; le pagine escluse a mano o dalle regole restano escluse.
+                Una pagina sparita esce solo dopo un 404/410 confermato in due aggiornamenti di fila; se non risponde per altri motivi resta l’ultimo contenuto buono.
+                Se il sito non risponde o più della metà delle pagine fallisce, non viene modificato nulla e l’esecuzione è segnata “da verificare”.
+                Documenti, FAQ e testi caricati a mano non vengono mai toccati; i clienti in pausa vengono saltati.
+              </div>
             </div>
             {f.crawl_rps !== undefined && (
               <div className="field"><label className="label" htmlFor="crawl-rps">Richieste al secondo verso il sito</label>
@@ -278,12 +284,12 @@ export default function Settings({ client, reload }) {
             )}
             <div className="row between wrap">
               <span className="small secondary">
-                Ultimo re-crawl: {client.last_recrawl_at ? fmtDateTime(client.last_recrawl_at) : 'mai'}
+                Ultimo aggiornamento automatico: {client.last_recrawl_at ? fmtDateTime(client.last_recrawl_at) : 'mai'}
                 {client.last_recrawl_status ? <> · <StatusBadge status={client.last_recrawl_status === 'error' ? 'failed' : client.last_recrawl_status} /></> : null}
               </span>
               <button className="btn sm" disabled={!client.domain} onClick={recrawlNow}>Esegui ora</button>
             </div>
-            {client.last_recrawl_status === 'error' && client.last_recrawl_error && <div className="hint" style={{ color: 'var(--danger)' }}>{client.last_recrawl_error}</div>}
+            {['error', 'review'].includes(client.last_recrawl_status) && client.last_recrawl_error && <div className="hint" style={{ color: client.last_recrawl_status === 'error' ? 'var(--danger)' : 'var(--yellow)' }}>{client.last_recrawl_error}</div>}
           </div>
           <div className="card">
             <div className="card-title">Report periodici</div>

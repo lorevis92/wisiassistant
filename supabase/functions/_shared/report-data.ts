@@ -200,11 +200,17 @@ export const SECTION_TITLES: Record<string, string> = {
 }
 
 /** Plain markdown of the sections (email body, "Copia testo", older viewers). */
+function knowledgeDay(d: string, tz = 'Europe/Rome') {
+  try { return new Intl.DateTimeFormat('it-IT', { timeZone: tz, day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(d)) } catch { return String(d).slice(0, 10) }
+}
+
 export function contentToMarkdown(content: any) {
   const t = content?.text || {}
   const out: string[] = []
   if (t.intro) out.push(`## ${SECTION_TITLES.intro}\n\n${t.intro}`)
   if (t.numbers) out.push(`## ${SECTION_TITLES.numbers}\n\n${t.numbers}`)
+  const kn = content?.knowledge
+  if (kn?.last_update) out.push(`_Ultimo aggiornamento dei contenuti del sito: ${knowledgeDay(kn.last_update, kn.tz)}${kn.pages_indexed != null ? ` (${kn.pages_indexed} pagine indicizzate)` : ''}._`)
   const th = content?.themes?.categories || []
   if (th.length || t.themes) out.push(`## ${SECTION_TITLES.themes}\n\n${t.themes || ''}\n\n${th.map((c: any) => `- **${c.name}** (${String(c.pct).replace('.', ',')}%): ${c.description}`).join('\n')}`.trim())
   const fq = faqVisible(content?.faq)
@@ -270,9 +276,16 @@ export async function buildReportContent(sb: any, c: any, start: string, end: st
       examples = (await Promise.all(picks.map((p) => buildExample(sb, c, p.id, p.theme, true).catch((e) => { console.warn('example', (e as Error).message); return null })))).filter(Boolean)
     } catch (e) { console.warn('examples', (e as Error).message) }
   }
-  const content = { version: 2, kind, period: { start, end, label }, previous, generated_at: new Date().toISOString(), stats, themes, faq, text, text_check: check, active_days: days, conv_themes: convThemes, examples }
+  // when the assistant's knowledge of the site was last refreshed (last successful crawl / automatic update)
+  let pagesIndexed: number | null = null
+  try {
+    const { count } = await sb.from('wa_pages').select('id', { count: 'exact', head: true }).eq('client_id', c.id).eq('kind', 'page').eq('status', 'ok').eq('enabled', true)
+    pagesIndexed = count ?? null
+  } catch { /* figure only */ }
+  const knowledge = { last_update: c.last_crawl_at || null, pages_indexed: pagesIndexed, tz: c.timezone || 'Europe/Rome' }
+  const content = { version: 2, kind, period: { start, end, label }, previous, generated_at: new Date().toISOString(), stats, themes, faq, text, text_check: check, active_days: days, conv_themes: convThemes, examples, knowledge }
   // stats keeps the keys of the earlier reports (reports list, email figures)
-  const flat = { ...stats }
+  const flat = { ...stats, content_updated_at: knowledge.last_update }
   delete flat.timeline
   delete flat.quality
   return { content, stats: flat, body_md: contentToMarkdown(content), subject: `${c.name} — Report assistente virtuale · ${label}` }

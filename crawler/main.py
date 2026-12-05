@@ -1024,6 +1024,19 @@ BATCH_SIZE = max(5, int(env("CRAWL_BATCH_SIZE") or "40"))
 STALE_AFTER = timedelta(minutes=3)   # a job without heartbeat for this long belongs to a process that is gone
 MAX_RESUMES = 8
 _running_jobs: set[str] = set()      # jobs this process is working on
+# safety of the automatic re-crawls: a sample of indexed pages is read first (nothing written); if more than half fail
+# the site is down / blocking / restructured and the run stops as 'review' ("da verificare") without touching anything
+PREFLIGHT_SAMPLE = 10
+FAIL_RATIO = 0.5
+BREAKER_MIN = 20                     # pages processed before the in-run error check can stop a re-crawl
+
+
+async def manual_exclusions(cid: str) -> set[str]:
+    """Pages excluded by hand ("Elimina e non reindicizzare più"): never requested again. Empty without migration 0025."""
+    try:
+        return {r["url"] for r in await sb_all("wa_crawl_exclusions", {"client_id": f"eq.{cid}", "select": "url"})}
+    except RuntimeError:
+        return set()
 _tasks: set[asyncio.Task] = set()    # background tasks (kept referenced until they finish)
 
 
@@ -1129,9 +1142,10 @@ def new_plan(trigger: str, urls: list[str], *, prev_status: str, discover: bool 
 async def crawl(req: CrawlReq, bg: BackgroundTasks, auth=Depends(require_auth)):
     await check_client_access(auth, req.client_id)
     client = await get_client(req.client_id)
-    urls = sorted({u for u in req.urls if u.startswith("http")})  # never manual content (wisi://…)
+    blocked = await manual_exclusions(req.client_id)
+    urls = sorted({u for u in req.urls if u.startswith("http") and u not in blocked})  # never manual content (wisi://…) nor excluded pages
     if not urls:
-        raise HTTPException(400, "Nessun URL")
+        raise HTTPException(400, "Nessun URL da elaborare (le pagine escluse a mano non vengono indicizzate: ripristinale prima)" if blocked else "Nessun URL")
     running = await sb("GET", "wa_crawl_jobs", params={"client_id": f"eq.{req.client_id}", "status": BUSY_JOB, "select": "id"})
     if running:
         raise HTTPException(409, "Un crawl è già in corso (o in pausa) per questo cliente")
@@ -1245,10 +1259,13 @@ async def confirm_gone(url: str, throttle: "Throttle") -> str | None:
 
 async def load_existing(cid: str) -> dict[str, dict]:
     base = "id,url,status,enabled,chunk_count,content_hash,error"
-    try:
-        rows = await sb_all("wa_pages", {"client_id": f"eq.{cid}", "kind": "eq.page", "select": f"{base},last_error"})
-    except RuntimeError:
-        rows = await sb_all("wa_pages", {"client_id": f"eq.{cid}", "kind": "eq.page", "select": base})  # migration 0010 missing
+    for cols in (f"{base},last_error,gone_checks", f"{base},last_error", base):  # migrations 0025, 0010 missing → fewer columns
+        try:
+            rows = await sb_all("wa_pages", {"client_id": f"eq.{cid}", "kind": "eq.page", "select": cols})
+            break
+        except RuntimeError:
+            if cols == base:
+                raise
     return {r["url"]: r for r in rows}
 
 
@@ -1277,7 +1294,8 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
     unlinked = set(plan.get("unlinked") or [])
     probe = set(plan.get("probe") or [])
     seen_canonical: dict[str, str] = plan.setdefault("canonical", {})  # canonical URL → first crawled URL in this job
-    gone_list: list[dict] = plan.setdefault("gone", [])                  # confirmed 404/410, removed at the end
+    gone_list: list[dict] = plan.setdefault("gone", [])                  # 404/410 confirmed for the 2nd run in a row: removed at the end
+    missing_list: list[dict] = plan.setdefault("missing", [])            # 404/410 confirmed for the 1st time: kept, checked again next run
     counts: Counter[str] = Counter(plan.get("counts") or {})            # new | updated | unchanged | empty | removed | duplicate | orphan
     reasons: Counter[str] = Counter(plan.get("reasons") or {})
     st = {"done": int(plan.get("done") or 0), "errors": int(plan.get("errors") or 0), "url": None, "last": 0.0}
@@ -1324,6 +1342,7 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
     await patch_job(job_id, start)
     await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": "crawling"})
     existing = await load_existing(cid)
+    blocked = await manual_exclusions(cid)  # "Elimina e non reindicizzare più": never requested, never back as new
     await ensure_sitemap_lastmods(root or client.get("domain"))
     if not plan.get("indexed_before"):
         plan["indexed_before"] = sum(1 for r in existing.values() if r.get("status") == "ok")
@@ -1396,6 +1415,8 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
         parts = [f"{counts['new']} nuove", f"{counts['updated']} aggiornate", f"{counts['unchanged']} invariate", f"{counts['removed']} rimosse"]
         if counts["empty"]:
             parts.append(f"{counts['empty']} vuote")
+        if counts["missing"]:
+            parts.append(f"{counts['missing']} non trovate (rimosse se mancano anche al prossimo aggiornamento)")
         if counts["orphan"]:
             parts.append(f"{counts['orphan']} non più collegate")
         parts.append(f"{st['errors']} errori")
@@ -1426,7 +1447,7 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
             unlinked.discard(link)
             if link in queued or len(queue) >= MAP_MAX_PAGES:
                 continue
-            if not allowed_by_rules(link, inc, exc) or excluded_reason(link, inc, off):
+            if link in blocked or not allowed_by_rules(link, inc, exc) or excluded_reason(link, inc, off):
                 continue
             queue.append(link)
             queued.add(link)
@@ -1443,8 +1464,8 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
     async def one(crawler, u: str):
         async with sem:
             # checked right before the page, with the slot taken: the pages waiting for a slot stay waiting while paused
-            if not await wait_if_paused():
-                return  # stopped: the page stays 'queued' (not processed)
+            if not await wait_if_paused() or st.get("halt"):
+                return  # stopped (or halted by the error check): the page stays 'queued' (not processed)
             page_state(u, "working")
             try:
                 await crawl_one(crawler, u)
@@ -1452,11 +1473,20 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                 if pages_live["states"].get(u, [""])[0] == "working":
                     page_state(u, "done")
                 await progress()
+            processed = st["done"] + st["errors"]
+            if trigger != "manual" and not st.get("halt") and processed >= BREAKER_MIN and st["errors"] > FAIL_RATIO * processed:
+                st["halt"] = (f"Interrotto per sicurezza: {st['errors']} pagine su {processed} non riuscite (più del 50%). "
+                              "Il sito potrebbe essere irraggiungibile, bloccare il crawler o aver cambiato struttura.")
+                log.error("crawl HALT job=%s: %s", job_id, st["halt"])
 
     async def crawl_one(crawler, u: str):
         prev = existing.get(u)
         was_indexed = bool(prev and (prev.get("status") in ("ok", "pending") or (prev.get("chunk_count") or 0) > 0))
         st["url"] = u
+        if u in blocked:  # excluded by hand while this job was queued
+            page_state(u, "done", "esclusa")
+            st["done"] += 1
+            return
         try:
             res, ferr = await fetch(crawler, u)
             if ferr:
@@ -1493,9 +1523,16 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                     confirmed = await confirm_gone(u, throttle)
                     if not confirmed:
                         raise RuntimeError(f"{not_found}, ma una seconda verifica non lo conferma: contenuto precedente mantenuto")
-                    if not any(g["url"] == u for g in gone_list):
-                        gone_list.append({"url": u, "title": title, "reason": f"{not_found}, {confirmed}"})
-                    log.info("crawl page GONE (confirmed) job=%s url=%s reason=%s", job_id, u, not_found)
+                    entry = {"url": u, "title": title, "reason": f"{not_found}, {confirmed}"}
+                    if (prev.get("gone_checks") or 0) >= 1:  # already missing at the previous run: now it goes
+                        if not any(g["url"] == u for g in gone_list):
+                            gone_list.append(entry)
+                        log.info("crawl page GONE (confirmed, 2nd run in a row) job=%s url=%s reason=%s", job_id, u, not_found)
+                    else:  # first time: content kept, checked again at the next run
+                        if not any(g["url"] == u for g in missing_list):
+                            missing_list.append(entry)
+                        log.info("crawl page MISSING (confirmed, 1st run: kept) job=%s url=%s reason=%s", job_id, u, not_found)
+                    page_state(u, "done", "non trovata")
                 elif prev and prev.get("status") == "gone":
                     # already removed earlier and still missing: only the verification date moves
                     await sb_patch_tolerant("wa_pages", prev["id"], {"last_crawled_at": now()}, PAGE_EXT_FIELDS)
@@ -1514,6 +1551,10 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                     await sb("DELETE", "wa_pages", params={"client_id": f"eq.{cid}", "url": f"eq.{u}", "kind": "eq.page"})
                     existing.pop(u, None)
                     counts["removed"] += 1
+            if page_url in blocked:
+                page_state(u, "done", "esclusa")
+                st["done"] += 1
+                return
             if page_url in seen_canonical:
                 log.info("crawl duplicate job=%s %s is the same page as %s, skipped", job_id, u, seen_canonical[page_url])
                 counts["duplicate"] += 1
@@ -1533,6 +1574,11 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                                sitemap_lastmod=sitemap_lastmod(page_url, u, final_url))
             outcome = await index_page(cid, page_url, title, md, lambda: extract_anchor_map(res.html or ""), target, dates)
             counts[outcome] += 1
+            if target and target.get("gone_checks"):  # answers again: the 404 sequence starts over
+                await sb_patch_tolerant("wa_pages", target["id"], {"gone_checks": 0, "gone_first_at": None}, PAGE_EXT_FIELDS)
+            if outcome == "new" and trigger != "manual":  # found and added by a re-crawl: "Novità dall'ultimo aggiornamento"
+                with contextlib.suppress(Exception):
+                    await upsert_page(cid, page_url, {"auto_added_at": now()})
             page_state(u, "done", {"new": "nuova", "updated": "aggiornata", "unchanged": "invariata", "empty": "vuota"}.get(outcome, outcome))
             if target and target.get("status") == "gone" and outcome != "empty":
                 # it had disappeared and is back: re-enable it (only pages the crawler itself disabled)
@@ -1546,8 +1592,9 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
             log.warning("crawl page FAILED job=%s url=%s error=%s", job_id, u, reason[:500])
             try:
                 if was_indexed:
-                    # keep the indexed content and its chunks active: only record the failed attempt
-                    await upsert_page(cid, u, {"last_error": reason[:300], "last_failed_at": now()})
+                    # keep the indexed content and its chunks active: only record the failed attempt (a failure is not
+                    # a confirmed 404: the "missing twice in a row" sequence starts over)
+                    await upsert_page(cid, u, {"last_error": reason[:300], "last_failed_at": now(), **({"gone_checks": 0, "gone_first_at": None} if prev.get("gone_checks") else {})})
                 else:
                     await upsert_page(cid, u, {"status": "failed", "error": reason[:300], "last_error": reason[:300], "last_failed_at": now(), "last_crawled_at": now()})
             except Exception as e2:  # noqa: BLE001
@@ -1567,7 +1614,61 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
         return {"status": status, "error": error, "summary": summary_text()}
 
     restore = "paused" if prev_status == "paused" else "ready"
+    recrawl = trigger != "manual"
+
+    async def review(msg: str) -> dict:
+        """Automatic re-crawl that looks like a site problem: nothing removed, the run is 'review' ("da verificare")."""
+        log.error("crawl END job=%s status=review %s: %s", job_id, summary_text(), msg)
+        await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": restore})
+        return await finish("review", msg)
+
+    async def preflight() -> str | None:
+        """Before an automatic re-crawl writes anything: reads a sample of the indexed pages (nothing written).
+        Returns why the run must stop when more than half of them cannot be read."""
+        known_ok = [u for u in queue if (existing.get(u) or {}).get("status") == "ok" and u not in blocked]
+        if len(known_ok) < 3:
+            return None  # new or tiny site: nothing to compare with
+        sample = known_ok[:: max(1, len(known_ok) // PREFLIGHT_SAMPLE)][:PREFLIGHT_SAMPLE]
+        crawler = None
+        try:
+            crawler = AsyncWebCrawler(config=browser_cfg)
+            await crawler.start()
+        except Exception:  # noqa: BLE001
+            crawler = None  # fetch() reads without browser
+        fails: list[str] = []
+
+        async def check(u: str) -> None:
+            async with sem:
+                st["url"] = u
+                res, err = await fetch(crawler, u)
+                if err:
+                    fails.append(failure_reason(err))
+                    return
+                md_obj = res.markdown
+                md = getattr(md_obj, "raw_markdown", None) or str(md_obj or "")
+                nf = looks_not_found((res.metadata or {}).get("title") or "", md, getattr(res, "status_code", None))
+                if nf or len(md.split()) < 20:
+                    fails.append(nf or "pagina quasi vuota")
+
+        try:
+            await asyncio.gather(*(check(u) for u in sample))
+        finally:
+            if crawler is not None:
+                with contextlib.suppress(Exception):
+                    await crawler.close()
+        log.info("crawl PREFLIGHT job=%s sample=%d failed=%d", job_id, len(sample), len(fails))
+        if len(fails) > FAIL_RATIO * len(sample):
+            top, n = Counter(fails).most_common(1)[0]
+            return (f"Controllo iniziale: {len(fails)} pagine su {len(sample)} già indicizzate non leggibili (motivo principale, {n}: {top}). "
+                    "Il sito potrebbe essere irraggiungibile, bloccare il crawler o aver cambiato struttura: nessuna modifica alla base di conoscenza.")
+        return None
+
     try:
+        if recrawl and plan.get("preflight") and not resumed:
+            why = await preflight()
+            if why:
+                return await review(why)
+            plan["preflight"] = False
         while plan["next"] < len(queue):
             batch = queue[plan["next"]: plan["next"] + BATCH_SIZE]
             # a fresh browser per batch keeps memory flat on sites with thousands of pages
@@ -1587,7 +1688,7 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                 if crawler is not None:
                     with contextlib.suppress(Exception):
                         await crawler.close()
-            if JOB_CONTROL.get(job_id) == "stop":
+            if JOB_CONTROL.get(job_id) == "stop" or st.get("halt"):
                 break  # the pages of this batch that were not started stay unprocessed
             plan.update(next=plan["next"] + len(batch), unlinked=sorted(unlinked), counts=dict(counts), reasons=dict(reasons),
                         done=st["done"], errors=st["errors"], elapsed=elapsed())
@@ -1605,16 +1706,35 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
             await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": restore, "last_crawl_at": now()})
             return await finish("cancelled", msg)
 
+        done, errors = st["done"], st["errors"]
+        processed = done + errors
+        top_reason = f" Motivo principale: {reasons.most_common(1)[0][0]}" if reasons else ""
+        # automatic re-crawl that looks like a site problem: nothing removed, nothing marked as missing
+        if recrawl and st.get("halt"):
+            return await review(f"{st['halt']} Nessuna pagina rimossa: il contenuto già indicizzato resta attivo.{top_reason}")
+        if recrawl and done == 0:
+            return await review(f"Nessuna pagina letta ({errors} non riuscite): il sito potrebbe essere irraggiungibile. "
+                                f"Nessuna modifica alla base di conoscenza.{top_reason}")
+        if recrawl and processed and errors > FAIL_RATIO * processed:
+            return await review(f"{errors} pagine su {processed} non riuscite (più del 50%): nessuna pagina rimossa, il contenuto già "
+                                f"indicizzato resta attivo.{top_reason}")
+
         held = None
-        if gone_list:
+        lost = len(gone_list) + len(missing_list)
+        if lost:
             base = max(1, int(plan.get("indexed_before") or 0))
-            if len(gone_list) >= 10 and len(gone_list) > 0.5 * base:
-                held = (f"{len(gone_list)} pagine su {base} indicizzate risultano sparite (404/410): troppe per un cambiamento normale del sito, "
-                        "nessuna è stata rimossa. Controlla il sito: al prossimo crawl verranno verificate di nuovo.")
+            if lost >= 10 and lost > 0.5 * base:
+                held = (f"{lost} pagine su {base} indicizzate risultano sparite (404/410): troppe per un cambiamento normale del sito, "
+                        "nessuna è stata rimossa. Controlla il sito: al prossimo aggiornamento verranno verificate di nuovo.")
                 log.error("crawl job=%s: %s", job_id, held)
             else:
                 for g in gone_list:
                     await gone(g["url"], g.get("title") or "", g.get("reason") or "404")
+                for g in missing_list:  # first confirmed 404/410: content kept, removed only if missing again next run
+                    counts["missing"] += 1
+                    with contextlib.suppress(Exception):
+                        await upsert_page(cid, g["url"], {"gone_checks": 1, "gone_first_at": now(), "last_failed_at": now(),
+                                                          "last_error": "Non trovata (404/410 confermato): verrà rimossa se manca anche al prossimo aggiornamento"})
         if plan.get("discover"):
             for url in sorted(unlinked):  # still online but no longer in the sitemap nor linked from any page
                 if seen_canonical.get(url) == url and not any(g["url"] == url for g in gone_list):
@@ -1622,7 +1742,6 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                     with contextlib.suppress(Exception):
                         await upsert_page(cid, url, {"error": "Non più collegata dal sito (assente da sitemap e link), ma ancora online"})
 
-        done, errors = st["done"], st["errors"]
         log_end = f"{summary_text()} in {elapsed():.1f}s (batches of {BATCH_SIZE})"
         if errors and done and errors >= done:
             top, n = reasons.most_common(1)[0]
@@ -1638,10 +1757,11 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
             had_content = any((r.get("chunk_count") or 0) > 0 for r in existing.values())
             await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": restore if had_content or trigger != "manual" else "error"})
             return await finish("error", msg)
-        await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": restore, "last_crawl_at": now()})
-        log.info("crawl END job=%s status=%s %s%s", job_id, "error" if held else "done", log_end,
+        await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": restore, **({} if held else {"last_crawl_at": now()})})
+        status = ("review" if recrawl else "error") if held else "done"
+        log.info("crawl END job=%s status=%s %s%s", job_id, status, log_end,
                  f" (top error: {reasons.most_common(1)[0][0]})" if reasons else "")
-        return await finish("error" if held else "done", held)
+        return await finish(status, held)
     except Exception as e:  # noqa: BLE001
         msg = (str(e) or type(e).__name__)[:500]
         log.exception("crawl END job=%s status=error (crash) done=%d errors=%d in %.1fs", job_id, st["done"], st["errors"], elapsed())
@@ -1758,19 +1878,22 @@ def recrawl_due(c: dict, at: datetime) -> bool:
         return True
 
 
-async def sitemap_seeds(domain: str) -> tuple[str, list[str]]:
-    """Resolves the site's real root (scheme + host after redirects) and reads its sitemaps (a handful of requests)."""
+async def sitemap_seeds(domain: str) -> tuple[str, list[str], bool]:
+    """Resolves the site's real root (scheme + host after redirects) and reads its sitemaps (a handful of requests).
+    Also returns whether the home page answered at all (any HTTP status below 500)."""
     root = domain if domain.startswith("http") else f"https://{domain}"
+    home_ok = False
     async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": BROWSER_UA, "Accept-Language": "it,en;q=0.8"}) as c:
         try:
             r0 = await c.get(root)
+            home_ok = r0.status_code < 500
             if same_site(str(r0.url), root):
                 fu = urlparse(str(r0.url))
                 root = f"{fu.scheme}://{fu.netloc}/"
         except Exception:
             pass
         urls = await fetch_sitemap_urls(root, c)
-    return root, sorted(urls)
+    return root, sorted(urls), home_ok
 
 
 async def recrawl_client(cid: str, trigger: str = "scheduled") -> dict:
@@ -1779,7 +1902,7 @@ async def recrawl_client(cid: str, trigger: str = "scheduled") -> dict:
     pages are not re-embedded, confirmed 404/410 pages are removed. Recorded in wa_crawl_jobs and on the client."""
     client = await get_client(cid)
     await patch_client(cid, {"last_recrawl_at": now(), "last_recrawl_status": "running", "last_recrawl_error": None})
-    running = await sb("GET", "wa_crawl_jobs", params={"client_id": f"eq.{cid}", "status": ACTIVE_JOB, "select": "id"})
+    running = await sb("GET", "wa_crawl_jobs", params={"client_id": f"eq.{cid}", "status": BUSY_JOB, "select": "id"})
     if running:
         job = await create_job(cid, "skipped", 0, trigger)
         msg = "Saltato: un altro crawl era già in corso"
@@ -1798,22 +1921,32 @@ async def recrawl_client(cid: str, trigger: str = "scheduled") -> dict:
         try:
             inc, exc = client_rules(client)
             off = auto_off(client)
-            root, sitemap = await sitemap_seeds(client["domain"])
-            sitemap_ok = [u for u in sitemap if allowed_by_rules(u, inc, exc) and not excluded_reason(u, inc, off)]
+            blocked = await manual_exclusions(cid)  # pages excluded by hand never come back
+            root, sitemap, home_ok = await sitemap_seeds(client["domain"])
+            if not sitemap and not home_ok:
+                # zero pages found: the site does not answer. Nothing is touched, the run is flagged "da verificare"
+                msg = ("Nessuna pagina trovata: il sito non risponde e non ha sitemap leggibili (sito giù o blocco). "
+                       "Nessuna modifica alla base di conoscenza.")
+                log.error("recrawl REVIEW client=%s job=%s: %s", cid, job["id"], msg)
+                await patch_job(job["id"], {"status": "review", "finished_at": now(), "current_url": None, "error": msg, "duration_s": int(time.time() - t0)})
+                await patch_client(cid, {"last_recrawl_status": "review", "last_recrawl_error": msg})
+                return {"status": "review", "error": msg}
+            sitemap_ok = [u for u in sitemap if u not in blocked and allowed_by_rules(u, inc, exc) and not excluded_reason(u, inc, off)]
             pages = await sb_all("wa_pages", {"client_id": f"eq.{cid}", "kind": "eq.page", "select": "id,url,status,enabled"})
             for p in pages:  # service pages indexed in the past: switched off with the reason, nothing deleted
                 reason = p["url"].startswith("http") and p.get("enabled") and excluded_reason(p["url"], inc, off)
                 if reason:
                     await sb("PATCH", "wa_pages", params={"id": f"eq.{p['id']}"}, json={"enabled": False, "status": "excluded", "error": f"Esclusa automaticamente: {reason}"})
-            known = [p for p in pages if p["url"].startswith("http") and allowed_by_rules(p["url"], inc, exc) and not excluded_reason(p["url"], inc, off)]
+            known = [p for p in pages if p["url"].startswith("http") and p["url"] not in blocked and allowed_by_rules(p["url"], inc, exc) and not excluded_reason(p["url"], inc, off)]
             live_known = [p["url"] for p in known if p.get("status") in ("ok", "pending", "empty", "failed")]
             home = normalize(root, root, site=root) or root
-            home_allowed = allowed_by_rules(home, inc, exc) and not excluded_reason(home, inc, off)
+            home_allowed = home not in blocked and allowed_by_rules(home, inc, exc) and not excluded_reason(home, inc, off)
             seeds = list(dict.fromkeys([home, *sitemap_ok, *live_known]))
             unlinked = set(live_known) - set(sitemap_ok) - {home}
             plan = new_plan(trigger, seeds, prev_status=client.get("status") or "new", discover=True, root=root, unlinked=unlinked,
                             probe=[] if home_allowed else [home],
                             indexed_before=sum(1 for p in known if p.get("status") == "ok"))
+            plan["preflight"] = True  # a sample of indexed pages is read before anything is written
             log.info("recrawl PLAN client=%s root=%s sitemap=%d allowed=%d known=%d seeds=%d", cid, root, len(sitemap), len(sitemap_ok), len(live_known), len(seeds))
             await patch_job(job["id"], {"mapped_count": len(sitemap_ok), "total_count": len(seeds), "heartbeat_at": now()})
             await save_state(job["id"], plan)
@@ -2081,7 +2214,7 @@ EXPAND_JS = """
 
 
 DATE_FIELDS = {"published_at", "published_source", "modified_at", "modified_source", "estimated_date", "estimated_date_text"}  # migration 0018
-PAGE_EXT_FIELDS = {"last_error", "last_failed_at"} | DATE_FIELDS  # migrations 0010, 0018
+PAGE_EXT_FIELDS = {"last_error", "last_failed_at", "auto_added_at", "gone_checks", "gone_first_at"} | DATE_FIELDS  # migrations 0010, 0018, 0025
 
 
 async def upsert_page(cid: str, url: str, fields: dict) -> dict:
