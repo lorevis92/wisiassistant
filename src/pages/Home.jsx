@@ -6,7 +6,8 @@ import { BRAND } from '../lib/brand'
 import { Modal } from '../components/ui'
 import { OrgMark } from '../components/Account'
 import ReceivedInvites from '../components/ReceivedInvites'
-import { ATTENTION, attentionSummary, loadAttentionItems } from '../lib/attention'
+import { attentionByClient, attentionSummary, loadAttentionItems, ATTENTION_DAYS } from '../lib/attention'
+import AttentionTags from '../components/AttentionTags'
 
 
 function greeting() {
@@ -35,12 +36,15 @@ function orgError(e) {
 }
 
 export function NewOrgModal({ open, onClose }) {
-  const { refresh, selectOrg } = useAuth()
+  const { refresh, selectOrg, memberships } = useAuth()
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const nav = useNavigate()
   useEffect(() => { if (open) { setName(''); setErr('') } }, [open])
+  // an organization you already belong to with the same name: said before sending, not blocking
+  const same = (a) => String(a || '').trim().toLowerCase()
+  const dup = !!name.trim() && memberships.some((m) => same(m.org?.name) === same(name))
   const submit = async (e) => {
     e.preventDefault()
     setBusy(true); setErr('')
@@ -59,7 +63,9 @@ export function NewOrgModal({ open, onClose }) {
         <p className="secondary small" style={{ margin: '0 0 16px' }}>L’organizzazione raccoglie i tuoi clienti e il tuo team. Ne sarai il titolare: potrai invitare altre persone e scegliere chi segue quali clienti.</p>
         <div className="field">
           <label className="label" htmlFor="org-new-name">Nome</label>
-          <input id="org-new-name" className="input" required autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Es. Agenzia Rossi" />
+          <input id="org-new-name" className="input" required autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Es. Agenzia Rossi"
+            aria-describedby={dup ? 'org-new-dup' : undefined} />
+          {dup && <div className="hint" id="org-new-dup" role="status">Fai già parte di un’organizzazione con questo nome: scegline uno diverso per distinguerle.</div>}
         </div>
         {err && <div className="callout danger" role="alert" style={{ marginBottom: 14 }}>{err}</div>}
         <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
@@ -83,21 +89,24 @@ export default function Home() {
   const [counts, setCounts] = useState(null) // { [org_id]: clients } · false = not available
   const [items, setItems] = useState(null) // what needs attention, every client (wa_attention) · false = not available
   const [creating, setCreating] = useState(false)
+  const [expanded, setExpanded] = useState({}) // org_id → every client with something to see
+  const [tries, setTries] = useState(0)
   const nav = useNavigate()
   const verified = !!session?.user.email_confirmed_at
 
   useEffect(() => {
     if (!memberships.length || legacy) return
     let live = true
+    setCounts(null); setItems(null)
     ;(async () => {
       const [cl, att] = await Promise.all([supabase.from('wa_clients').select('org_id'), loadAttentionItems()])
       if (!live) return
       if (cl.error) setCounts(false)
       else { const out = {}; for (const c of cl.data || []) out[c.org_id] = (out[c.org_id] || 0) + 1; setCounts(out) }
-      setItems(att || false) // without migration 0028: only the counts, never "Niente da vedere"
+      setItems(att || false) // not loaded: say so with Riprova, never "Niente da vedere"
     })()
     return () => { live = false }
-  }, [memberships.length, legacy])
+  }, [memberships.length, legacy, tries])
 
   const open = (m) => { if (m.org_id) selectOrg(m.org_id); nav('/clients') }
   // a first name only: never the account handle in a heading
@@ -154,55 +163,71 @@ export default function Home() {
   // ------------------------------------------------------------------ organizations
   const hello = `${greeting()}${name ? `, ${name}` : ''}.`
   const summary = items ? ` ${attentionSummary(items.length)}` : ''
-  const MAX = 5
+  const failed = !legacy && (counts === false || items === false)
+  const MAX = 4 // clients per card before "Mostra tutti"
   return (
     <div className="page home">
       <div className="page-head">
         <div>
           <h1>Le tue organizzazioni</h1>
           <p className="lead" style={{ margin: '8px 0 0' }}>{hello}{summary}</p>
+          {items && items.length > 0 && (
+            <p className="small secondary home-hint" style={{ margin: '6px 0 0' }}>
+              In ogni organizzazione, i clienti con qualcosa che aspetta te: installazione, aggiornamenti, report, suggerimenti e domande degli ultimi {ATTENTION_DAYS} giorni. Il pallino colorato indica cosa è urgente.
+            </p>
+          )}
         </div>
       </div>
       {invitesBox}
+      {failed && (
+        <div className="callout danger small row between wrap" role="alert" style={{ gap: 8, marginBottom: 16 }}>
+          <span>Non riesco a caricare {counts === false ? 'i clienti e ' : ''}le cose da vedere. Controlla la connessione e riprova.</span>
+          <button type="button" className="btn sm" onClick={() => setTries((t) => t + 1)}>Riprova</button>
+        </div>
+      )}
       <div className="org-grid">
         {memberships.map((m, i) => {
           const n = counts ? counts[m.org_id] || 0 : 0
           const mine = items ? items.filter((x) => x.org_id === m.org_id) : []
+          const groups = attentionByClient(mine)
+          const all = !!expanded[m.org_id]
+          const shown = all ? groups : groups.slice(0, MAX)
           const go = () => { if (m.org_id) selectOrg(m.org_id) }
+          const howMany = counts === null ? '' : counts === false ? 'clienti non disponibili' : n === 1 ? '1 cliente' : `${n} clienti`
           return (
             <div key={m.org_id || 'legacy'} className={`org-card${mine.length ? ' has-items' : ''}`} style={{ animationDelay: `${i * 40}ms` }}>
-              <button type="button" className="org-card-open" onClick={() => open(m)} aria-label={`Apri ${m.org.name}, ${ROLE_LABEL[m.role]}`}>
+              <button type="button" className="org-card-open" onClick={() => open(m)} aria-label={`Apri ${m.org.name}, ${ROLE_LABEL[m.role]}${howMany ? `, ${howMany}` : ''}`}>
                 <span className="org-card-top">
                   <OrgMark name={m.org.name} size={40} />
                   <span className="org-card-role">{ROLE_LABEL[m.role]}</span>
                 </span>
                 <span className="org-card-name">{m.org.name}</span>
                 {!legacy && (
-                  <span className="org-card-meta num">
-                    {counts === null ? 'Caricamento…' : counts === false ? 'Assistenti non disponibili' : n === 1 ? '1 assistente' : `${n} assistenti`}
-                  </span>
+                  <span className="org-card-meta num">{counts === null ? <span className="skeleton-line" aria-hidden="true" /> : howMany}</span>
                 )}
               </button>
-              {!legacy && items && (
-                <div className="org-card-signals">
-                  <span className="org-card-signals-title">{mine.length ? 'Da vedere' : 'Niente da vedere'}</span>
-                  {mine.length > 0 && (
-                    <ul>
-                      {mine.slice(0, MAX).map((x) => {
-                        const k = ATTENTION[x.kind]
-                        return (
-                          <li key={x.client_id + x.kind}>
-                            <Link to={k.to(x.client_id)} onClick={go} className={`org-signal ${k.tone}`}>
-                              <b>{x.client_name}</b>: {k.text(x.n)}{k.period ? ' (30 giorni)' : ''}
-                            </Link>
-                          </li>
-                        )
-                      })}
+              {!legacy && items !== false && (
+                <div className="org-card-signals" aria-busy={items === null}>
+                  {items === null ? (
+                    <span className="org-card-signals-title">Controllo cosa c’è da vedere…</span>
+                  ) : (
+                    <span className="org-card-signals-title">
+                      {groups.length ? `Da vedere in ${groups.length === 1 ? '1 cliente' : `${groups.length} clienti`}` : 'Niente da vedere'}
+                    </span>
+                  )}
+                  {groups.length > 0 && (
+                    <ul className="org-signals">
+                      {shown.map((g) => (
+                        <li key={g.client_id}>
+                          <Link className="org-signal-client" to={`/clients/${g.client_id}`} onClick={go}>{g.client_name}</Link>
+                          <AttentionTags items={g.items} onGo={go} />
+                        </li>
+                      ))}
                     </ul>
                   )}
-                  {mine.length > MAX && (
-                    <button type="button" className="org-signal-more" onClick={() => open(m)}>
-                      e altre {mine.length - MAX} nei clienti
+                  {groups.length > MAX && (
+                    <button type="button" className="org-signal-more" aria-expanded={all} onClick={() => setExpanded((e) => ({ ...e, [m.org_id]: !all }))}>
+                      {all ? 'Mostra meno' : `Mostra tutti (${groups.length} clienti)`}
                     </button>
                   )}
                 </div>

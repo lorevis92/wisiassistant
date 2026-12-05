@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { standaloneUrl, BRAND } from '../../lib/brand'
-import { supabase, callCrawler } from '../../lib/supabase'
+import { supabase } from '../../lib/supabase'
+import { useRecrawlRun, RecrawlRunButton, RecrawlRunStatus, recrawlMeaning } from '../../components/RecrawlRun'
 import { fmtDateTime } from '../../lib/utils'
 import { StatusBadge, Spinner, EmptyState } from '../../components/ui'
 import Overview from './Overview'
@@ -96,7 +97,10 @@ export default function ClientPage() {
     <div className="page">
       <div className="page-head" style={{ marginBottom: 18 }}>
         <div style={{ minWidth: 0 }}>
-          <nav className="crumbs" aria-label="Percorso"><Link to="/clients">Clienti</Link> <span aria-hidden="true">/</span> {client.name}</nav>
+          <nav className="crumbs" aria-label="Percorso">
+            {org?.name && <><Link to="/" title="Le tue organizzazioni">{org.name}</Link> <span aria-hidden="true">/</span> </>}
+            <Link to="/clients">Clienti</Link> <span aria-hidden="true">/</span> <span aria-current="page">{client.name}</span>
+          </nav>
           <div className="row wrap" style={{ gap: 12 }}>
             <h1>{client.name}</h1>
             <StatusBadge status={client.status} />
@@ -171,27 +175,22 @@ function SettingsTabs({ client, reload }) {
  * line, what it means for the assistant, and offers both ways forward: see the history, or run it again now.
  */
 function RecrawlNotice({ client }) {
-  const [state, setState] = useState('') // '' | 'busy' | 'started' | 'failed'
+  const { state, run } = useRecrawlRun(client.id)
   const review = client.last_recrawl_status === 'review'
-  const runNow = async () => {
-    setState('busy')
-    try { await callCrawler('/recrawl', { client_id: client.id }); setState('started') } catch { setState('failed') }
-  }
   return (
     <div className={`callout ${review ? 'warn' : 'danger'} recrawl-notice`} role="status">
       <div className="small">
         <b>{review ? 'Aggiornamento automatico da verificare' : 'Aggiornamento automatico non riuscito'}</b>
         {client.last_recrawl_at ? <span className="secondary"> · {fmtDateTime(client.last_recrawl_at)}</span> : null}
         <div className="secondary" style={{ marginTop: 2 }}>
-          {review ? 'Troppi errori durante la lettura del sito, quindi non è stato cambiato nulla.' : 'Non è stato cambiato nulla.'} L’assistente continua a usare i contenuti di prima.
+          {recrawlMeaning(review)}
           {client.last_recrawl_error ? <> Dettaglio: {client.last_recrawl_error}</> : null}
         </div>
-        {state === 'started' && <div style={{ marginTop: 4 }}>Aggiornamento avviato: l’avanzamento è nella pagina Crawling.</div>}
-        {state === 'failed' && <div style={{ marginTop: 4 }}>Non sono riuscito ad avviarlo: il servizio di lettura non risponde. Riprova tra qualche minuto.</div>}
+        <RecrawlRunStatus state={state} />
       </div>
       <div className="row wrap" style={{ gap: 8 }}>
         <NavLink className="btn sm" to={`/clients/${client.id}/crawling`}>Vedi cosa è successo</NavLink>
-        <button type="button" className="btn sm" onClick={runNow} disabled={state === 'busy' || state === 'started'}>{state === 'busy' ? 'Avvio…' : 'Esegui di nuovo ora'}</button>
+        <RecrawlRunButton state={state} run={run} />
       </div>
     </div>
   )

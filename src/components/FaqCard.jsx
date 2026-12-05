@@ -71,9 +71,10 @@ export default function FaqCard({ client, embedded = false }) {
                         <span className="small" style={{ minWidth: 0, fontWeight: 500, color: 'var(--text)' }}>{g.title}</span>
                         <span className="small secondary num" style={{ flex: 'none' }}>{g.count}{data.low ? '' : ` · ${String(g.pct).replace('.', ',')}%`}</span>
                       </div>
-                      <div style={{ height: 4, borderRadius: 4, background: 'var(--surfaceAlt)', marginTop: 5 }}>
-                        <div style={{ height: '100%', width: `${(g.count / max) * 100}%`, borderRadius: 4, background: 'var(--grad)' }} />
-                      </div>
+                      {/* with few data the bars would say little: the counts are enough */}
+                      {!data.low && (
+                        <div className="faq-bar" aria-hidden="true"><span style={{ width: `${(g.count / max) * 100}%` }} /></div>
+                      )}
                       {(g.flags?.unanswered || g.flags?.referral || g.examples?.[0]) && (
                         <div className="row wrap" style={{ gap: 6, marginTop: 4 }}>
                           {g.flags?.unanswered && <span className="badge yellow">spesso senza risposta</span>}

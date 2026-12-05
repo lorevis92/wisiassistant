@@ -15,9 +15,10 @@ export function Avatar({ profile, size = 34 }) {
 /** Organization tile: initials on a gradient picked from the name (no logo field in the database). */
 export function OrgMark({ name, size = 44 }) {
   let h = 0
-  for (const ch of String(name || '')) h = (h * 31 + ch.charCodeAt(0)) % 360
+  for (const ch of String(name || '')) h = (h * 31 + ch.charCodeAt(0)) % 95
+  // teal to violet only (hue 175–270, the gradient ends 55° further): never the green, amber or coral of a status
   return (
-    <span className="org-mark" style={{ width: size, height: size, fontSize: Math.max(11, Math.round(size * 0.36)), '--h': h }} aria-hidden="true">
+    <span className="org-mark" style={{ width: size, height: size, fontSize: Math.max(12, Math.round(size * 0.36)), '--h': 175 + h }} aria-hidden="true">
       {initials(name)}
     </span>
   )

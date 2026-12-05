@@ -6,11 +6,14 @@ import { fmtDate, slugify } from '../lib/utils'
 import { DEFAULT_MODEL, modelLabel } from '../lib/models'
 import { useFeatures } from '../lib/features'
 import { useAuth } from '../lib/auth'
+import { loadAttentionItems, attentionByClient, ATTENTION } from '../lib/attention'
+import AttentionTags from '../components/AttentionTags'
 
 export default function Clients() {
   const [clients, setClients] = useState(null)
   const features = useFeatures()
   const [stats, setStats] = useState({})
+  const [todo, setTodo] = useState(null) // client_id → "Da vedere" items (wa_attention) · false = not loaded
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({ name: '', domain: '', slug: '' })
   const [toast, setToast] = useToast()
@@ -23,10 +26,12 @@ export default function Clients() {
     if (!legacy && org?.id) q = q.eq('org_id', org.id)
     const { data } = await q
     setClients(data || [])
-    const { data: s } = await supabase.from('wa_client_stats').select('*')
+    const [{ data: s }, att] = await Promise.all([supabase.from('wa_client_stats').select('*'), loadAttentionItems()])
     const m = {}
     for (const r of s || []) m[r.client_id] = r
     setStats(m)
+    if (!att) setTodo(false)
+    else { const t = {}; for (const g of attentionByClient(att)) t[g.client_id] = g.items; setTodo(t) }
   }
   useEffect(() => { load() }, [org?.id])
 
@@ -48,6 +53,10 @@ export default function Clients() {
   const convs = (clients || []).reduce((a, c) => a + (stats[c.id]?.conversations_30d || 0), 0)
   const openEsc = (clients || []).reduce((a, c) => a + (stats[c.id]?.open_escalations || 0), 0)
   const pages = (clients || []).reduce((a, c) => a + (Number(stats[c.id]?.pages_indexed) || 0), 0)
+  // clients with something to see first (most urgent first), then the rest as before
+  const rank = (c) => { const it = todo && todo[c.id]; return it ? Math.min(...it.map((x) => x.rank)) - (it.some((x) => ATTENTION[x.kind].urgent) ? 100 : 0) : 1000 }
+  const rows = todo ? [...(clients || [])].sort((a, b) => rank(a) - rank(b)) : clients
+  const withTodo = todo ? (clients || []).filter((c) => todo[c.id]).length : 0
 
   return (
     <div className="page">
@@ -65,9 +74,9 @@ export default function Clients() {
       </div>
 
       <div className="grid4" style={{ marginBottom: 24 }}>
-        <Stat k="Clienti" v={total} />
-        <Stat k="Bot attivi" v={ready} />
-        <Stat k="Conversazioni 30gg" v={convs} />
+        <Stat k="Clienti" v={total} s={todo ? (withTodo ? `${withTodo} con qualcosa da vedere` : 'niente da vedere') : null} />
+        <Stat k="Assistenti pronti" v={ready} />
+        <Stat k="Conversazioni (30 giorni)" v={convs} />
         {features.inbox ? <Stat k="Escalation aperte" v={openEsc} /> : <Stat k="Pagine indicizzate" v={pages} />}
       </div>
 
@@ -85,21 +94,25 @@ export default function Clients() {
         <table className="table stack stack-wide">
           <thead>
             <tr>
-              <th>Cliente</th><th>Dominio</th><th>Stato</th><th>Pagine</th><th>Modello</th><th>Conv. 30gg</th><th>Canali</th><th>Creato</th>
+              <th>Cliente</th><th>Da vedere</th><th>Dominio</th><th>Stato</th><th>Pagine</th><th>Modello</th><th>Conversazioni (30 giorni)</th><th>Canali</th><th>Creato</th>
             </tr>
           </thead>
           <tbody>
-            {clients === null && <tr><td colSpan={8} className="empty">Caricamento…</td></tr>}
-            {clients?.map((c) => {
+            {clients === null && <tr><td colSpan={9} className="empty">Caricamento…</td></tr>}
+            {rows?.map((c) => {
               const s = stats[c.id] || {}
               return (
                 <tr key={c.id}>
                   <td className="cell-main"><Link to={`/clients/${c.id}`} style={{ color: 'var(--text)', fontWeight: 600 }}>{c.name}</Link></td>
+                  <td data-label="Da vedere" className="cell-todo">
+                    {todo === null ? <span className="skeleton-line" aria-label="Controllo in corso" /> : todo === false ? <span className="small muted">non disponibile</span>
+                      : todo[c.id] ? <AttentionTags items={todo[c.id]} /> : <span className="small muted">niente</span>}
+                  </td>
                   <td className="mono" data-label="Dominio"><span className="truncate" style={{ maxWidth: 220 }}>{c.domain?.replace(/^https?:\/\//, '')}</span></td>
                   <td data-label="Stato"><StatusBadge status={c.status} /></td>
                   <td className="mono" data-label="Pagine">{s.pages_indexed || 0}</td>
                   <td data-label="Modello">{modelLabel(c.model)}</td>
-                  <td className="mono" data-label="Conv. 30gg">{s.conversations_30d || 0}</td>
+                  <td className="mono" data-label="Conversazioni (30 giorni)">{s.conversations_30d || 0}</td>
                   <td data-label="Canali"><span className="row" style={{ gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>{(c.channels || ['web']).map((ch) => <span key={ch} className="badge">{ch}</span>)}</span></td>
                   <td className="mono nowrap" data-label="Creato">{fmtDate(c.created_at)}</td>
                 </tr>
