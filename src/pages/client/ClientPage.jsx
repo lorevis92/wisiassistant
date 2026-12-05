@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { standaloneUrl, BRAND } from '../../lib/brand'
 import { supabase } from '../../lib/supabase'
+import { fmtDateTime } from '../../lib/utils'
 import { StatusBadge, Spinner, EmptyState } from '../../components/ui'
 import Overview from './Overview'
 import Crawling from './Crawling'
@@ -89,7 +90,7 @@ export default function ClientPage() {
       {client.last_recrawl_status === 'review' && (
         <div className="callout warn row between wrap" role="status" style={{ marginBottom: 16 }}>
           <span className="small">
-            <StatusBadge status="review" /> <b>Aggiornamento automatico da verificare</b>{client.last_recrawl_at ? ` (${new Date(client.last_recrawl_at).toLocaleString('it-CH')})` : ''}: {client.last_recrawl_error || 'troppi errori durante la lettura del sito'}
+            <StatusBadge status="review" /> <b>Aggiornamento automatico da verificare</b>{client.last_recrawl_at ? ` (${fmtDateTime(client.last_recrawl_at)})` : ''}: {client.last_recrawl_error || 'troppi errori durante la lettura del sito'}
             <span className="secondary"> · Per sicurezza nulla è stato modificato o rimosso: l’assistente continua a usare i contenuti indicizzati in precedenza. Controlla il sito, poi usa “Esegui ora” nelle impostazioni.</span>
           </span>
           <NavLink className="btn sm" to={`/clients/${id}/crawling`}>Vedi storico</NavLink>
@@ -98,8 +99,8 @@ export default function ClientPage() {
       {client.last_recrawl_status === 'error' && (
         <div className="callout danger row between wrap" style={{ marginBottom: 16 }}>
           <span className="small">
-            <StatusBadge status="failed" /> <b>Re-crawl automatico fallito</b>{client.last_recrawl_at ? ` il ${new Date(client.last_recrawl_at).toLocaleString('it-CH')}` : ''}: {client.last_recrawl_error || 'errore sconosciuto'}
-            <span className="secondary"> · Il bot continua a usare i contenuti indicizzati in precedenza.</span>
+            <StatusBadge status="failed" /> <b>Aggiornamento automatico non riuscito</b>{client.last_recrawl_at ? ` il ${fmtDateTime(client.last_recrawl_at)}` : ''}: {client.last_recrawl_error || 'errore sconosciuto'}
+            <span className="secondary"> · L’assistente continua a usare i contenuti indicizzati in precedenza.</span>
           </span>
           <NavLink className="btn sm" to={`/clients/${id}/crawling`}>Vedi storico</NavLink>
         </div>
@@ -109,7 +110,7 @@ export default function ClientPage() {
         {TABS.filter(([, , flag]) => !flag || features[flag]).map(([path, label]) => (
           <NavLink key={path} to={`/clients/${id}/${path}`} end={path === ''} className={({ isActive }) => (isActive ? 'active' : '')}>
             {label}
-            {path === 'crawling' && ['crawling', 'mapping'].includes(client.status) && <span className="nav-live" title="Crawling in corso" aria-label="Crawling in corso" />}
+            {path === 'crawling' && ['crawling', 'mapping'].includes(client.status) && <span className="nav-live" title="Lettura del sito in corso" aria-label="Lettura del sito in corso" />}
           </NavLink>
         ))}
       </nav>

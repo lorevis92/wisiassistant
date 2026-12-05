@@ -138,7 +138,7 @@ export default function Team() {
                           {m.role === 'owner' ? <span className="badge green">Owner</span> : (
                             <select className="select" aria-label={`Ruolo di ${m.email}`} value={m.role} style={{ padding: '6px 30px 6px 10px', fontSize: 13 }}
                               onChange={(e) => rpc('wa_set_member_role', { p_org: org.id, p_user: m.user_id, p_role: e.target.value }, 'Ruolo aggiornato')}>
-                              <option value="admin">Admin</option><option value="collaborator">Collaboratore</option>
+                              <option value="admin">Amministratore</option><option value="collaborator">Collaboratore</option>
                             </select>
                           )}
                         </td>
@@ -275,12 +275,12 @@ function MembershipCard({ org, isOwner, members, nextOwner, setNextOwner, setCon
           <div className="danger-row">
             <div>
               <b>Passa la proprietà</b>
-              <div className="small secondary">Un altro membro diventa owner e tu resti nel team come admin. Serve anche per lasciare l’organizzazione o eliminare il tuo account.</div>
+              <div className="small secondary">Un altro membro diventa titolare e tu resti nel team come amministratore. Serve anche per lasciare l’organizzazione o eliminare il tuo account.</div>
               {members && !others.length && <div className="small muted" style={{ marginTop: 6 }}>Non ci sono altri membri: invita qualcuno nel team per potergli passare la proprietà.</div>}
             </div>
             {others.length > 0 && (
               <div className="row wrap" style={{ gap: 8, flex: '0 1 auto' }}>
-                <select className="select" aria-label="Nuovo owner" value={nextOwner} onChange={(e) => setNextOwner(e.target.value)} style={{ width: 'auto', minWidth: 200, maxWidth: '100%' }}>
+                <select className="select" aria-label="Nuovo titolare" value={nextOwner} onChange={(e) => setNextOwner(e.target.value)} style={{ width: 'auto', minWidth: 200, maxWidth: '100%' }}>
                   <option value="">Scegli un membro…</option>
                   {others.map((m) => <option key={m.user_id} value={m.user_id}>{memberName(m)}{m.email && m.name ? ` (${m.email})` : ''}</option>)}
                 </select>
@@ -291,7 +291,7 @@ function MembershipCard({ org, isOwner, members, nextOwner, setNextOwner, setCon
           <div className="danger-row">
             <div>
               <b>Lascia {org.name}</b>
-              <div className="small secondary">Sei l’owner: per uscire passa prima la proprietà a un altro membro, oppure elimina l’organizzazione.</div>
+              <div className="small secondary">Sei il titolare: per uscire passa prima la proprietà a un altro membro, oppure elimina l’organizzazione.</div>
             </div>
           </div>
           <div className="danger-row">
@@ -324,7 +324,7 @@ function TeamConfirm({ confirm, org, clientCount, onClose, onDone }) {
     },
     transfer: {
       title: 'Passare la proprietà?', label: 'Passa la proprietà', danger: false,
-      body: <><p><b>{memberName(m)}</b> diventa owner di {org?.name}: potrà gestire il team, passare a sua volta la proprietà ed eliminare l’organizzazione.</p><p>Tu resti nel team come <b>admin</b>. Solo il nuovo owner potrà ridarti la proprietà.</p></>,
+      body: <><p><b>{memberName(m)}</b> diventa titolare di {org?.name}: potrà gestire il team, passare a sua volta la proprietà ed eliminare l’organizzazione.</p><p>Tu resti nel team come <b>amministratore</b>. Solo il nuovo titolare potrà ridarti la proprietà.</p></>,
       run: async () => { await call('wa_transfer_ownership', { p_org: org.id, p_user: m.user_id }); onDone('transfer', 'Proprietà passata') },
     },
     delete: {
@@ -412,7 +412,7 @@ function InviteModal({ open, onClose, org, isOrgAdmin, clients, onCreated, setTo
         {isOrgAdmin && (
           <div className="field"><span className="label">Ruolo</span>
             <div className="tabs" role="radiogroup" aria-label="Ruolo">
-              {[['collaborator', 'Collaboratore'], ['admin', 'Admin']].map(([k, l]) => (
+              {[['collaborator', 'Collaboratore'], ['admin', 'Amministratore']].map(([k, l]) => (
                 <button key={k} type="button" role="radio" aria-checked={f.role === k} className={`tab ${f.role === k ? 'active' : ''}`} onClick={() => setF({ ...f, role: k })}>{l}</button>
               ))}
             </div>

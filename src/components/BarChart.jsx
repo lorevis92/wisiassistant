@@ -17,9 +17,9 @@ function column(x, y, w, h) {
 /**
  * Single-series column chart (no legend: the card title names the series). Hover / focus a day for its value;
  * the same numbers are available as a table under "Dati del grafico".
- * data: [{ key, label, short, value }]
+ * data: [{ key, label, short, value }]; average: optional mean per slot, drawn as a dashed reference line.
  */
-export default function BarChart({ data, height = 200, unit = 'conversazioni', ariaLabel }) {
+export default function BarChart({ data, height = 200, unit = 'conversazioni', ariaLabel, average }) {
   const wrap = useRef(null)
   const [hover, setHover] = useState(null)
   const [W, setW] = useState(640)
@@ -62,6 +62,11 @@ export default function BarChart({ data, height = 200, unit = 'conversazioni', a
             <text className="tick" x={padL - 8} y={y(t) + 4} textAnchor="end">{t}</text>
           </g>
         ))}
+        {average > 0 && (
+          <g className="avg" aria-hidden="true">
+            <line x1={padL} x2={W} y1={y(average)} y2={y(average)} />
+          </g>
+        )}
         {data.map((d, i) => {
           const x = padL + slot * i + (slot - bw) / 2
           return (

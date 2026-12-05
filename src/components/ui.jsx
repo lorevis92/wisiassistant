@@ -29,13 +29,13 @@ export function Stat({ k, v, s }) {
 export function StatusBadge({ status }) {
   const map = {
     ready: ['green', 'Pronto'],
-    crawling: ['yellow', 'Crawling'],
-    mapping: ['yellow', 'Mapping'],
+    crawling: ['yellow', 'Lettura in corso'],
+    mapping: ['yellow', 'Mappatura'],
     indexing: ['yellow', 'Indicizzazione'],
     error: ['red', 'Errore'],
     new: ['muted', 'Nuovo'],
     paused: ['muted', 'In pausa'],
-    ok: ['green', 'OK'],
+    ok: ['green', 'Indicizzata'],
     pending: ['muted', 'In attesa'],
     failed: ['red', 'Errore'],
     empty: ['yellow', 'Vuota'],

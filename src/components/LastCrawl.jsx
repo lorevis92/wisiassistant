@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { StatusBadge } from './ui'
 import { fmtDateTime } from '../lib/utils'
@@ -28,7 +29,7 @@ async function latest(clientId, statuses) {
 }
 
 /** Outcome of the client's last finished crawl (new, updated, unchanged, removed, errors, duration) + live progress. */
-export default function LastCrawl({ client }) {
+export default function LastCrawl({ client, pagesIndexed }) {
   const [last, setLast] = useState(undefined)
   const [active, setActive] = useState(null)
 
@@ -59,11 +60,11 @@ export default function LastCrawl({ client }) {
   return (
     <div className="card last-crawl">
       <div className="row between wrap" style={{ gap: 8 }}>
-        <div className="card-title" style={{ margin: 0 }}>Ultimo crawling</div>
+        <h2 className="card-title" style={{ margin: 0 }}>Ultimo aggiornamento dei contenuti</h2>
         {last && (
           <span className="row small secondary" style={{ gap: 8 }}>
             {fmtDateTime(last.finished_at || last.started_at || last.created_at)} · {TRIGGER[last.trigger] || 'manuale'}
-            <StatusBadge status={last.status === 'error' ? 'failed' : last.status === 'review' ? 'review' : 'ok'} />
+            <StatusBadge status={last.status === 'error' ? 'failed' : last.status === 'review' ? 'review' : 'done'} />
           </span>
         )}
       </div>
@@ -74,7 +75,7 @@ export default function LastCrawl({ client }) {
         </div>
       )}
       {!last ? (
-        <p className="small secondary" style={{ margin: '10px 0 0' }}>Nessun crawling completato finora.</p>
+        <p className="small secondary" style={{ margin: '10px 0 0' }}>Il sito non è ancora stato letto: avvia la prima lettura dalla pagina Crawling.</p>
       ) : (
         <>
           <dl className="crawl-stats">
@@ -84,13 +85,17 @@ export default function LastCrawl({ client }) {
           </dl>
           {(last.empty_count > 0 || last.resumed_count > 0) && (
             <div className="small muted" style={{ marginTop: 8 }}>
-              {last.empty_count > 0 && <>{last.empty_count} pagine senza contenuto da indicizzare. </>}
-              {last.resumed_count > 0 && <>Ripreso {last.resumed_count === 1 ? 'una volta' : `${last.resumed_count} volte`} dopo un riavvio del crawler, dal punto in cui era arrivato.</>}
+              {last.empty_count > 0 && <>{last.empty_count === 1 ? '1 pagina senza contenuto da indicizzare' : `${last.empty_count} pagine senza contenuto da indicizzare`}. </>}
+              {last.resumed_count > 0 && <>Ripreso {last.resumed_count === 1 ? 'una volta' : `${last.resumed_count} volte`} dopo un riavvio del servizio di lettura, dal punto in cui era arrivato.</>}
             </div>
           )}
           {last.error && <div className="small" style={{ marginTop: 8, color: last.status === 'error' ? 'var(--danger)' : 'var(--yellow)' }}>{last.error}</div>}
         </>
       )}
+      <div className="row between wrap small" style={{ gap: 8, marginTop: 12 }}>
+        <span className="secondary">{pagesIndexed != null ? (pagesIndexed === 1 ? '1 pagina indicizzata in tutto' : `${pagesIndexed} pagine indicizzate in tutto`) : ''}</span>
+        <Link to={`/clients/${client.id}/crawling`}>Pagine e storico</Link>
+      </div>
     </div>
   )
 }

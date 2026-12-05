@@ -1,0 +1,624 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-05T09:57:57.264Z",
+  "title": "Design System: Sardesk",
+  "extensions": {
+    "colorMeta": {
+      "electric-teal": {
+        "role": "primary",
+        "displayName": "Electric Teal",
+        "canonical": "#22E6D6",
+        "oklch": "oklch(83.4% 0.142 185.8)",
+        "tonalRamp": [
+          "#000F0D",
+          "#012B27",
+          "#014B45",
+          "#066C64",
+          "#079489",
+          "#0EBDB0",
+          "#68E2D5",
+          "#B8FFF5"
+        ]
+      },
+      "dusk-violet": {
+        "role": "secondary",
+        "displayName": "Dusk Violet",
+        "canonical": "#8B6CFF",
+        "oklch": "oklch(63.6% 0.209 288.7)",
+        "tonalRamp": [
+          "#0D002C",
+          "#280263",
+          "#42238F",
+          "#5F40BE",
+          "#8160F2",
+          "#A292FE",
+          "#C8C2FF",
+          "#EDECFF"
+        ]
+      },
+      "tide-blue": {
+        "role": "secondary",
+        "displayName": "Tide Blue",
+        "canonical": "#5FA8F2",
+        "oklch": "oklch(71.6% 0.131 250.4)",
+        "tonalRamp": [
+          "#000B1D",
+          "#012546",
+          "#024174",
+          "#1F609D",
+          "#3A84CB",
+          "#69A9EB",
+          "#A3CFFE",
+          "#E3F0FE"
+        ]
+      },
+      "link-teal": {
+        "role": "primary",
+        "displayName": "Link Teal",
+        "canonical": "#3EEBDD",
+        "oklch": "oklch(85.2% 0.137 186.7)",
+        "tonalRamp": [
+          "#000F0D",
+          "#012B28",
+          "#014A45",
+          "#006D65",
+          "#01948A",
+          "#1BBDB1",
+          "#6DE1D6",
+          "#B7FFF6"
+        ]
+      },
+      "link-teal-hover": {
+        "role": "primary",
+        "displayName": "Link Teal (hover)",
+        "canonical": "#7AF3EA",
+        "oklch": "oklch(89.2% 0.110 188.9)",
+        "tonalRamp": [
+          "#000F0D",
+          "#012B28",
+          "#024A46",
+          "#046C67",
+          "#0B938D",
+          "#4EB8B1",
+          "#84DDD6",
+          "#B7FFF8"
+        ]
+      },
+      "coral": {
+        "role": "tertiary",
+        "displayName": "Coral",
+        "canonical": "#FF6B7A",
+        "oklch": "oklch(71.5% 0.180 16.8)",
+        "tonalRamp": [
+          "#1F0003",
+          "#4A0111",
+          "#790723",
+          "#A5273C",
+          "#D64559",
+          "#F87580",
+          "#FEB4B6",
+          "#FEE9E9"
+        ]
+      },
+      "signal-green": {
+        "role": "status",
+        "displayName": "Signal Green",
+        "canonical": "#4BE3A4",
+        "oklch": "oklch(82.0% 0.157 161.7)",
+        "tonalRamp": [
+          "#000F07",
+          "#012C1B",
+          "#034C32",
+          "#006F4A",
+          "#089867",
+          "#3ABF89",
+          "#79E4B1",
+          "#C2FFDF"
+        ]
+      },
+      "amber": {
+        "role": "status",
+        "displayName": "Amber",
+        "canonical": "#FFC864",
+        "oklch": "oklch(86.3% 0.133 80.4)",
+        "tonalRamp": [
+          "#120900",
+          "#312100",
+          "#543B02",
+          "#7A5603",
+          "#A67706",
+          "#CB9C44",
+          "#EEC37A",
+          "#FFECCD"
+        ]
+      },
+      "ink-black": {
+        "role": "neutral",
+        "displayName": "Ink Black",
+        "canonical": "#05070B",
+        "oklch": "oklch(12.8% 0.011 259.6)",
+        "tonalRamp": [
+          "#0A0B0E",
+          "#222428",
+          "#3D4044",
+          "#5A5E63",
+          "#7C8087",
+          "#A1A5AB",
+          "#C7CBD0",
+          "#ECEFF4"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "canonical": "#0B0F17",
+        "oklch": "oklch(16.8% 0.018 263.9)",
+        "tonalRamp": [
+          "#090B10",
+          "#21242A",
+          "#3C4048",
+          "#595E67",
+          "#7B808B",
+          "#9FA5AF",
+          "#C6CBD4",
+          "#EAEFF7"
+        ]
+      },
+      "surface-alt": {
+        "role": "neutral",
+        "displayName": "Surface Alt",
+        "canonical": "#080B12",
+        "oklch": "oklch(15.0% 0.016 265.8)",
+        "tonalRamp": [
+          "#090B0F",
+          "#21242A",
+          "#3C4047",
+          "#5A5E66",
+          "#7C808A",
+          "#A0A5AE",
+          "#C7CAD3",
+          "#EBEEF6"
+        ]
+      },
+      "surface-raised": {
+        "role": "neutral",
+        "displayName": "Surface Raised",
+        "canonical": "#10151F",
+        "oklch": "oklch(19.6% 0.022 263.9)",
+        "tonalRamp": [
+          "#080B11",
+          "#20242C",
+          "#3B4049",
+          "#585E69",
+          "#7A808E",
+          "#9EA5B1",
+          "#C5CBD6",
+          "#E9EFF9"
+        ]
+      },
+      "heading": {
+        "role": "neutral",
+        "displayName": "Heading",
+        "canonical": "#FFFFFF",
+        "oklch": "oklch(100.0% 0.000 89.9)",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#242424",
+          "#404040",
+          "#5D5D5D",
+          "#808080",
+          "#A4A4A4",
+          "#CACACA",
+          "#EEEEEE"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text",
+        "canonical": "#E6EAF2",
+        "oklch": "oklch(93.6% 0.012 264.5)",
+        "tonalRamp": [
+          "#0A0B0E",
+          "#222428",
+          "#3D4045",
+          "#5B5E64",
+          "#7D8087",
+          "#A1A5AB",
+          "#C7CBD1",
+          "#ECEEF4"
+        ]
+      },
+      "text-secondary": {
+        "role": "neutral",
+        "displayName": "Text Secondary",
+        "canonical": "#A3AEC2",
+        "oklch": "oklch(74.9% 0.031 262.5)",
+        "tonalRamp": [
+          "#070B13",
+          "#1E242F",
+          "#39404D",
+          "#555E6E",
+          "#768194",
+          "#9BA5B7",
+          "#C2CBDB",
+          "#E7EFFD"
+        ]
+      },
+      "text-muted": {
+        "role": "neutral",
+        "displayName": "Text Muted",
+        "canonical": "#7D889D",
+        "oklch": "oklch(62.5% 0.034 263.4)",
+        "tonalRamp": [
+          "#070B14",
+          "#1E2430",
+          "#38404E",
+          "#555E6F",
+          "#768195",
+          "#9BA5B8",
+          "#C2CBDD",
+          "#E6EFFF"
+        ]
+      },
+      "on-gradient": {
+        "role": "neutral",
+        "displayName": "On Gradient",
+        "canonical": "#04070C",
+        "oklch": "oklch(12.7% 0.014 254.0)",
+        "tonalRamp": [
+          "#090B0F",
+          "#212429",
+          "#3C4046",
+          "#595E65",
+          "#7B8189",
+          "#9FA5AC",
+          "#C6CBD2",
+          "#EAEFF5"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper (light theme page)",
+        "canonical": "#F6F7FB",
+        "oklch": "oklch(97.7% 0.005 275.0)",
+        "tonalRamp": [
+          "#0B0B0D",
+          "#232426",
+          "#3F4042",
+          "#5D5D60",
+          "#7F8083",
+          "#A3A4A8",
+          "#C9CACD",
+          "#EEEEF1"
+        ]
+      },
+      "deep-teal": {
+        "role": "primary",
+        "displayName": "Deep Teal (light theme links and focus)",
+        "canonical": "#07766F",
+        "oklch": "oklch(51.0% 0.087 187.5)",
+        "tonalRamp": [
+          "#000F0D",
+          "#012B28",
+          "#034A46",
+          "#146C65",
+          "#339189",
+          "#67B5AD",
+          "#96DAD2",
+          "#C1FCF5"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "hero": {
+        "displayName": "Hero",
+        "purpose": "Login headline only; clamp(32px, 3.6vw, 58px), text-wrap balance."
+      },
+      "display": {
+        "displayName": "Display",
+        "purpose": "Page titles (h1); 26px under 640px."
+      },
+      "stat": {
+        "displayName": "Stat",
+        "purpose": "Big figures in stat tiles and portal tiles; 30px under 640px."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section titles (h2), portal client name."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "h3 and card titles (16px)."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Default UI text."
+      },
+      "body-sm": {
+        "displayName": "Body small",
+        "purpose": "Buttons, tabs, table cells, form labels."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Badges, table headers, meta lines, hints."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Code snippets, URLs, chips, identifiers."
+      }
+    },
+    "gradients": [
+      {
+        "name": "grad",
+        "value": "linear-gradient(115deg, #22E6D6 0%, #5FA8F2 45%, #8B6CFF 100%)",
+        "purpose": "Primary buttons, active tabs and nav bar, progress, chart bars, user bubbles, count pills."
+      },
+      {
+        "name": "grad-soft",
+        "value": "linear-gradient(115deg, rgba(34,230,214,0.16), rgba(139,108,255,0.16))",
+        "purpose": "Active nav fill, banners, selected tiles, empty-state glyphs."
+      },
+      {
+        "name": "grad-text",
+        "value": "linear-gradient(100deg, #5CF2E5 0%, #A48BFF 100%)",
+        "purpose": "Gradient-clipped highlight words (light: #0A9E95 → #6A45F0)."
+      },
+      {
+        "name": "luminous-edge",
+        "value": "linear-gradient(140deg, rgba(34,230,214,0.45), rgba(160,190,255,0.08) 35%, rgba(160,190,255,0.06) 65%, rgba(139,108,255,0.5)) border-box",
+        "purpose": "Border of featured cards, stat tiles and modals."
+      },
+      {
+        "name": "bg-mesh",
+        "value": "radial-gradient(900px 520px at 8% -10%, rgba(34,230,214,0.10), transparent 60%), radial-gradient(800px 600px at 100% 0%, rgba(139,108,255,0.13), transparent 60%), radial-gradient(700px 500px at 50% 120%, rgba(139,108,255,0.06), transparent 60%)",
+        "purpose": "Fixed page background over Ink Black."
+      }
+    ],
+    "shadows": [
+      {
+        "name": "shadow-1",
+        "value": "0 1px 0 rgba(255,255,255,0.03) inset, 0 1px 2px rgba(0,0,0,0.5)",
+        "purpose": "Cards and stat tiles at rest."
+      },
+      {
+        "name": "shadow-2",
+        "value": "0 18px 40px -18px rgba(0,0,0,0.8), 0 2px 8px -2px rgba(0,0,0,0.6)",
+        "purpose": "Lifted: hovered org cards, welcome panel."
+      },
+      {
+        "name": "shadow-3",
+        "value": "0 40px 90px -30px rgba(0,0,0,0.9), 0 12px 30px -12px rgba(0,0,0,0.7)",
+        "purpose": "Floating: modals, menus, toasts."
+      },
+      {
+        "name": "edge",
+        "value": "inset 0 1px 0 rgba(255,255,255,0.045)",
+        "purpose": "Top highlight on every surface."
+      },
+      {
+        "name": "glow-soft",
+        "value": "0 0 24px -6px rgba(139,108,255,0.45)",
+        "purpose": "Primary and active elements at rest."
+      },
+      {
+        "name": "glow",
+        "value": "0 0 0 1px rgba(34,230,214,0.35), 0 8px 28px -8px rgba(34,230,214,0.55), 0 10px 40px -12px rgba(139,108,255,0.55)",
+        "purpose": "Primary button hover."
+      },
+      {
+        "name": "focus",
+        "value": "0 0 0 2px var(--bg), 0 0 0 4px rgba(62,235,221,0.75)",
+        "purpose": "Every focus-visible element."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.2, 0.8, 0.2, 1)",
+        "purpose": "House easing for all transitions."
+      },
+      {
+        "name": "t-fast",
+        "value": "0.15s",
+        "purpose": "Hover, colour and border state changes."
+      },
+      {
+        "name": "t-med",
+        "value": "0.28s",
+        "purpose": "Glow changes, tab underline, entrances."
+      },
+      {
+        "name": "sd-rise",
+        "value": "opacity 0 → 1, translateY(10px) → 0",
+        "purpose": "Modals, toasts, menus, banners, cards on entry."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "all animation and transition durations → 0.001ms",
+        "purpose": "prefers-reduced-motion: reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "xs",
+        "value": "640px"
+      },
+      {
+        "name": "sm",
+        "value": "800px"
+      },
+      {
+        "name": "md",
+        "value": "900px"
+      },
+      {
+        "name": "lg",
+        "value": "1000px"
+      },
+      {
+        "name": "xl",
+        "value": "1100px"
+      }
+    ],
+    "themes": {
+      "default": "dark",
+      "light": "html[data-theme=\"light\"] in src/styles/tokens.css",
+      "clientColour": "portalColorCss() in src/lib/portal.js"
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The main action on a screen: gradient fill, soft glow, full glow on hover.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Avvia il crawl</button>",
+      "css": ".ds-btn{font-family:Geist,system-ui,sans-serif;font-weight:600;font-size:13px;line-height:1.2;padding:10px 16px;border-radius:12px;border:1px solid transparent;display:inline-flex;align-items:center;gap:8px;cursor:pointer;transition:box-shadow .28s cubic-bezier(.2,.8,.2,1),filter .15s cubic-bezier(.2,.8,.2,1),transform .15s cubic-bezier(.2,.8,.2,1)}.ds-btn-primary{background:linear-gradient(115deg,#22E6D6 0%,#5FA8F2 45%,#8B6CFF 100%);color:#04070C;box-shadow:0 0 24px -6px rgba(139,108,255,.45)}.ds-btn-primary:hover{box-shadow:0 0 0 1px rgba(34,230,214,.35),0 8px 28px -8px rgba(34,230,214,.55),0 10px 40px -12px rgba(139,108,255,.55);filter:brightness(1.06) saturate(1.1)}.ds-btn:active{transform:translateY(1px) scale(.99)}.ds-btn:focus-visible{outline:none;box-shadow:0 0 0 2px #05070B,0 0 0 4px rgba(62,235,221,.75)}"
+    },
+    {
+      "name": "Default Button",
+      "kind": "button",
+      "refersTo": "button-default",
+      "description": "Secondary actions on a raised surface; border turns teal on hover.",
+      "html": "<button class=\"ds-btn-default\">Esporta PDF</button>",
+      "css": ".ds-btn-default{font-family:Geist,system-ui,sans-serif;font-weight:600;font-size:13px;padding:10px 16px;border-radius:12px;border:1px solid rgba(160,190,255,.18);background:#10151F;color:#E6EAF2;cursor:pointer;transition:border-color .15s cubic-bezier(.2,.8,.2,1),color .15s cubic-bezier(.2,.8,.2,1)}.ds-btn-default:hover{border-color:rgba(34,230,214,.38);color:#fff}.ds-btn-default:focus-visible{outline:none;box-shadow:0 0 0 2px #05070B,0 0 0 4px rgba(62,235,221,.75)}"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Low-emphasis actions; teal-tinted fill on hover.",
+      "html": "<button class=\"ds-btn-ghost\">Annulla</button>",
+      "css": ".ds-btn-ghost{font-family:Geist,system-ui,sans-serif;font-weight:600;font-size:13px;padding:10px 16px;border-radius:12px;border:1px solid transparent;background:transparent;color:#A3AEC2;cursor:pointer;transition:background-color .15s,color .15s}.ds-btn-ghost:hover{background:rgba(34,230,214,.09);color:#fff}.ds-btn-ghost:focus-visible{outline:none;box-shadow:0 0 0 2px #05070B,0 0 0 4px rgba(62,235,221,.75)}"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Destructive actions; coral outline, soft coral fill on hover.",
+      "html": "<button class=\"ds-btn-danger\">Elimina</button>",
+      "css": ".ds-btn-danger{font-family:Geist,system-ui,sans-serif;font-weight:600;font-size:13px;padding:10px 16px;border-radius:12px;border:1px solid rgba(255,107,122,.40);background:transparent;color:#FF6B7A;cursor:pointer;transition:background-color .15s,border-color .15s}.ds-btn-danger:hover{background:rgba(255,107,122,.11);border-color:#FF6B7A}.ds-btn-danger:focus-visible{outline:none;box-shadow:0 0 0 2px #05070B,0 0 0 4px rgba(62,235,221,.75)}"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Recessed well with label above and hint below; teal border, ring and glow on focus.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-label\">Indirizzo del sito</span><input class=\"ds-input\" placeholder=\"https://www.comune.example.it\"><span class=\"ds-hint\">Partiamo dalla sitemap, se c’è.</span></label>",
+      "css": ".ds-field{display:block;font-family:Geist,system-ui,sans-serif;max-width:360px}.ds-label{display:block;font-size:13px;font-weight:500;color:#fff;margin-bottom:7px}.ds-input{width:100%;box-sizing:border-box;padding:11px 13px;border:1px solid rgba(160,190,255,.18);border-radius:12px;background:#080B12;color:#E6EAF2;font:inherit;font-size:14.5px;outline:none;transition:border-color .15s,box-shadow .15s,background-color .15s}.ds-input::placeholder{color:#7D889D}.ds-input:hover{border-color:rgba(34,230,214,.38)}.ds-input:focus{border-color:#3EEBDD;box-shadow:0 0 0 3px rgba(34,230,214,.09),0 0 20px -6px rgba(34,230,214,.5);background:#0B0F17}.ds-hint{display:block;font-size:12px;color:#7D889D;margin-top:7px}"
+    },
+    {
+      "name": "Sidebar Navigation",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Frosted sidebar; the active item gets the soft gradient fill, teal hairline and a glowing gradient bar.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#\">Panoramica</a><a href=\"#\" class=\"active\">Conversazioni</a><a href=\"#\">Crawling</a></nav>",
+      "css": ".ds-nav{display:flex;flex-direction:column;gap:4px;width:220px;padding:14px;background:rgba(11,15,23,.72);backdrop-filter:blur(18px) saturate(1.4);border-right:1px solid rgba(160,190,255,.09);font-family:Geist,system-ui,sans-serif}.ds-nav a{position:relative;display:flex;padding:10px 12px;border-radius:12px;color:#A3AEC2;font-weight:500;font-size:14.5px;text-decoration:none;transition:color .15s,background-color .15s}.ds-nav a:hover{color:#fff;background:rgba(34,230,214,.09)}.ds-nav a:focus-visible{outline:none;box-shadow:0 0 0 2px #05070B,0 0 0 4px rgba(62,235,221,.75)}.ds-nav a.active{color:#fff;background:linear-gradient(115deg,rgba(34,230,214,.16),rgba(139,108,255,.16));box-shadow:inset 0 0 0 1px rgba(34,230,214,.38)}.ds-nav a.active::before{content:\"\";position:absolute;left:-14px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:linear-gradient(115deg,#22E6D6,#5FA8F2 45%,#8B6CFF);box-shadow:0 0 12px rgba(34,230,214,.8)}"
+    },
+    {
+      "name": "Segmented Tabs",
+      "kind": "nav",
+      "refersTo": "tab-active",
+      "description": "Recessed track; the active tab is filled with the gradient and glows.",
+      "html": "<div class=\"ds-tabs\"><button>Giorno</button><button class=\"active\">Settimana</button><button>Mese</button></div>",
+      "css": ".ds-tabs{display:inline-flex;gap:2px;background:#080B12;border:1px solid rgba(160,190,255,.09);border-radius:13px;padding:3px;font-family:Geist,system-ui,sans-serif}.ds-tabs button{font:inherit;font-size:13px;font-weight:500;padding:7px 14px;border-radius:10px;border:0;background:transparent;color:#A3AEC2;cursor:pointer;transition:background-color .15s,color .15s,box-shadow .28s}.ds-tabs button:hover{color:#fff}.ds-tabs button:focus-visible{outline:none;box-shadow:0 0 0 2px #05070B,0 0 0 4px rgba(62,235,221,.75)}.ds-tabs button.active{background:linear-gradient(115deg,#22E6D6 0%,#5FA8F2 45%,#8B6CFF 100%);color:#04070C;font-weight:600;box-shadow:0 0 24px -6px rgba(139,108,255,.45)}"
+    },
+    {
+      "name": "Status Badges and Chip",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Status badges with a glowing dot; mono pill chips for patterns and URLs.",
+      "html": "<div class=\"ds-row\"><span class=\"ds-badge g\">Indicizzata</span><span class=\"ds-badge y\">Da verificare</span><span class=\"ds-badge r\">Errore</span><span class=\"ds-chip\">/news/*</span></div>",
+      "css": ".ds-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-family:Geist,system-ui,sans-serif}.ds-badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;line-height:1.3;padding:3px 9px;border-radius:8px}.ds-badge::before{content:\"\";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}.ds-badge.g{color:#4BE3A4;background:rgba(75,227,164,.12)}.ds-badge.y{color:#FFC864;background:rgba(255,200,100,.12)}.ds-badge.r{color:#FF6B7A;background:rgba(255,107,122,.11)}.ds-chip{font-family:\"Geist Mono\",ui-monospace,monospace;font-size:12px;padding:4px 10px;border:1px solid rgba(160,190,255,.09);border-radius:999px;background:#080B12;color:#A3AEC2}"
+    },
+    {
+      "name": "Stat Tile",
+      "kind": "card",
+      "refersTo": "stat-tile",
+      "description": "Big Unbounded figure on a surface with a luminous gradient edge and a violet corner light.",
+      "html": "<div class=\"ds-stat\"><div class=\"k\">Conversazioni (30 giorni)</div><div class=\"v\">1.284</div><div class=\"s\">+18% sul periodo precedente</div></div>",
+      "css": ".ds-stat{position:relative;overflow:hidden;width:240px;padding:20px 22px 18px;border:1px solid transparent;border-radius:18px;background:linear-gradient(#0B0F17,#0B0F17) padding-box,linear-gradient(140deg,rgba(34,230,214,.45),rgba(160,190,255,.08) 35%,rgba(160,190,255,.06) 65%,rgba(139,108,255,.5)) border-box;box-shadow:0 1px 0 rgba(255,255,255,.03) inset,0 1px 2px rgba(0,0,0,.5);font-family:Geist,system-ui,sans-serif}.ds-stat::after{content:\"\";position:absolute;right:-40px;top:-60px;width:160px;height:160px;border-radius:50%;background:radial-gradient(circle,rgba(139,108,255,.18),transparent 70%);pointer-events:none}.ds-stat .k{font-size:13px;font-weight:500;color:#A3AEC2}.ds-stat .v{font-family:Unbounded,Geist,sans-serif;font-weight:600;font-size:40px;line-height:1.05;margin-top:12px;letter-spacing:-.045em;font-variant-numeric:tabular-nums;color:#fff}.ds-stat .s{font-size:12px;color:#7D889D;margin-top:6px}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Default content container: Surface, hairline, top-edge highlight, 18px corners.",
+      "html": "<div class=\"ds-card\"><div class=\"t\">Ultimo crawl</div><p>312 pagine, 4 nuove, 2 aggiornate, nessun errore.</p></div>",
+      "css": ".ds-card{width:320px;background:#0B0F17;border:1px solid rgba(160,190,255,.09);border-radius:18px;padding:24px;box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 1px 2px rgba(0,0,0,.5);font-family:Geist,system-ui,sans-serif;color:#E6EAF2;font-size:14.5px;line-height:1.55}.ds-card .t{font-size:16px;font-weight:600;color:#fff;letter-spacing:-.01em;margin-bottom:8px}.ds-card p{margin:0;color:#A3AEC2}"
+    },
+    {
+      "name": "Chat Bubbles",
+      "kind": "custom",
+      "description": "User message in the gradient with glow; assistant on a raised surface; the cut corner points to the speaker.",
+      "html": "<div class=\"ds-chat\"><div class=\"m u\">Quando apre l’ufficio anagrafe?</div><div class=\"m a\">Lunedì–venerdì 9–12, giovedì anche 15–17. <a href=\"#\">Orari degli uffici</a></div></div>",
+      "css": ".ds-chat{display:flex;flex-direction:column;gap:10px;width:360px;font-family:Geist,system-ui,sans-serif;font-size:14.5px;line-height:1.55}.ds-chat .m{max-width:78%;padding:10px 14px;border-radius:16px}.ds-chat .u{align-self:flex-end;background:linear-gradient(115deg,#22E6D6 0%,#5FA8F2 45%,#8B6CFF 100%);color:#04070C;border-bottom-right-radius:5px;box-shadow:0 0 24px -6px rgba(139,108,255,.45)}.ds-chat .a{align-self:flex-start;background:#10151F;border:1px solid rgba(160,190,255,.09);color:#E6EAF2;border-bottom-left-radius:5px}.ds-chat a{color:#3EEBDD;text-decoration:underline;text-underline-offset:2px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Cala Elettrica",
+    "overview": "A Sardinian cove at night, lit by neon. The page is dark water (Ink Black with faint teal and violet mesh light drifting in from the corners); the interface floats on it as dark, slightly lifted surfaces; and the electric shoreline, a teal-to-violet gradient, marks only what is primary, active or alive: the main action, the selected tab, the current step, a progress bar, a chart, a live crawl. Dark is the default theme and the reference; the light theme (\"Paper\") reinterprets the same accents on near-white.\r\n\r\nThe system is confident and luminous rather than quiet. Primary buttons, active tabs and user chat bubbles carry the full gradient and a soft violet glow; important cards and stat tiles get a luminous gradient edge instead of a flat border. Everything else stays disciplined so the light has somewhere to land: Geist at small, dense UI sizes, generous 12–18px rounding, hairline borders, tabular numbers. Unbounded, wide and geometric, gives headings and big numbers their character.\r\n\r\nThe owner's standing rule is no generic template look. In this system that means the identity lives in the light (gradient, glow, luminous edges, mesh background) and in Unbounded, not in decoration added on top. On client-facing surfaces (portal, widget, report PDFs) the client's own colour replaces the gradient, and Sardesk can disappear entirely.",
+    "keyCharacteristics": [
+      "Dark-first; light theme is a faithful reinterpretation, never a second brand.",
+      "One gradient, teal → tide blue → violet (115deg), reserved for primary, active and live states and for data.",
+      "Glow and luminous gradient edges instead of heavy shadows on important elements.",
+      "Unbounded for headings and figures, Geist for everything you read and operate, Geist Mono for codes and URLs.",
+      "Rounded, soft geometry: 12px controls, 18px cards, 22px modals, pills for chips and switches.",
+      "Frosted glass for the persistent chrome (sidebar, toasts, sticky action bars, modal backdrops)."
+    ],
+    "rules": [
+      {
+        "name": "The Shoreline Rule",
+        "body": "The gradient marks what is primary, active, live or measured: primary button, active tab or nav item, current step, progress, chart bars, user bubble, counts. If it is none of those, it does not get the gradient.",
+        "section": "colors"
+      },
+      {
+        "name": "The Rare Coral Rule",
+        "body": "Coral means something is wrong or about to be destroyed. Its only decorative use is the light on top of the nuraghe mark.",
+        "section": "colors"
+      },
+      {
+        "name": "The Client's Colour Rule",
+        "body": "On the portal, widget and report PDFs, the client's colour replaces teal and violet (`portalColorCss` in `src/lib/portal.js` rewrites `--primary`, `--grad`, `--onGrad`); readable text colour and on-colour are derived from it. A very light client colour goes on bars and rules only, never on text.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Voices Rule",
+        "body": "Unbounded speaks (titles, figures, the wordmark); Geist works (everything read or operated). Never set body copy, buttons or table text in Unbounded.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Every number that can change or be compared uses tabular figures.",
+        "section": "typography"
+      },
+      {
+        "name": "The Light Not Weight Rule",
+        "body": "Importance is shown with glow or a luminous edge, never with a heavier drop shadow.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Glass Chrome Rule",
+        "body": "Only persistent or floating chrome is frosted (sidebar, sticky bars, toasts, modal backdrop): blur 6–18px over a 72%-opaque surface. Content cards are solid.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do take every colour, radius, shadow and duration from `src/styles/tokens.css`; add a token there before using a new value.",
+      "Do keep dark as the reference and check every change in the light theme too, where Link Teal becomes Deep Teal (#07766F) for AA contrast.",
+      "Do reserve the gradient and glow for primary, active, live and measured things (The Shoreline Rule).",
+      "Do use Unbounded 600 with tight negative tracking for titles and big numbers, and tabular figures for every number.",
+      "Do let the client's colour replace teal and violet on the portal, widget and PDFs, deriving readable text and on-colour from it.",
+      "Do animate with the house easing `cubic-bezier(0.2, 0.8, 0.2, 1)` at 0.15s (state) or 0.28s (entrances, `sd-rise` 10px), and honour reduced motion.",
+      "Do keep table actions visible and switch tables to cards on small screens and high zoom."
+    ],
+    "donts": [
+      "Don't produce a generic template look: no stock card grids with a default blue, no unstyled system components, no decoration that ignores the Cala Elettrica light.",
+      "Don't use coral for anything but alerts, errors and destructive actions (the light on top of the nuraghe mark is the single exception).",
+      "Don't use Electric Teal or Dusk Violet alone as body text, and never Electric Teal as text on light backgrounds.",
+      "Don't add heavier drop shadows to show importance; use glow or the luminous edge (The Light Not Weight Rule).",
+      "Don't frost content cards; glass is for chrome only.",
+      "Don't show Sardesk's teal-violet gradient on a client surface that has its own colour or hides Sardesk."
+    ]
+  }
+}

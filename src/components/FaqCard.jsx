@@ -30,14 +30,16 @@ export default function FaqCard({ client }) {
   }
   useEffect(() => { load() }, [client.id, period])
 
-  const groups = (data?.groups || []).slice(0, 15)
+  const [all, setAll] = useState(false)
+  const allGroups = (data?.groups || []).slice(0, 15)
+  const groups = all ? allGroups : allGroups.slice(0, 7)
   const cats = []
   for (const g of groups) { const c = g.category || ''; if (!cats.includes(c)) cats.push(c) }
-  const max = Math.max(...groups.map((g) => g.count), 1)
+  const max = Math.max(...allGroups.map((g) => g.count), 1)
   return (
     <div className="card">
       <div className="row between wrap" style={{ gap: 8, marginBottom: 6 }}>
-        <div className="card-title" style={{ margin: 0 }}>Domande più frequenti</div>
+        <h2 className="card-title" style={{ margin: 0 }}>Domande più frequenti</h2>
         <select className="select" style={{ width: 'auto', padding: '4px 28px 4px 10px', fontSize: 13 }} aria-label="Periodo" value={period} onChange={(e) => setPeriod(e.target.value)}>
           {PERIODS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>
@@ -77,6 +79,11 @@ export default function FaqCard({ client }) {
               </ol>
             </div>
           ))}
+          {allGroups.length > 7 && (
+            <button type="button" className="btn sm ghost" style={{ margin: '2px 0 8px' }} aria-expanded={all} onClick={() => setAll(!all)}>
+              {all ? 'Mostra meno' : `Mostra tutti i gruppi (${allGroups.length})`}
+            </button>
+          )}
           <div className="small muted" style={{ marginTop: 6 }}>
             {data.considered} domande considerate{data.excluded?.small_talk || data.excluded?.off_topic ? ` · escluse ${(data.excluded.small_talk || 0) + (data.excluded.off_topic || 0)} tra saluti, prove e domande fuori tema` : ''}
             {data.cached_at ? <> · calcolato {fmtDateTime(data.cached_at)}, si aggiorna da solo quando arrivano domande nuove</> : null}

@@ -1,7 +1,7 @@
 -- =====================================================================================================================
 -- Sardesk — SCHEMA COMPLETO per un progetto Supabase VUOTO (generato da scripts/build-schema.mjs, non modificare a mano)
 --
--- Contiene, nell'ordine, le migrazioni 0001 → 0024 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
+-- Contiene, nell'ordine, le migrazioni 0001 → 0027 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
 -- pg_net), tabelle wa_, funzioni, trigger, policy RLS, realtime, bucket di storage wa-documents (privato) e wa-avatars
 -- (pubblico) con le loro policy, impostazioni iniziali in wa_settings (iscrizione libera spenta, Inbox e Lead spenti) e
 -- il job pg_cron senza segreti wa_ratelimit_cleanup.
@@ -2556,6 +2556,229 @@ select c.id as client_id,
 from public.wa_clients c;
 
 -- =====================================================================================================================
+-- >>> 0025_robust_recrawl.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0025: RICRAWL PERIODICO ROBUSTO.
+-- Idempotente; aggiunge una tabella e alcune colonne, cambia solo il valore predefinito della frequenza per i clienti
+-- NUOVI (quelli esistenti restano come sono). Nessun dato esistente modificato.
+--
+--  - wa_crawl_exclusions: pagine escluse a mano ("Elimina e non reindicizzare più"). Il crawler non le richiede mai
+--    più (mapping, crawling, ricrawl); "Ripristina" toglie la riga. Stesso accesso delle pagine (wa_can_access_client)
+--  - wa_pages.auto_added_at: pagina nuova trovata e aggiunta da un ricrawl automatico ("Novità dall'ultimo aggiornamento")
+--  - wa_pages.gone_checks / gone_first_at: ricrawl consecutivi in cui la pagina ha risposto 404/410 confermato.
+--    Rimossa solo al secondo; azzerato appena la pagina risponde di nuovo
+--  - wa_clients.news_seen_at: quando le novità sono state segnate come viste (il contatore riparte da lì)
+--  - wa_clients.recrawl_frequency: predefinito 'weekly' per i nuovi clienti
+-- Lo stato 'review' ("da verificare") di wa_crawl_jobs e di wa_clients.last_recrawl_status è testo libero: nessuna modifica.
+-- =====================================================================================================================
+
+create table if not exists public.wa_crawl_exclusions (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  url text not null,
+  title text,
+  reason text,                         -- 'manual' (Elimina e non reindicizzare più) | 'news' (dalle novità)
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now(),
+  unique (client_id, url)
+);
+alter table public.wa_crawl_exclusions enable row level security;
+drop policy if exists wa_client_access on public.wa_crawl_exclusions;
+create policy wa_client_access on public.wa_crawl_exclusions for all to authenticated
+  using (public.wa_can_access_client(client_id)) with check (public.wa_can_access_client(client_id));
+
+alter table public.wa_pages add column if not exists auto_added_at timestamptz;
+alter table public.wa_pages add column if not exists gone_checks int not null default 0;
+alter table public.wa_pages add column if not exists gone_first_at timestamptz;
+create index if not exists wa_pages_auto_added on public.wa_pages (client_id, auto_added_at desc) where auto_added_at is not null;
+
+alter table public.wa_clients add column if not exists news_seen_at timestamptz;
+alter table public.wa_clients alter column recrawl_frequency set default 'weekly';
+
+-- =====================================================================================================================
+-- >>> 0026_client_portal.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0026: PORTALE CLIENTE white label, in sola lettura (uno per assistente).
+-- Idempotente. Aggiunge solo tabelle nuove con prefisso wa_portal_; nessuna tabella o dato esistente viene modificato,
+-- nessuna funzione o permesso esistente cambia.
+--
+--  - wa_portals: configurazione del portale (link, accesso, personalizzazione, privacy). Contiene l'hash della
+--    password: RLS attiva SENZA policy = nessun accesso dal browser; la legge e la scrive solo la Edge Function
+--    `portal` (service role), che per gli utenti Sardesk controlla prima wa_can_access_client.
+--  - wa_portal_sessions: sessioni del portale (solo l'hash del token, con scadenza). Solo service role.
+--  - wa_portal_login_attempts: tentativi di accesso falliti, per bloccare i tentativi ripetuti. Solo service role.
+--  - wa_portal_reports: report pubblicati nel portale ("Pubblica nel portale cliente"). Membri con accesso al cliente.
+--  - wa_portal_suggestions: "Suggerisci una miglioria" inviati dal cliente. Il cliente scrive solo passando dalla
+--    funzione; i membri con accesso al cliente leggono e cambiano lo stato (nuovo, preso in carico, risolto).
+-- =====================================================================================================================
+
+create table if not exists public.wa_portals (
+  client_id uuid primary key references public.wa_clients(id) on delete cascade,
+  enabled boolean not null default false,
+  slug text not null unique check (slug ~ '^[a-z0-9](?:[a-z0-9-]{1,58}[a-z0-9])$'),
+  username text,
+  password_hash text,
+  password_set_at timestamptz,
+  settings jsonb not null default '{}'::jsonb,   -- { name, logo_url, color, welcome, hide_brand, privacy }
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.wa_portals enable row level security;
+
+create table if not exists public.wa_portal_sessions (
+  token_hash text primary key,
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  last_seen_at timestamptz not null default now()
+);
+create index if not exists wa_portal_sessions_client on public.wa_portal_sessions (client_id);
+create index if not exists wa_portal_sessions_expires on public.wa_portal_sessions (expires_at);
+alter table public.wa_portal_sessions enable row level security;
+
+create table if not exists public.wa_portal_login_attempts (
+  key text primary key,                 -- "portal:<client>" o "ip:<client>:<ip>"
+  failures int not null default 0,
+  window_start timestamptz not null default now(),
+  locked_until timestamptz
+);
+alter table public.wa_portal_login_attempts enable row level security;
+
+create table if not exists public.wa_portal_reports (
+  report_id uuid primary key references public.wa_reports(id) on delete cascade,
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  published_at timestamptz not null default now(),
+  published_by uuid default auth.uid()
+);
+create index if not exists wa_portal_reports_client on public.wa_portal_reports (client_id, published_at desc);
+alter table public.wa_portal_reports enable row level security;
+drop policy if exists wa_client_access on public.wa_portal_reports;
+create policy wa_client_access on public.wa_portal_reports for all
+  using (public.wa_can_access_client(client_id)) with check (public.wa_can_access_client(client_id));
+
+create table if not exists public.wa_portal_suggestions (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  message_id uuid references public.wa_messages(id) on delete set null,
+  conversation_id uuid references public.wa_conversations(id) on delete set null,
+  question text,                        -- la domanda come la vedeva il cliente (secondo la privacy del portale)
+  answer text,                          -- la risposta su cui è stato scritto il suggerimento
+  suggestion text not null check (char_length(suggestion) between 3 and 4000),
+  status text not null default 'new' check (status in ('new', 'in_progress', 'resolved')),
+  note text,                            -- nota interna di chi lo gestisce (non visibile al cliente)
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  resolved_at timestamptz
+);
+create index if not exists wa_portal_suggestions_client on public.wa_portal_suggestions (client_id, created_at desc);
+alter table public.wa_portal_suggestions enable row level security;
+-- lettura, cambio di stato ed eliminazione per chi ha accesso al cliente; l'inserimento passa solo dalla funzione
+drop policy if exists wa_client_read on public.wa_portal_suggestions;
+create policy wa_client_read on public.wa_portal_suggestions for select using (public.wa_can_access_client(client_id));
+drop policy if exists wa_client_update on public.wa_portal_suggestions;
+create policy wa_client_update on public.wa_portal_suggestions for update
+  using (public.wa_can_access_client(client_id)) with check (public.wa_can_access_client(client_id));
+drop policy if exists wa_client_delete on public.wa_portal_suggestions;
+create policy wa_client_delete on public.wa_portal_suggestions for delete using (public.wa_can_access_client(client_id));
+
+-- =====================================================================================================================
+-- >>> 0027_attention_signals.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0027: COSE DA VEDERE nella Panoramica del cliente e nella home "Le tue organizzazioni".
+-- Idempotente. Solo funzioni nuove, in sola lettura; nessuna tabella, dato, policy o funzione esistente cambia.
+--
+--  - wa_is_referral(text): la risposta rimanda agli uffici? Stessa regola delle domande frequenti (_shared/faq.ts,
+--    REFERRAL): parole come contattare, rivolgersi, ufficio, sportello, telefono, chiamare, recarsi; i titoli dei link
+--    ("Orari degli uffici") non contano.
+--  - wa_client_attention(client, giorni): per la Panoramica, sulle conversazioni reali (mai le prove, 0023), nel
+--    periodo e nel periodo precedente della stessa durata: conversazioni, domande, domande senza contenuto trovato
+--    (no_answer), domande rimandate agli uffici (la prima risposta dell'assistente dopo la domanda rimanda agli uffici
+--    e la domanda non è senza risposta), data della prima conversazione, e le ultime 50 domande di ciascun elenco con
+--    la conversazione. Solo per chi ha accesso al cliente (wa_can_access_client), altrimenti null.
+--  - wa_org_signals(): per la home, una riga per organizzazione dell'utente, contando solo i clienti che può vedere:
+--    clienti (assistenti), aggiornamenti automatici da verificare o non riusciti, report in bozza, suggerimenti nuovi
+--    dal portale cliente (0026).
+-- =====================================================================================================================
+
+create or replace function public.wa_is_referral(p text) returns boolean
+language sql immutable set search_path = '' as $$
+  select coalesce(
+    regexp_replace(p, '\[([^\]]{1,160})\]\((https?://[^\s)]+)\)', ' ', 'g')
+      ~* '\m(contatt\w*|rivolg\w*|uffic\w*|sportell\w*|telefon\w*|chiam\w*|recarsi|recati)\M',
+    false);
+$$;
+
+create or replace function public.wa_client_attention(p_client uuid, p_days int default 30) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  n int := greatest(1, least(coalesce(p_days, 30), 365));
+  t0 timestamptz := now() - make_interval(days => n);
+  t1 timestamptz := now() - make_interval(days => 2 * n);
+  res jsonb;
+begin
+  if not public.wa_can_access_client(p_client) then return null; end if;
+
+  with q as (
+    select m.id, m.conversation_id, m.content, m.created_at, m.no_answer,
+      (select a.content from public.wa_messages a
+        where a.conversation_id = m.conversation_id and a.role = 'assistant' and a.created_at >= m.created_at
+        order by a.created_at limit 1) as answer
+    from public.wa_messages m
+    join public.wa_conversations v on v.id = m.conversation_id
+    where v.client_id = p_client and not v.is_test and m.role = 'user' and m.created_at > t1
+  ), f as (
+    select q.id, q.conversation_id, left(regexp_replace(q.content, '\s+', ' ', 'g'), 300) as text, q.created_at,
+      q.created_at > t0 as cur, q.no_answer,
+      (not q.no_answer and public.wa_is_referral(q.answer)) as referral
+    from q
+  )
+  select jsonb_build_object(
+    'days', n,
+    'questions', count(*) filter (where cur),
+    'questions_prev', count(*) filter (where not cur),
+    'no_answer', count(*) filter (where cur and no_answer),
+    'no_answer_prev', count(*) filter (where not cur and no_answer),
+    'referrals', count(*) filter (where cur and referral),
+    'referrals_prev', count(*) filter (where not cur and referral),
+    'recent_no_answer', coalesce((select jsonb_agg(jsonb_build_object('conversation_id', x.conversation_id, 'created_at', x.created_at, 'text', x.text) order by x.created_at desc)
+        from (select * from f where f.cur and f.no_answer order by f.created_at desc limit 50) x), '[]'::jsonb),
+    'recent_referrals', coalesce((select jsonb_agg(jsonb_build_object('conversation_id', x.conversation_id, 'created_at', x.created_at, 'text', x.text) order by x.created_at desc)
+        from (select * from f where f.cur and f.referral order by f.created_at desc limit 50) x), '[]'::jsonb)
+  ) into res from f;
+
+  return res || jsonb_build_object(
+    'conversations', (select count(*) from public.wa_conversations v where v.client_id = p_client and not v.is_test and v.created_at > t0),
+    'conversations_prev', (select count(*) from public.wa_conversations v where v.client_id = p_client and not v.is_test and v.created_at > t1 and v.created_at <= t0),
+    'first_conversation_at', (select min(v.created_at) from public.wa_conversations v where v.client_id = p_client and not v.is_test)
+  );
+end;
+$$;
+
+create or replace function public.wa_org_signals()
+returns table (org_id uuid, clients int, recrawl_review int, recrawl_error int, draft_reports int, new_suggestions int)
+language sql stable security definer set search_path = '' as $$
+  select c.org_id,
+    count(*)::int,
+    count(*) filter (where c.last_recrawl_status = 'review')::int,
+    count(*) filter (where c.last_recrawl_status = 'error')::int,
+    coalesce(sum((select count(*) from public.wa_reports r where r.client_id = c.id and r.status = 'draft')), 0)::int,
+    coalesce(sum((select count(*) from public.wa_portal_suggestions s where s.client_id = c.id and s.status = 'new')), 0)::int
+  from public.wa_clients c
+  where c.org_id in (select m.org_id from public.wa_org_members m where m.user_id = auth.uid())
+    and public.wa_can_access_client(c.id)
+  group by c.org_id;
+$$;
+
+revoke all on function public.wa_client_attention(uuid, int) from public, anon;
+revoke all on function public.wa_org_signals() from public, anon;
+grant execute on function public.wa_client_attention(uuid, int) to authenticated;
+grant execute on function public.wa_org_signals() to authenticated;
+grant execute on function public.wa_is_referral(text) to authenticated;
+
+-- =====================================================================================================================
 -- >>> verifica finale
 -- =====================================================================================================================
 do $$
@@ -2570,7 +2793,7 @@ begin
   if (select count(*) from storage.buckets where id in ('wa-documents', 'wa-avatars')) < 2 then
     raise exception 'Sardesk: bucket di storage mancanti';
   end if;
-  raise notice 'Sardesk: schema completo (fino a 0024_usage_log.sql).';
+  raise notice 'Sardesk: schema completo (fino a 0027_attention_signals.sql).';
 end $$;
 
 notify pgrst, 'reload schema';

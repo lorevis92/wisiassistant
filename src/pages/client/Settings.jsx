@@ -8,6 +8,7 @@ import { DEFAULT_DISCLAIMER } from '../../../widget/chat-ui.js'
 import { StatusBadge, Toast, useToast } from '../../components/ui'
 import { MODELS, modelKey, supportsTemperature, CHANNELS, LANGS, SPEEDS, modelSpeed, DEFAULT_MODEL, modelLabel } from '../../lib/models'
 import { useFeatures } from '../../lib/features'
+import { standaloneUrl, widgetSnippet } from '../../lib/brand'
 
 const DEFAULT_TZ = 'Europe/Rome'
 const COMMON_TZ = ['Europe/Rome', 'Europe/Zurich', 'Europe/London', 'Europe/Paris', 'Europe/Berlin', 'Europe/Madrid', 'America/New_York', 'UTC']
@@ -122,6 +123,8 @@ export default function Settings({ client, reload }) {
           <button className="btn primary" disabled={busy} onClick={save}>{busy ? 'Salvataggio…' : 'Salva tutto'}</button>
         </div>
       </div>
+
+      <InstallCard client={client} setToast={setToast} />
 
       <div className="grid2">
         <div className="card">
@@ -441,6 +444,23 @@ function ReportBrand({ client, brand, onChange, setToast }) {
         Usa il logo e il nome del gestore del servizio impostati per l’organizzazione (Team → Gestore del servizio), se qui non c’è un logo “Gestore”
       </label>
       <div className="hint">Loghi e immagine: PNG o JPG fino a 2 MB, anche con sfondo trasparente; i loghi orizzontali rendono meglio. Senza loghi e colore il report usa il marchio Sardesk. Un colore molto chiaro viene usato solo per barre e filetti, mai per il testo.</div>
+    </div>
+  )
+}
+
+/** How to put the assistant on the client's site (moved here from the Panoramica). */
+function InstallCard({ client, setToast }) {
+  const embed = widgetSnippet(client.slug)
+  const copy = async () => { try { await navigator.clipboard.writeText(embed); setToast('Codice copiato') } catch { setToast('Copia non riuscita: seleziona il testo e copialo') } }
+  return (
+    <div className="card">
+      <div className="card-title">Installazione nel sito</div>
+      <p className="card-sub">Inserisci questo codice prima di <span className="mono">&lt;/body&gt;</span> in ogni pagina del sito. Funziona su qualsiasi sito, a meno che tu non limiti i domini in “Domini autorizzati”, più sotto.</p>
+      <div className="code">{embed}</div>
+      <div className="row wrap" style={{ marginTop: 12 }}>
+        <button type="button" className="btn sm" onClick={copy}>Copia il codice</button>
+        <a className="btn sm ghost" href={standaloneUrl(client.slug)} target="_blank" rel="noopener">Apri la pagina chat</a>
+      </div>
     </div>
   )
 }

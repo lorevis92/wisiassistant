@@ -46,7 +46,7 @@ export function NewOrgModal({ open, onClose }) {
   return (
     <Modal open={open} title="Nuova organizzazione" onClose={onClose} width={460}>
       <form onSubmit={submit}>
-        <p className="secondary small" style={{ margin: '0 0 16px' }}>L’organizzazione raccoglie i tuoi clienti e il tuo team. Ne sarai l’owner: potrai invitare altre persone e scegliere chi segue quali clienti.</p>
+        <p className="secondary small" style={{ margin: '0 0 16px' }}>L’organizzazione raccoglie i tuoi clienti e il tuo team. Ne sarai il titolare: potrai invitare altre persone e scegliere chi segue quali clienti.</p>
         <div className="field">
           <label className="label" htmlFor="org-new-name">Nome</label>
           <input id="org-new-name" className="input" required autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Es. Agenzia Rossi" />
@@ -70,23 +70,33 @@ const STEPS = [
 /** Home after sign-in: "Le tue organizzazioni". */
 export default function Home() {
   const { profile, memberships, invites, canCreateOrg, selectOrg, legacy, session } = useAuth()
-  const [counts, setCounts] = useState(null)
+  const [signals, setSignals] = useState(null) // { [org_id]: { clients, recrawl_review, recrawl_error, draft_reports, new_suggestions } }
   const [creating, setCreating] = useState(false)
   const nav = useNavigate()
   const verified = !!session?.user.email_confirmed_at
 
   useEffect(() => {
-    if (!memberships.length) return
-    // clients this person can see (RLS), per organization
-    supabase.from('wa_clients').select('org_id').then(({ data }) => {
-      const c = {}
-      for (const r of data || []) c[r.org_id] = (c[r.org_id] || 0) + 1
-      setCounts(c)
-    })
-  }, [memberships.length])
+    if (!memberships.length || legacy) return
+    let live = true
+    ;(async () => {
+      // one query for every organization (migration 0027); without it, only the clients this person can see (RLS)
+      const r = await supabase.rpc('wa_org_signals')
+      const out = {}
+      if (!r.error) {
+        for (const x of r.data || []) out[x.org_id] = x
+      } else {
+        const { data, error } = await supabase.from('wa_clients').select('org_id')
+        if (error) { if (live) setSignals(false); return }
+        for (const c of data || []) (out[c.org_id] ||= { clients: 0 }).clients++
+      }
+      if (live) setSignals(out)
+    })()
+    return () => { live = false }
+  }, [memberships.length, legacy])
 
   const open = (m) => { if (m.org_id) selectOrg(m.org_id); nav('/clients') }
-  const name = profile?.first || profile?.display
+  // a first name only: never the account handle in a heading
+  const name = profile?.first?.trim() || ''
 
   const invitesBox = invites.length > 0 && (
     <section className="home-invites" aria-labelledby="inv-title">
@@ -109,7 +119,7 @@ export default function Home() {
         <section className="welcome">
           <div className="welcome-copy">
             <span className="eyebrow">Benvenuto in {BRAND}</span>
-            <h1>Ciao {name}, iniziamo<span className="grad-text">.</span></h1>
+            <h1>{name ? `Ciao ${name}, iniziamo` : 'Iniziamo'}<span className="grad-text">.</span></h1>
             <p className="lead">{BRAND} crea assistenti AI che rispondono ai visitatori dei siti dei tuoi clienti, con i loro contenuti. Tutto parte da un’organizzazione: lì vivono i tuoi clienti e il tuo team.</p>
             {!verified && <div className="callout warn" style={{ margin: '0 0 18px' }}>Conferma prima il tuo indirizzo {session?.user.email}: apri l’email di conferma che hai ricevuto.</div>}
             {canCreateOrg ? (
@@ -137,42 +147,59 @@ export default function Home() {
   }
 
   // ------------------------------------------------------------------ organizations
+  const todo = (x) => (x ? (x.recrawl_review || 0) + (x.recrawl_error || 0) + (x.draft_reports || 0) + (x.new_suggestions || 0) : 0)
+  const totalTodo = signals ? memberships.reduce((a, m) => a + todo(signals[m.org_id]), 0) : 0
+  const hello = `${greeting()}${name ? `, ${name}` : ''}.`
+  const summary = !signals || legacy ? '' : totalTodo === 0 ? ' Nessuna novità da vedere.' : totalTodo === 1 ? ' C’è una cosa da vedere.' : ` Ci sono ${totalTodo} cose da vedere.`
   return (
     <div className="page home">
       <div className="page-head">
         <div>
-          <h1>{greeting()}, {name}</h1>
-          <p className="lead" style={{ margin: '8px 0 0' }}>Scegli un’organizzazione per gestire i suoi clienti, il team e gli assistenti.</p>
+          <h1>Le tue organizzazioni</h1>
+          <p className="lead" style={{ margin: '8px 0 0' }}>{hello}{summary}</p>
         </div>
       </div>
       {invitesBox}
-      <h2 className="home-section">Le tue organizzazioni</h2>
       <div className="org-grid">
-        {memberships.map((m, i) => (
-          <button key={m.org_id || 'legacy'} type="button" className="org-card" onClick={() => open(m)} style={{ animationDelay: `${i * 40}ms` }}>
-            <OrgMark name={m.org.name} size={48} />
-            <div className="org-card-name">{m.org.name}</div>
-            <div className="org-card-meta">
-              <span className={`role-pill role-${m.role}`}>{ROLE_LABEL[m.role]}</span>
-              {!legacy && <span>{counts === null ? '…' : `${counts[m.org_id] || 0} ${(counts[m.org_id] || 0) === 1 ? 'cliente' : 'clienti'}`}</span>}
-            </div>
-            <span className="org-card-go" aria-hidden="true">Apri <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg></span>
-          </button>
-        ))}
-        {canCreateOrg ? (
-          <button type="button" className="org-card org-card-new" onClick={() => setCreating(true)}>
-            <span className="org-new-plus" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg></span>
-            <span className="org-card-name">Nuova organizzazione</span>
-            <span className="small secondary">Per un nuovo gruppo di clienti, con un team suo.</span>
-          </button>
-        ) : (
-          <div className="org-card org-card-info">
-            <span className="org-new-plus muted" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7l9 6 9-6" /><rect x="3" y="5" width="18" height="14" rx="2" /></svg></span>
-            <span className="org-card-name">Un’altra organizzazione?</span>
-            <span className="small secondary">Per entrare in un’altra organizzazione chiedi un invito a chi la gestisce: comparirà qui in alto, da accettare.</span>
-          </div>
-        )}
+        {memberships.map((m, i) => {
+          const x = signals ? signals[m.org_id] : null
+          const n = x?.clients || 0
+          const lines = x ? [
+            x.recrawl_error > 0 && ['red', x.recrawl_error === 1 ? '1 aggiornamento automatico non riuscito' : `${x.recrawl_error} aggiornamenti automatici non riusciti`],
+            x.recrawl_review > 0 && ['yellow', x.recrawl_review === 1 ? '1 aggiornamento da verificare' : `${x.recrawl_review} aggiornamenti da verificare`],
+            x.draft_reports > 0 && ['yellow', x.draft_reports === 1 ? '1 report in bozza' : `${x.draft_reports} report in bozza`],
+            x.new_suggestions > 0 && ['yellow', x.new_suggestions === 1 ? '1 suggerimento nuovo dal cliente' : `${x.new_suggestions} suggerimenti nuovi dai clienti`],
+          ].filter(Boolean) : []
+          return (
+            <button key={m.org_id || 'legacy'} type="button" className="org-card" onClick={() => open(m)} style={{ animationDelay: `${i * 40}ms` }}>
+              <span className="org-card-top">
+                <OrgMark name={m.org.name} size={40} />
+                <span className="org-card-role">{ROLE_LABEL[m.role]}</span>
+              </span>
+              <span className="org-card-name">{m.org.name}</span>
+              {!legacy && (
+                <span className="org-card-meta num">
+                  {signals === null ? 'Caricamento…' : signals === false ? 'Assistenti non disponibili' : n === 1 ? '1 assistente' : `${n} assistenti`}
+                </span>
+              )}
+              {!legacy && signals && (
+                <span className="org-card-signals">
+                  {lines.length ? lines.map(([tone, text]) => <span key={text} className={`org-signal ${tone}`}>{text}</span>)
+                    : <span className="org-signal ok">Nessuna novità</span>}
+                </span>
+              )}
+            </button>
+          )
+        })}
       </div>
+      {canCreateOrg ? (
+        <button type="button" className="org-new" onClick={() => setCreating(true)}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          Nuova organizzazione
+        </button>
+      ) : (
+        <p className="small secondary home-hint">Per entrare in un’altra organizzazione chiedi un invito a chi la gestisce: lo trovi qui, da accettare.</p>
+      )}
       <NewOrgModal open={creating} onClose={() => setCreating(false)} />
     </div>
   )

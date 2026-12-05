@@ -245,6 +245,20 @@ che cambia, domanda sulla data).
 - **Trasparenza**: solo in *Perché ha risposto così* si vedono la data di oggi usata, se la domanda è stata considerata
   legata al tempo e la data di ogni fonte (dichiarata, con l'origine, o stimata).
 
+## Cose da vedere: Panoramica e home (migrazione 0027)
+
+- **Panoramica del cliente**, dall'alto:
+  1. il riquadro "Da vedere": domande senza contenuto trovato, domande rimandate agli uffici, report in bozza e suggerimenti nuovi dal portale, ognuno col suo collegamento;
+  2. i numeri dei 30 giorni con il confronto sui 30 giorni precedenti;
+  3. il grafico con la linea della media (per un assistente attivo da meno di 30 giorni parte dalla prima conversazione; con meno di 3 conversazioni c'è una frase al posto del grafico);
+  4. i due elenchi "Domande senza contenuto trovato" e "Rimandate agli uffici": domande uguali unite, ognuna apre la sua conversazione;
+  5. le domande più frequenti (le prime 7, poi "Mostra tutti i gruppi"), l'ultimo aggiornamento dei contenuti e i consumi.
+- **Codice del widget e configurazione** non sono più nella Panoramica: il codice è in *Impostazioni → Installazione nel sito*. Nella Panoramica compare solo finché l'assistente non ha ancora ricevuto una conversazione vera.
+- **"Rimandate agli uffici"** usa la stessa regola delle domande frequenti (`_shared/faq.ts`): la prima risposta dopo la domanda invita a contattare o raggiungere un ufficio, sportello o telefono, e la domanda non è tra quelle senza contenuto. I titoli dei link non contano.
+- **Home "Le tue organizzazioni"**: resta la scelta dell'organizzazione anche quando ce n'è una sola. Ogni card mostra il ruolo, il numero di assistenti e i segnali: aggiornamenti automatici da verificare o non riusciti, report in bozza, suggerimenti nuovi dai clienti. "Nuova organizzazione" è un pulsante discreto sotto le card.
+- **Database:** funzioni `wa_client_attention(client, giorni)` e `wa_org_signals()` (sola lettura, `security definer`, solo i clienti a cui l'utente ha accesso) e `wa_is_referral(testo)`. Nessuna tabella cambia. Senza la migrazione la Panoramica funziona lo stesso, senza il conteggio delle domande rimandate agli uffici, e la home mostra solo il numero di assistenti.
+- **Ruoli in italiano:** Titolare, Amministratore, Collaboratore (prima Owner, Admin).
+
 ## Portale cliente (migrazione 0026)
 
 Un portale white label in sola lettura per ogni assistente, da condividere con il cliente: `<APP_URL>/p/<nome>`.

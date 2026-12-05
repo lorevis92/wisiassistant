@@ -275,7 +275,7 @@ function CrawlSummary({ job, live, onPages, onRetry, onClose }) {
     <div className="card crawl-panel" aria-live="polite">
       <div className="row between wrap" style={{ gap: 8 }}>
         <span className="row wrap" style={{ gap: 8 }}>
-          {job.status === 'done' ? <StatusBadge status="ok" /> : job.status === 'cancelled' ? <span className="badge yellow">Interrotto</span> : <StatusBadge status={job.status === 'review' ? 'review' : 'failed'} />}
+          {job.status === 'done' ? <StatusBadge status="done" /> : job.status === 'cancelled' ? <span className="badge yellow">Interrotto</span> : <StatusBadge status={job.status === 'review' ? 'review' : 'failed'} />}
           <b style={{ color: 'var(--heading)' }}>{job.status === 'done' ? 'Crawling completato' : job.status === 'cancelled' ? 'Crawling interrotto' : job.status === 'review' ? 'Aggiornamento da verificare' : 'Crawling terminato con errori'}</b>
           <span className="small secondary">{job.finished_at ? fmtDateTime(job.finished_at) : ''}{job.duration_s != null ? ` · durata ${clock(job.duration_s)}` : ''}</span>
         </span>
@@ -641,7 +641,7 @@ function MapProgress({ m, busy, onStop, onContinue }) {
     <div className="card tight map-progress" aria-live="polite">
       <div className="row between wrap">
         <span className="row" style={{ gap: 8 }}>
-          {running ? <StatusBadge status="mapping" /> : m.status === 'done' ? <StatusBadge status="ok" /> : m.status === 'error' ? <StatusBadge status="failed" /> : <span className="badge yellow">{m.status === 'time_limit' ? 'In pausa' : 'Interrotto'}</span>}
+          {running ? <StatusBadge status="mapping" /> : m.status === 'done' ? <StatusBadge status="done" /> : m.status === 'error' ? <StatusBadge status="failed" /> : <span className="badge yellow">{m.status === 'time_limit' ? 'In pausa' : 'Interrotto'}</span>}
           <span className="small">{running ? (MAP_PHASE[m.phase] || 'Ricerca delle pagine') : m.status === 'done' ? MAP_PHASE.done : ''}</span>
           {m.root ? <span className="mono small secondary">{m.root}</span> : null}
         </span>
@@ -862,7 +862,7 @@ function IndexedPages({ client, setToast }) {
 /* ------------------------------ CRAWL HISTORY ------------------------------ */
 const TRIGGER_LABEL = { manual: 'Manuale', scheduled: 'Automatico', manual_recrawl: 'Aggiornamento avviato a mano' }
 const FINISHED = ['done', 'error', 'skipped', 'cancelled', 'review']
-const JOB_BADGE = { error: 'failed', done: 'ok' }
+const JOB_BADGE = { error: 'failed', done: 'done' }
 
 /** Every run with what it did: new pages added, updated, unchanged, removed, errors, duration. */
 function CrawlHistory({ client }) {

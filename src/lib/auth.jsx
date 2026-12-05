@@ -127,4 +127,4 @@ export function AuthProvider({ children }) {
 
 export const useAuth = () => useContext(AuthCtx)
 
-export const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', collaborator: 'Collaboratore' }
+export const ROLE_LABEL = { owner: 'Titolare', admin: 'Amministratore', collaborator: 'Collaboratore' }

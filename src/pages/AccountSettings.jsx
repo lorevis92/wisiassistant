@@ -146,7 +146,7 @@ function DeleteAccount() {
       {owned.length > 0 ? (
         <>
           <p className="secondary" style={{ margin: '0 0 12px' }}>
-            Sei l’owner di {owned.length === 1 ? 'un’organizzazione' : `${owned.length} organizzazioni`}. Prima di eliminare l’account,
+            Sei il titolare di {owned.length === 1 ? 'un’organizzazione' : `${owned.length} organizzazioni`}. Prima di eliminare l’account,
             per ognuna passa la proprietà a un altro membro oppure elimina l’organizzazione (dalla pagina Team, in fondo).
           </p>
           <ul className="owned-list">
