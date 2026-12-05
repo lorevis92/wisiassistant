@@ -13,6 +13,7 @@ import Invites from './pages/Invites'
 import Welcome from './pages/Welcome'
 import ResetPassword from './pages/ResetPassword'
 import Standalone from './pages/Standalone'
+import PortalPage from './pages/portal/PortalPage'
 
 /**
  * Signed-in pages. Without any organization only the home (welcome, invitations, "create your first organization")
@@ -32,6 +33,8 @@ export default function App() {
     <Routes>
       {/* Public standalone chat page: <APP_URL>/c/<slug> */}
       <Route path="/c/:slug" element={<Standalone />} />
+      {/* Public client portal (white label, read only, its own username and password): <APP_URL>/p/<slug> */}
+      <Route path="/p/:slug" element={<PortalPage />} />
       {/* Public: invitation link and (when enabled in wa_settings) open sign-up */}
       <Route path="/invite/:token" element={<Invite />} />
       <Route path="/signup" element={<Signup />} />

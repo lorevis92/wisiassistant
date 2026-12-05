@@ -58,11 +58,25 @@ export default function ReportsView({ client }) {
   const [mail, setMail] = useState(null) // { configured, from_configured, reason }
   const pdfUrl = useRef(null)
 
+  const [published, setPublished] = useState(null) // report id → published_at (client portal, migration 0026); null = not available
+  const [toPublish, setToPublish] = useState(null) // { report, publish: true | false } waiting for the confirmation
   const load = async () => {
     let q = supabase.from('wa_reports').select('*').order('created_at', { ascending: false }).limit(100)
     q = q.eq('client_id', client.id)
     const { data } = await q
     setReports(data || [])
+    const { data: pub, error: pubErr } = await supabase.from('wa_portal_reports').select('report_id, published_at').eq('client_id', client.id)
+    setPublished(pubErr ? null : Object.fromEntries((pub || []).map((p) => [p.report_id, p.published_at])))
+  }
+  /** "Pubblica nel portale cliente" / "Rimuovi dal portale": the client sees and downloads only published reports */
+  const setPortal = async (r, publish) => {
+    const { error } = publish
+      ? await supabase.from('wa_portal_reports').upsert({ report_id: r.id, client_id: client.id, published_at: new Date().toISOString() }, { onConflict: 'report_id' })
+      : await supabase.from('wa_portal_reports').delete().eq('report_id', r.id)
+    if (error) throw new Error(error.message)
+    setToPublish(null)
+    setToast(publish ? 'Pubblicato nel portale cliente: il cliente può vederlo e scaricarlo' : 'Rimosso dal portale cliente')
+    load()
   }
   useEffect(() => { load() }, [client?.id])
   useEffect(() => { callFunction('send-report', { mode: 'status' }).then(setMail).catch(() => setMail(null)) }, [])
@@ -180,6 +194,7 @@ export default function ReportsView({ client }) {
                   </td>
                   <td data-label="Stato" className="nowrap">
                     <StatusBadge status={r.status} />
+                    {published?.[r.id] && <span className="badge green" style={{ marginLeft: 6 }} title={`Pubblicato nel portale cliente il ${fmtDateTime(published[r.id])}`}>Nel portale</span>}
                     <div className="cell-meta">{sent && r.sent_at ? `Inviato ${fmtDateTime(r.sent_at)}` : `Creato ${fmtDateTime(r.created_at)}`}</div>
                   </td>
                   <td className="col-actions">
@@ -190,6 +205,8 @@ export default function ReportsView({ client }) {
                         { label: sent ? 'Apri' : 'Rivedi e invia', onClick: () => open(r), hidden: !sent },
                         { label: downloading === r.id ? 'Preparazione PDF…' : 'Scarica PDF', onClick: () => download(r), disabled: downloading === r.id, hidden: sent },
                         { label: 'Copia testo', onClick: () => copyText(r) },
+                        { label: 'Pubblica nel portale cliente', onClick: () => setToPublish({ report: r, publish: true }), hidden: !client || !published || !!published[r.id] },
+                        { label: 'Rimuovi dal portale', onClick: () => setToPublish({ report: r, publish: false }), hidden: !client || !published || !published[r.id] },
                         { label: 'Elimina', danger: true, onClick: () => setToDelete(r) },
                       ]} />
                     </div>
@@ -205,6 +222,16 @@ export default function ReportsView({ client }) {
 
       <ConfirmModal open={!!toDelete} title="Eliminare il report?" confirmLabel="Elimina" onClose={() => setToDelete(null)} onConfirm={() => del(toDelete)}>
         {toDelete && <p style={{ margin: 0 }}>Il report <b>{toDelete.content?.period?.label || periodLabel(toDelete.kind, toDelete.period_start, toDelete.period_end)}</b>{toDelete.status === 'sent' ? ', già inviato,' : ''} viene eliminato definitivamente, con i testi modificati e gli esempi approvati. Non si può annullare.</p>}
+      </ConfirmModal>
+
+      <ConfirmModal open={!!toPublish} danger={toPublish?.publish === false} title={toPublish?.publish ? 'Pubblicare nel portale cliente?' : 'Rimuovere dal portale cliente?'}
+        confirmLabel={toPublish?.publish ? 'Pubblica' : 'Rimuovi'} onClose={() => setToPublish(null)} onConfirm={() => setPortal(toPublish.report, toPublish.publish)}>
+        {toPublish && (toPublish.publish ? (
+          <>
+            <p style={{ margin: 0 }}>Il cliente potrà vedere e scaricare il PDF del report <b>{toPublish.report.content?.period?.label || periodLabel(toPublish.report.kind, toPublish.report.period_start, toPublish.report.period_end)}</b> nel portale cliente, con i testi salvati (non viene inviata nessuna email).</p>
+            {toPublish.report.status === 'draft' && <div className="callout warn small" role="note" style={{ marginTop: 10 }}>È ancora una <b>bozza</b>: il cliente la vedrà così com’è salvata ora. Le modifiche che salverai dopo compariranno anche nel portale.</div>}
+          </>
+        ) : <p style={{ margin: 0 }}>Il report non sarà più visibile né scaricabile nel portale cliente. Il report resta qui in Sardesk.</p>)}
       </ConfirmModal>
 
       <Modal open={genOpen} title="Genera report" onClose={() => setGenOpen(false)} width={640}>

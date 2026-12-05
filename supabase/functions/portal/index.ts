@@ -1,0 +1,477 @@
+// deno-lint-ignore-file no-explicit-any
+/**
+ * PORTALE CLIENTE (migration 0026): white label, read only, one per assistant. Public function (verify_jwt = false):
+ * it checks every request itself.
+ *
+ *  Client side (the portal page /p/<slug>): never touches the database directly. Everything goes through here.
+ *   - info     { slug }                          → name, logo, colour, welcome text (login page); nothing else
+ *   - login    { slug, username, password }      → { token, expires_at }. Password hashed (PBKDF2-SHA256), failures
+ *                                                  limited per address and per portal, session with expiry
+ *   - logout   { token }
+ *   - data modes, with { token } (or, for the Sardesk preview, a Sardesk session with access to the client and
+ *     { preview: true, client_id }): dashboard, faq, answers, conversation, reports, report_pdf, suggestions,
+ *     suggest (the only write: "Suggerisci una miglioria"; refused in the preview).
+ *   The session only ever reads the data of its own assistant, real conversations only (no tests), and never the
+ *   assistant's configuration (instructions, pages, model, settings).
+ *
+ *  Sardesk side (users with access to the client, wa_can_access_client):
+ *   - admin_get  { client_id }                    → portal settings (never the password hash)
+ *   - admin_save { client_id, enabled, slug, username, settings, password? } → a new password logs every session out
+ */
+import { admin, json, err, CORS, requireClientAccess, SUPABASE_URL, SERVICE_KEY, ANON_KEY } from '../_shared/common.ts'
+import { aggregate, periodData, realConversations } from '../_shared/report-data.ts'
+import { previousPeriod } from '../_shared/periods.ts'
+import { applyReplacements, detectPersonal } from '../_shared/anonymize.ts'
+import { cachedFaq } from '../_shared/faq-cache.ts'
+
+const SESSION_HOURS = 12
+const PBKDF2_ITER = 120_000
+const WINDOW_MIN = 15          // failures counted in this window…
+const LOCK_MIN = 15            // …then the login is blocked for this long
+const MAX_FAIL_IP = 5          // per address and portal
+const MAX_FAIL_PORTAL = 25     // per portal, from any address
+const MAX_SUGGESTIONS_HOUR = 30
+const MAX_DAYS = 400
+const WEAK_MARGIN = 0.06       // "weak" answer: best relevance less than this above the client's threshold
+const SLUG = /^[a-z0-9](?:[a-z0-9-]{1,58}[a-z0-9])$/
+const USERNAME = /^[A-Za-z0-9._@-]{3,60}$/
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+const RESERVED = new Set(['login', 'admin', 'api', 'app', 'portal', 'sardesk', 'www', 'static', 'assets'])
+
+const enc = new TextEncoder()
+const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u))
+const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
+const hexOf = (u: Uint8Array) => [...u].map((x) => x.toString(16).padStart(2, '0')).join('')
+const sha256 = async (t: string) => hexOf(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(t))))
+
+async function pbkdf2(password: string, salt: Uint8Array, iterations: number) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits'])
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256))
+}
+async function hashPassword(password: string) {
+  const salt = crypto.getRandomValues(new Uint8Array(16))
+  return `pbkdf2$${PBKDF2_ITER}$${b64(salt)}$${b64(await pbkdf2(password, salt, PBKDF2_ITER))}`
+}
+function sameBytes(a: Uint8Array, b: Uint8Array) {
+  if (a.length !== b.length) return false
+  let d = 0
+  for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]
+  return d === 0
+}
+async function verifyPassword(password: string, stored: string | null) {
+  const [kind, it, salt, hash] = String(stored || '').split('$')
+  if (kind !== 'pbkdf2' || !salt || !hash) {
+    await pbkdf2(password, new Uint8Array(16), PBKDF2_ITER) // same time as a real check
+    return false
+  }
+  return sameBytes(await pbkdf2(password, unb64(salt), Number(it) || PBKDF2_ITER), unb64(hash))
+}
+/** comparison of two usernames that takes the same time whatever they contain */
+const sameText = async (a: string, b: string) => sameBytes(unhex(await sha256(a)), unhex(await sha256(b)))
+const unhex = (h: string) => Uint8Array.from(h.match(/../g) || [], (x) => parseInt(x, 16))
+
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+const PRIVACY = ['none', 'anonymized', 'full']
+function cleanSettings(s: any) {
+  s = s && typeof s === 'object' ? s : {}
+  return {
+    name: str(s.name, 80),
+    logo_url: /^https:\/\/[^\s"'<>]+$/i.test(s.logo_url || '') ? String(s.logo_url).slice(0, 600) : '',
+    color: /^#[0-9a-f]{6}$/i.test(s.color || '') ? s.color : '',
+    welcome: str(s.welcome, 1200),
+    hide_brand: s.hide_brand === true,
+    privacy: PRIVACY.includes(s.privacy) ? s.privacy : 'anonymized',
+  }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
+  let b: any
+  try { b = await req.json() } catch { return err('JSON non valido') }
+  const sb = admin()
+  try {
+    switch (b.mode) {
+      case 'info': return await modeInfo(sb, b)
+      case 'login': return await modeLogin(sb, req, b)
+      case 'logout': {
+        if (typeof b.token === 'string' && b.token.length >= 32) await sb.from('wa_portal_sessions').delete().eq('token_hash', await sha256(b.token))
+        return json({ ok: true })
+      }
+      case 'admin_get': return await adminGet(sb, req, b)
+      case 'admin_save': return await adminSave(sb, req, b)
+    }
+    const ctx = await context(sb, req, b)
+    if (ctx instanceof Response) return ctx
+    switch (b.mode) {
+      case 'me': return json({ portal: publicView(ctx.portal, ctx.client), preview: ctx.preview, knowledge: { last_update: ctx.client.last_crawl_at || null } })
+      case 'dashboard': return await modeDashboard(sb, ctx, b)
+      case 'faq': return await modeFaq(sb, ctx, b)
+      case 'answers': return await modeAnswers(sb, ctx, b)
+      case 'conversation': return await modeConversation(sb, ctx, b)
+      case 'reports': return await modeReports(sb, ctx)
+      case 'report_pdf': return await modeReportPdf(sb, ctx, b)
+      case 'suggestions': return await modeSuggestions(sb, ctx)
+      case 'suggest': return await modeSuggest(sb, ctx, b)
+      default: return err('Operazione non valida')
+    }
+  } catch (e) {
+    console.error('portal', b?.mode, e)
+    return err((e as Error).message || 'Errore', (e as any).status || 500)
+  }
+})
+
+// ------------------------------------------------------------------ portal, session
+
+type Ctx = { portal: any; client: any; preview: boolean; privacy: string }
+
+/** Only what the portal shows of the client: never instructions, pages, model or other settings. */
+function publicView(portal: any, client: any) {
+  const s = cleanSettings(portal?.settings)
+  return { slug: portal?.slug || null, name: s.name || client?.name || 'Portale', logo_url: s.logo_url, color: s.color, welcome: s.welcome, hide_brand: s.hide_brand, privacy: s.privacy }
+}
+
+async function clientOf(sb: any, id: string) {
+  const { data } = await sb.from('wa_clients').select('id,name,last_crawl_at,timezone,confidence_threshold').eq('id', id).maybeSingle()
+  return data
+}
+
+async function portalBySlug(sb: any, slug: unknown) {
+  if (typeof slug !== 'string' || !SLUG.test(slug)) return null
+  const { data, error } = await sb.from('wa_portals').select('*').eq('slug', slug).maybeSingle()
+  if (error) { console.error('wa_portals', error.message); throw Object.assign(new Error('Portale non disponibile'), { status: 503 }) }
+  return data?.enabled ? data : null
+}
+
+async function modeInfo(sb: any, b: any) {
+  const portal = await portalBySlug(sb, b.slug)
+  if (!portal) return err('Portale non disponibile', 404)
+  const client = await clientOf(sb, portal.client_id)
+  if (!client) return err('Portale non disponibile', 404)
+  const v = publicView(portal, client)
+  return json({ name: v.name, logo_url: v.logo_url, color: v.color, welcome: v.welcome, hide_brand: v.hide_brand })
+}
+
+/** Data requests: a portal session, or the Sardesk preview (a member with access to the client). */
+async function context(sb: any, req: Request, b: any): Promise<Ctx | Response> {
+  if (b.preview === true) {
+    const denied = await requireClientAccess(req, b.client_id)
+    if (denied) return denied
+    const client = await clientOf(sb, b.client_id)
+    if (!client) return err('Cliente non trovato', 404)
+    const { data: saved } = await sb.from('wa_portals').select('*').eq('client_id', client.id).maybeSingle()
+    // the preview can show settings not saved yet (branding, privacy)
+    const portal = { ...(saved || { slug: null }), settings: cleanSettings({ ...(saved?.settings || {}), ...(b.settings && typeof b.settings === 'object' ? b.settings : {}) }) }
+    return { portal, client, preview: true, privacy: portal.settings.privacy }
+  }
+  if (typeof b.token !== 'string' || b.token.length < 32) return err('Accesso richiesto', 401)
+  const { data: s } = await sb.from('wa_portal_sessions').select('client_id,expires_at').eq('token_hash', await sha256(b.token)).maybeSingle()
+  if (!s || Date.parse(s.expires_at) < Date.now()) return err('Sessione scaduta: accedi di nuovo', 401)
+  const { data: portal } = await sb.from('wa_portals').select('*').eq('client_id', s.client_id).maybeSingle()
+  if (!portal?.enabled) return err('Portale non disponibile', 401)
+  if (b.slug && b.slug !== portal.slug) return err('Sessione non valida per questo portale', 401)
+  const client = await clientOf(sb, portal.client_id)
+  if (!client) return err('Portale non disponibile', 404)
+  sb.from('wa_portal_sessions').update({ last_seen_at: new Date().toISOString() }).eq('token_hash', await sha256(b.token)).then(() => {}, () => {})
+  return { portal, client, preview: false, privacy: cleanSettings(portal.settings).privacy }
+}
+
+function clientIp(req: Request) {
+  return (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || req.headers.get('x-real-ip') || 'unknown'
+}
+
+async function lockedUntil(sb: any, keys: string[]) {
+  const { data } = await sb.from('wa_portal_login_attempts').select('key,locked_until').in('key', keys)
+  const until = (data || []).map((r: any) => Date.parse(r.locked_until || '') || 0).filter((t: number) => t > Date.now())
+  return until.length ? Math.max(...until) : 0
+}
+async function recordFailure(sb: any, key: string, limit: number) {
+  const now = Date.now()
+  const { data: row } = await sb.from('wa_portal_login_attempts').select('*').eq('key', key).maybeSingle()
+  const fresh = !row || now - Date.parse(row.window_start) > WINDOW_MIN * 60_000
+  const failures = fresh ? 1 : row.failures + 1
+  await sb.from('wa_portal_login_attempts').upsert({
+    key, failures, window_start: fresh ? new Date(now).toISOString() : row.window_start,
+    locked_until: failures >= limit ? new Date(now + LOCK_MIN * 60_000).toISOString() : null,
+  }, { onConflict: 'key' })
+}
+
+async function modeLogin(sb: any, req: Request, b: any) {
+  const username = str(b.username, 80), password = typeof b.password === 'string' ? b.password.slice(0, 200) : ''
+  const portal = await portalBySlug(sb, b.slug)
+  if (!portal) { await verifyPassword(password, null); return err('Portale non disponibile', 404) }
+  const ipKey = `ip:${portal.client_id}:${await sha256(clientIp(req))}`, portalKey = `portal:${portal.client_id}`
+  const until = await lockedUntil(sb, [ipKey, portalKey])
+  if (until) {
+    const min = Math.max(1, Math.ceil((until - Date.now()) / 60_000))
+    return err(`Troppi tentativi non riusciti: riprova tra ${min} ${min === 1 ? 'minuto' : 'minuti'}.`, 429)
+  }
+  const userOk = !!portal.username && await sameText(username.toLowerCase(), String(portal.username).toLowerCase())
+  const passOk = await verifyPassword(password, portal.password_hash)
+  if (!userOk || !passOk || !portal.password_hash) {
+    await recordFailure(sb, ipKey, MAX_FAIL_IP)
+    await recordFailure(sb, portalKey, MAX_FAIL_PORTAL)
+    return err('Nome utente o password non corretti', 401)
+  }
+  await sb.from('wa_portal_login_attempts').delete().eq('key', ipKey)
+  const token = b64(crypto.getRandomValues(new Uint8Array(32))).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' }[c] as string))
+  const expires = new Date(Date.now() + SESSION_HOURS * 3600_000).toISOString()
+  const { error } = await sb.from('wa_portal_sessions').insert({ token_hash: await sha256(token), client_id: portal.client_id, expires_at: expires })
+  if (error) throw new Error(error.message)
+  // expired sessions of this portal are removed now and then
+  sb.from('wa_portal_sessions').delete().eq('client_id', portal.client_id).lt('expires_at', new Date().toISOString()).then(() => {}, () => {})
+  return json({ token, expires_at: expires })
+}
+
+// ------------------------------------------------------------------ Sardesk side
+
+async function adminGet(sb: any, req: Request, b: any) {
+  const denied = await requireClientAccess(req, b.client_id)
+  if (denied) return denied
+  const { data: c } = await sb.from('wa_clients').select('id,name,slug,widget,report_brand').eq('id', b.client_id).maybeSingle()
+  if (!c) return err('Cliente non trovato', 404)
+  const { data: p, error } = await sb.from('wa_portals').select('*').eq('client_id', c.id).maybeSingle()
+  if (error) return err('Esegui la migrazione 0026_client_portal.sql per usare il portale cliente.', 503)
+  const { count: sessions } = p ? await sb.from('wa_portal_sessions').select('token_hash', { count: 'exact', head: true }).eq('client_id', c.id).gt('expires_at', new Date().toISOString()) : { count: 0 }
+  return json({
+    portal: p ? { enabled: p.enabled, slug: p.slug, username: p.username || '', has_password: !!p.password_hash, password_set_at: p.password_set_at, settings: cleanSettings(p.settings), updated_at: p.updated_at, active_sessions: sessions || 0 } : null,
+    defaults: { slug: String(c.slug || '').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 60), name: c.name, color: c.report_brand?.color || c.widget?.color || '' },
+  })
+}
+
+async function adminSave(sb: any, req: Request, b: any) {
+  const denied = await requireClientAccess(req, b.client_id)
+  if (denied) return denied
+  const slug = str(b.slug, 60).toLowerCase()
+  if (!SLUG.test(slug)) return err('Link non valido: da 3 a 60 caratteri, solo lettere minuscole, numeri e trattini (non all’inizio o alla fine).')
+  if (RESERVED.has(slug)) return err('Questo nome è riservato: scegline un altro.')
+  const username = str(b.username, 60)
+  if (username && !USERNAME.test(username)) return err('Nome utente non valido: da 3 a 60 caratteri tra lettere, numeri e . _ @ -')
+  const password = typeof b.password === 'string' ? b.password : ''
+  if (password && (password.length < 10 || password.length > 200)) return err('La password deve avere almeno 10 caratteri.')
+  const { data: taken } = await sb.from('wa_portals').select('client_id').eq('slug', slug).neq('client_id', b.client_id).maybeSingle()
+  if (taken) return err('Questo link è già usato da un altro portale: scegline un altro.')
+  const { data: cur, error: readErr } = await sb.from('wa_portals').select('*').eq('client_id', b.client_id).maybeSingle()
+  if (readErr) return err('Esegui la migrazione 0026_client_portal.sql per usare il portale cliente.', 503)
+  const enabled = b.enabled === true
+  if (enabled && (!username || !(password || cur?.password_hash))) return err('Per attivare il portale servono nome utente e password.')
+  const now = new Date().toISOString()
+  const row: any = { client_id: b.client_id, enabled, slug, username: username || null, settings: cleanSettings(b.settings), updated_at: now }
+  if (password) { row.password_hash = await hashPassword(password); row.password_set_at = now }
+  const { error } = await sb.from('wa_portals').upsert(row, { onConflict: 'client_id' })
+  if (error) return err(/duplicate|unique/i.test(error.message) ? 'Questo link è già usato da un altro portale.' : error.message)
+  // a new password or a different username logs out whoever is inside
+  const changedUser = cur && (cur.username || '') !== (username || '')
+  if (password || changedUser) await sb.from('wa_portal_sessions').delete().eq('client_id', b.client_id)
+  return await adminGet(sb, req, b)
+}
+
+// ------------------------------------------------------------------ data
+
+function period(b: any) {
+  if (!DAY.test(b.from || '') || !DAY.test(b.to || '') || b.from > b.to) throw Object.assign(new Error('Periodo non valido'), { status: 400 })
+  if ((Date.parse(b.to) - Date.parse(b.from)) / 86_400_000 > MAX_DAYS) throw Object.assign(new Error(`Periodo troppo lungo (massimo ${MAX_DAYS} giorni)`), { status: 400 })
+  return { from: b.from as string, to: b.to as string }
+}
+const NOFEATURES = { inbox: false, leads: false } // escalations and leads are not part of the portal
+
+async function users(sb: any, clientId: string, from: string, to: string) {
+  try {
+    const rows = await realConversations(sb, clientId, `${from}T00:00:00Z`, `${to}T23:59:59.999Z`, ['id,visitor_id'])
+    return new Set(rows.map((r: any) => r.visitor_id || r.id)).size
+  } catch { return null }
+}
+function figures(s: any, u: number | null) {
+  return {
+    conversations: s.conversations, questions: s.user_messages, users: u, messages: s.messages,
+    thumbs_up: s.thumbs_up, thumbs_down: s.thumbs_down, unanswered: s.no_answer, answered_rate: s.answered_rate,
+    avg_messages: s.avg_messages, by_channel: s.by_channel,
+  }
+}
+
+async function modeDashboard(sb: any, ctx: Ctx, b: any) {
+  const { from, to } = period(b)
+  const p = previousPeriod('custom', from, to)
+  const [cur, prev, u, pu] = await Promise.all([
+    periodData(sb, ctx.client.id, from, to), periodData(sb, ctx.client.id, p.start, p.end),
+    users(sb, ctx.client.id, from, to), users(sb, ctx.client.id, p.start, p.end),
+  ])
+  const s = aggregate(cur.convs, cur.msgs, NOFEATURES, from, to)
+  const ps = aggregate(prev.convs, prev.msgs, NOFEATURES, p.start, p.end)
+  return json({
+    period: { from, to }, previous_period: { from: p.start, to: p.end },
+    stats: { ...figures(s, u), timeline: s.timeline }, previous: figures(ps, pu),
+    knowledge: { last_update: ctx.client.last_crawl_at || null },
+  })
+}
+
+async function modeFaq(sb: any, ctx: Ctx, b: any) {
+  const { from, to } = period(b)
+  const r: any = await cachedFaq(sb, ctx.client.id, from, to, ctx.preview ? 'portal-preview' : 'portal')
+  const groups = (r.groups || []).slice(0, 20).map((g: any) => ({ id: g.id, title: g.title, category: g.category, count: g.count, pct: g.pct, flags: g.flags, trend: g.trend, examples: (g.examples || []).slice(0, 1) }))
+  return json({ groups, categories: r.categories || [], low: !!r.low, conversations: r.conversations ?? null, total_questions: r.total_questions ?? null, considered: r.considered ?? null })
+}
+
+/** masks of a conversation: personal data written by the visitor + the names the conversation carries */
+function masksFor(conv: any, msgs: any[]) {
+  return detectPersonal(msgs.filter((m) => m.role === 'user').map((m) => String(m.content || '')), {
+    names: [conv?.visitor_label, conv?.lead_name], emails: [conv?.lead_email], phones: [conv?.lead_phone],
+  })
+}
+const shown = (privacy: string, text: string, masks: any[]) => (privacy === 'full' ? String(text || '') : applyReplacements(String(text || ''), masks))
+
+async function convMeta(sb: any, ids: string[]) {
+  const out: Record<string, any> = {}
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data } = await sb.from('wa_conversations').select('id,channel,created_at,visitor_label,lead_name,lead_email,lead_phone').in('id', ids.slice(i, i + 150))
+    for (const c of data || []) out[c.id] = c
+  }
+  return out
+}
+async function convMessages(sb: any, ids: string[]) {
+  const out: Record<string, any[]> = {}
+  for (let i = 0; i < ids.length; i += 60) {
+    let r = await sb.from('wa_messages').select('id,conversation_id,role,content,created_at,feedback,input_type').in('conversation_id', ids.slice(i, i + 60)).order('created_at').limit(5000)
+    if (r.error) r = await sb.from('wa_messages').select('id,conversation_id,role,content,created_at,feedback').in('conversation_id', ids.slice(i, i + 60)).order('created_at').limit(5000)
+    for (const m of r.data || []) (out[m.conversation_id] ||= []).push(m)
+  }
+  return out
+}
+
+/** real conversation ids of the client created in the period (tests never) */
+async function periodConversationIds(sb: any, clientId: string, from: string, to: string) {
+  const rows = await realConversations(sb, clientId, `${from}T00:00:00Z`, `${to}T23:59:59.999Z`, ['id'])
+  return rows.map((r: any) => r.id)
+}
+
+/**
+ * Lists of answers: up / down (visitors' 👍 / 👎), unanswered (no content found), weak (content found, but only just
+ * above the client's relevance threshold). Each item = the question and the answer, shown according to the privacy.
+ */
+async function modeAnswers(sb: any, ctx: Ctx, b: any) {
+  const { from, to } = period(b)
+  const kind = ['up', 'down', 'unanswered', 'weak'].includes(b.kind) ? b.kind : 'down'
+  const ids = await periodConversationIds(sb, ctx.client.id, from, to)
+  if (!ids.length) return json({ kind, items: [], total: 0 })
+  // candidate messages of the period's conversations
+  const picks: { conv: string; id: string; role: string }[] = []
+  for (let i = 0; i < ids.length && picks.length < 2000; i += 150) {
+    const chunk = ids.slice(i, i + 150)
+    if (kind === 'up' || kind === 'down') {
+      const { data } = await sb.from('wa_messages').select('id,conversation_id').in('conversation_id', chunk).eq('role', 'assistant').eq('feedback', kind === 'up' ? 1 : -1).limit(2000)
+      for (const m of data || []) picks.push({ conv: m.conversation_id, id: m.id, role: 'assistant' })
+    } else if (kind === 'unanswered') {
+      const { data } = await sb.from('wa_messages').select('id,conversation_id').in('conversation_id', chunk).eq('role', 'user').eq('no_answer', true).limit(2000)
+      for (const m of data || []) picks.push({ conv: m.conversation_id, id: m.id, role: 'user' })
+    } else {
+      const { data, error } = await sb.from('wa_messages').select('id,conversation_id,best:retrieval->best_similarity,thr:retrieval->threshold,conf:retrieval->confident').in('conversation_id', chunk).eq('role', 'assistant').not('retrieval', 'is', null).limit(5000)
+      if (error) break // migration 0009 not run: no relevance data
+      for (const m of data || []) {
+        const best = Number(m.best), thr = Number(m.thr ?? ctx.client.confidence_threshold ?? 0.35)
+        if (m.conf === true && Number.isFinite(best) && best < thr + WEAK_MARGIN) picks.push({ conv: m.conversation_id, id: m.id, role: 'assistant' })
+      }
+    }
+  }
+  const total = picks.length
+  const convIds = [...new Set(picks.map((p) => p.conv))]
+  const meta = await convMeta(sb, convIds.slice(0, 400))
+  const msgs = await convMessages(sb, Object.keys(meta).slice(0, 120))
+  const items: any[] = []
+  for (const p of picks) {
+    const list = msgs[p.conv]
+    if (!list) continue
+    const i = list.findIndex((m) => m.id === p.id)
+    if (i < 0) continue
+    const q = p.role === 'user' ? list[i] : [...list.slice(0, i)].reverse().find((m) => m.role === 'user')
+    const a = p.role === 'assistant' ? list[i] : list.slice(i + 1).find((m) => m.role === 'assistant')
+    const masks = ctx.privacy === 'full' ? [] : masksFor(meta[p.conv], list)
+    items.push({
+      message_id: a?.id || q?.id, conversation_id: ctx.privacy === 'none' ? null : p.conv,
+      created_at: (a || q)?.created_at, channel: meta[p.conv]?.channel || null, feedback: a?.feedback ?? null,
+      question: q ? shown(ctx.privacy, q.content, masks).slice(0, 1500) : '',
+      answer: a ? shown(ctx.privacy, a.content, masks).slice(0, 4000) : '',
+    })
+  }
+  items.sort((x, y) => (x.created_at < y.created_at ? 1 : -1))
+  return json({ kind, items: items.slice(0, 100), total })
+}
+
+async function modeConversation(sb: any, ctx: Ctx, b: any) {
+  if (ctx.privacy === 'none') return err('Le conversazioni non sono visibili in questo portale', 403)
+  if (typeof b.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(b.id)) return err('Conversazione non valida')
+  let r = await sb.from('wa_conversations').select('id,client_id,channel,created_at,is_test,visitor_label,lead_name,lead_email,lead_phone').eq('id', b.id).maybeSingle()
+  if (r.error) r = await sb.from('wa_conversations').select('id,client_id,channel,created_at,visitor_label,lead_name,lead_email,lead_phone').eq('id', b.id).maybeSingle()
+  const conv = r.data
+  if (!conv || conv.client_id !== ctx.client.id || conv.is_test) return err('Conversazione non trovata', 404)
+  const list = (await convMessages(sb, [conv.id]))[conv.id] || []
+  const masks = ctx.privacy === 'full' ? [] : masksFor(conv, list)
+  return json({
+    conversation: { id: conv.id, channel: conv.channel, created_at: conv.created_at },
+    messages: list.map((m) => ({ id: m.id, role: m.role, content: shown(ctx.privacy, m.content, masks), created_at: m.created_at, feedback: m.feedback ?? null, input_type: m.input_type || null })),
+  })
+}
+
+async function modeReports(sb: any, ctx: Ctx) {
+  const { data, error } = await sb.from('wa_portal_reports').select('published_at, report:wa_reports(id,kind,period_start,period_end,subject,stats,content->period)').eq('client_id', ctx.client.id).order('published_at', { ascending: false }).limit(100)
+  if (error) throw new Error(error.message)
+  return json({
+    reports: (data || []).filter((r: any) => r.report).map((r: any) => ({
+      id: r.report.id, published_at: r.published_at, kind: r.report.kind, period_start: r.report.period_start, period_end: r.report.period_end,
+      label: r.report.period?.label || null, title: r.report.subject || null,
+      stats: r.report.stats ? { conversations: r.report.stats.conversations ?? null, user_messages: r.report.stats.user_messages ?? null, answered_rate: r.report.stats.answered_rate ?? null } : null,
+    })),
+  })
+}
+
+async function modeReportPdf(sb: any, ctx: Ctx, b: any) {
+  if (typeof b.report_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(b.report_id)) return err('Report non valido')
+  const { data: pub } = await sb.from('wa_portal_reports').select('report_id').eq('report_id', b.report_id).eq('client_id', ctx.client.id).maybeSingle()
+  if (!pub) return err('Report non disponibile', 404)
+  // the same PDF as in Sardesk (report-pdf function, called by the system)
+  const r = await fetch(`${SUPABASE_URL}/functions/v1/report-pdf`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
+    body: JSON.stringify({ report_id: b.report_id }),
+  })
+  if (!r.ok) return err('PDF non disponibile in questo momento', 502)
+  return new Response(r.body, {
+    headers: {
+      ...CORS, 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store',
+      'Content-Disposition': r.headers.get('content-disposition') || 'attachment; filename="report.pdf"', 'Access-Control-Expose-Headers': 'Content-Disposition',
+    },
+  })
+}
+
+async function modeSuggestions(sb: any, ctx: Ctx) {
+  const { data, error } = await sb.from('wa_portal_suggestions').select('id,created_at,question,answer,suggestion,status,resolved_at').eq('client_id', ctx.client.id).order('created_at', { ascending: false }).limit(200)
+  if (error) throw new Error(error.message)
+  return json({ suggestions: data || [] })
+}
+
+async function modeSuggest(sb: any, ctx: Ctx, b: any) {
+  if (ctx.preview) return err('Anteprima: i suggerimenti si inviano solo dal portale vero.', 403)
+  const text = str(b.text, 2000)
+  if (text.length < 3) return err('Scrivi cosa andrebbe detto o corretto.')
+  if (typeof b.message_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(b.message_id)) return err('Risposta non valida')
+  const since = new Date(Date.now() - 3600_000).toISOString()
+  const { count } = await sb.from('wa_portal_suggestions').select('id', { count: 'exact', head: true }).eq('client_id', ctx.client.id).gte('created_at', since)
+  if ((count || 0) >= MAX_SUGGESTIONS_HOUR) return err('Hai inviato molti suggerimenti nell’ultima ora: riprova più tardi.', 429)
+  const { data: msg } = await sb.from('wa_messages').select('id,conversation_id,role').eq('id', b.message_id).maybeSingle()
+  if (!msg) return err('Risposta non trovata', 404)
+  let r = await sb.from('wa_conversations').select('id,client_id,is_test,visitor_label,lead_name,lead_email,lead_phone').eq('id', msg.conversation_id).maybeSingle()
+  if (r.error) r = await sb.from('wa_conversations').select('id,client_id,visitor_label,lead_name,lead_email,lead_phone').eq('id', msg.conversation_id).maybeSingle()
+  const conv = r.data
+  if (!conv || conv.client_id !== ctx.client.id || conv.is_test) return err('Risposta non trovata', 404)
+  // question and answer as the client saw them (privacy of the portal), taken from the database, never from the browser
+  const list = (await convMessages(sb, [conv.id]))[conv.id] || []
+  const i = list.findIndex((m) => m.id === msg.id)
+  const q = msg.role === 'user' ? list[i] : [...list.slice(0, Math.max(0, i))].reverse().find((m) => m.role === 'user')
+  const a = msg.role === 'assistant' ? list[i] : list.slice(i + 1).find((m) => m.role === 'assistant')
+  const masks = ctx.privacy === 'full' ? [] : masksFor(conv, list)
+  const row = {
+    client_id: ctx.client.id, message_id: msg.id, conversation_id: conv.id, suggestion: text,
+    question: q ? shown(ctx.privacy, q.content, masks).slice(0, 2000) : null,
+    answer: a ? shown(ctx.privacy, a.content, masks).slice(0, 6000) : null,
+  }
+  const { data, error } = await sb.from('wa_portal_suggestions').insert(row).select('id,created_at,question,answer,suggestion,status,resolved_at').single()
+  if (error) throw new Error(error.message)
+  return json({ suggestion: data })
+}

@@ -10,6 +10,7 @@ import Conversations from './Conversations'
 import ClientInbox from './ClientInbox'
 import ClientReports from './ClientReports'
 import Settings from './Settings'
+import PortalSettings from './PortalSettings'
 import Leads from './Leads'
 import TestLab from './TestLab'
 import { useFeatures } from '../../lib/features'
@@ -122,9 +123,35 @@ export default function ClientPage() {
         <Route path="inbox" element={features.inbox ? <ClientInbox client={client} /> : <Navigate to={overview} replace />} />
         <Route path="leads" element={features.leads ? <Leads client={client} /> : <Navigate to={overview} replace />} />
         <Route path="reports" element={<ClientReports client={client} reload={reload} />} />
-        <Route path="settings" element={<Settings client={client} reload={reload} />} />
+        <Route path="settings/*" element={<SettingsTabs client={client} reload={reload} />} />
         <Route path="tests" element={<TestLab client={client} />} />
       </Routes>
     </div>
+  )
+}
+
+/** Impostazioni: the assistant's settings and, apart, the client portal (its own save). */
+function SettingsTabs({ client, reload }) {
+  const [fresh, setFresh] = useState(0)
+  useEffect(() => {
+    // new suggestions from the client portal (migration 0026; nothing when not run)
+    supabase.from('wa_portal_suggestions').select('id', { count: 'exact', head: true }).eq('client_id', client.id).eq('status', 'new')
+      .then(({ count, error }) => setFresh(error ? 0 : count || 0))
+  }, [client.id])
+  const base = `/clients/${client.id}/settings`
+  return (
+    <>
+      <nav className="tabs-inline" aria-label="Impostazioni">
+        <NavLink to={base} end className={({ isActive }) => (isActive ? 'active' : '')}>Assistente</NavLink>
+        <NavLink to={`${base}/portal`} className={({ isActive }) => (isActive ? 'active' : '')}>
+          Portale cliente{fresh > 0 && <span className="badge yellow" style={{ marginLeft: 6 }} title="Suggerimenti nuovi dal cliente">{fresh}</span>}
+        </NavLink>
+      </nav>
+      <Routes>
+        <Route index element={<Settings client={client} reload={reload} />} />
+        <Route path="portal" element={<PortalSettings client={client} />} />
+        <Route path="*" element={<Navigate to={base} replace />} />
+      </Routes>
+    </>
   )
 }

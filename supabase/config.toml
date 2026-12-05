@@ -34,3 +34,6 @@ verify_jwt = true   # esempi di conversazioni dei report: membri con accesso al 
 
 [functions.faq]
 verify_jwt = true   # domande frequenti nella home del cliente: membri con accesso al cliente
+
+[functions.portal]
+verify_jwt = false   # portale cliente: pagina pubblica con accesso proprio (nome utente e password); la function controlla sessione o accesso Sardesk

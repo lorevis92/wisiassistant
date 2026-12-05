@@ -245,6 +245,17 @@ che cambia, domanda sulla data).
 - **Trasparenza**: solo in *Perché ha risposto così* si vedono la data di oggi usata, se la domanda è stata considerata
   legata al tempo e la data di ogni fonte (dichiarata, con l'origine, o stimata).
 
+## Portale cliente (migrazione 0026)
+
+Un portale white label in sola lettura per ogni assistente, da condividere con il cliente: `<APP_URL>/p/<nome>`.
+
+- **Sardesk → cliente → Impostazioni → Portale cliente:** attivazione, link, un solo accesso (nome utente e password, anche generata), logo, nome, colore, testo di benvenuto, "Nascondi Sardesk", privacy delle conversazioni (complete, anonimizzate, nascoste), anteprima "come lo vede il cliente" ed elenco "Suggerimenti dei clienti" (nuovo, preso in carico, risolto, con nota interna).
+- **Report → menu del report → "Pubblica nel portale cliente" / "Rimuovi dal portale":** il cliente vede e scarica solo i report pubblicati. Nessuna email.
+- **Il cliente vede:** dashboard con periodo (7, 30, 90 giorni, mese, mese scorso, personalizzato) e confronto col periodo precedente; argomenti e domande frequenti (stesso raggruppamento della home, stessa cache); pollici su e giù con l'elenco delle risposte e la conversazione; domande senza risposta e risposte deboli (pertinenza appena sopra la soglia); "Suggerisci una miglioria"; i propri suggerimenti con lo stato; i report pubblicati. Mai istruzioni, pagine, modello o impostazioni.
+- **Sicurezza:** il portale non legge mai il database. Tutto passa dalla Edge Function `portal` (`verify_jwt = false`, controlla da sola sessione o accesso Sardesk). Password con hash PBKDF2-SHA256; blocco di 15 minuti dopo 5 tentativi falliti dallo stesso indirizzo (25 in tutto); sessione di 12 ore (nel database solo l'hash del token); una nuova password chiude le sessioni aperte. Sola lettura, tranne l'invio dei suggerimenti. Le conversazioni di prova non compaiono mai.
+- **Tabelle nuove:** `wa_portals`, `wa_portal_sessions`, `wa_portal_login_attempts` (solo service role); `wa_portal_reports`, `wa_portal_suggestions` (membri con accesso al cliente). Nessuna tabella esistente modificata.
+- **Deploy:** migrazione `0026_client_portal.sql`; `supabase functions deploy portal` e `supabase functions deploy faq` (la cache delle domande frequenti ora è in `_shared/faq-cache.ts`, stesso comportamento); redeploy di Vercel.
+
 ## Ricrawl periodico robusto (migrazione 0025)
 
 - **Frequenza per cliente:** spenta, giornaliera, settimanale o mensile (Impostazioni → Crawling). I clienti nuovi
