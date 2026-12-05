@@ -765,6 +765,8 @@ button.chip.on, .chip.on { border-color: var(--primaryBorder); background: var(-
   .btn, .btn.sm, .select.sm, button.chip, .qtab { min-height: 40px; }
   /* inline links stay inline, with a taller hit area that does not move the layout */
   .crumbs a, .overview-foot a, .page-head a.mono { display: inline-block; padding-block: 11px; margin-block: -11px; }
+  .att-tag, .org-signal-client { padding-block: 10px; margin-block: -10px; }
+  .org-signals li { padding: 10px 0; row-gap: 6px; }
   details > summary.small { padding-block: 10px; margin-block: -10px; }
   .mobilenav a { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
 }
