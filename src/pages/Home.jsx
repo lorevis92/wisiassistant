@@ -87,7 +87,8 @@ export default function Home() {
       } else {
         const { data, error } = await supabase.from('wa_clients').select('org_id')
         if (error) { if (live) setSignals(false); return }
-        for (const c of data || []) (out[c.org_id] ||= { clients: 0 }).clients++
+        for (const c of data || []) (out[c.org_id] ||= { clients: 0, partial: true }).clients++
+        out.partial = true // only the counts: never claim "nothing new" without the signals
       }
       if (live) setSignals(out)
     })()
@@ -150,7 +151,7 @@ export default function Home() {
   const todo = (x) => (x ? (x.recrawl_review || 0) + (x.recrawl_error || 0) + (x.draft_reports || 0) + (x.new_suggestions || 0) : 0)
   const totalTodo = signals ? memberships.reduce((a, m) => a + todo(signals[m.org_id]), 0) : 0
   const hello = `${greeting()}${name ? `, ${name}` : ''}.`
-  const summary = !signals || legacy ? '' : totalTodo === 0 ? ' Nessuna novità da vedere.' : totalTodo === 1 ? ' C’è una cosa da vedere.' : ` Ci sono ${totalTodo} cose da vedere.`
+  const summary = !signals || legacy || signals.partial ? '' : totalTodo === 0 ? ' Nessuna novità da vedere.' : totalTodo === 1 ? ' C’è una cosa da vedere.' : ` Ci sono ${totalTodo} cose da vedere.`
   return (
     <div className="page home">
       <div className="page-head">
@@ -182,7 +183,7 @@ export default function Home() {
                   {signals === null ? 'Caricamento…' : signals === false ? 'Assistenti non disponibili' : n === 1 ? '1 assistente' : `${n} assistenti`}
                 </span>
               )}
-              {!legacy && signals && (
+              {!legacy && signals && !signals.partial && (
                 <span className="org-card-signals">
                   {lines.length ? lines.map(([tone, text]) => <span key={text} className={`org-signal ${tone}`}>{text}</span>)
                     : <span className="org-signal ok">Nessuna novità</span>}
