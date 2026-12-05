@@ -13,6 +13,12 @@ export type RunOpts = {
   onEvent?: (event: string, data: unknown) => void
   /** the message limit was already checked (voice messages are checked before transcribing, see voice.ts) */
   skipRateLimit?: boolean
+  /**
+   * Test chat (Prova tab, migration 0023): the conversation is stored with is_test = true and never mixes with real
+   * data; no visitor rate limit, no lead, no escalation or notification, nothing delivered to Telegram / WhatsApp.
+   * `model` replaces the client's model for this answer only (comparison), nothing in the settings changes.
+   */
+  test?: { model?: string | null }
 }
 
 /**
@@ -34,11 +40,14 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
   const setupStart = performance.now()
   // rate limit (per visitor/external id) + conversation lookup, in parallel
   const rlKey = `${rawClient.id}:${b.external_id || b.visitor_id || b.conversation_id || 'anon'}`
+  const isTest = !!opts.test
   const findConv = async () => {
     if (b.conversation_id) {
       const { data } = await sb.from('wa_conversations').select('*').eq('id', b.conversation_id).eq('client_id', rawClient.id).maybeSingle()
-      if (data) return data
+      // a test chat never continues a real conversation, and a visitor never continues a test one
+      if (data && !!data.is_test === isTest) return data
     }
+    if (isTest) return null
     if (b.external_id) {
       const { data } = await sb.from('wa_conversations').select('*').eq('client_id', rawClient.id).eq('channel', b.channel).eq('external_id', b.external_id).neq('status', 'resolved').order('created_at', { ascending: false }).limit(1).maybeSingle()
       if (data) return data
@@ -46,13 +55,13 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
     return null
   }
   const [{ data: allowed }, found, features] = await Promise.all([
-    opts.skipRateLimit ? Promise.resolve({ data: true }) : sb.rpc('wa_check_rate_limit', { p_key: rlKey, p_limit: rawClient.rate_limit_per_hour || 60 }),
+    opts.skipRateLimit || isTest ? Promise.resolve({ data: true }) : sb.rpc('wa_check_rate_limit', { p_key: rlKey, p_limit: rawClient.rate_limit_per_hour || 60 }),
     findConv(),
     getFeatures(sb),
   ])
   // platform flags (wa_settings): with Inbox / Lead off the bot never hands off, escalates or stores contact data
-  const client = withFeatures(rawClient, features)
-  const lead = features.leads && b.lead && (b.lead.email || b.lead.phone || b.lead.name) ? b.lead : null
+  const client = withFeatures(isTest && opts.test?.model ? { ...rawClient, model: opts.test.model } : rawClient, features)
+  const lead = !isTest && features.leads && b.lead && (b.lead.email || b.lead.phone || b.lead.name) ? b.lead : null
   if (allowed === false) throw Object.assign(new Error('Troppi messaggi, riprova tra poco'), { status: 429 })
 
   let conv: any = found
@@ -65,7 +74,13 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
     }
     // visitor's country when known (request headers, WhatsApp prefix): report statistics only (migration 0021)
     const geo = b.country && /^[A-Z]{2}$/.test(b.country) ? { country: b.country, country_source: b.country_source || null } : {}
-    let ins = await sb.from('wa_conversations').insert({ ...row, ...geo }).select().single()
+    if (isTest) {
+      // a test conversation must be marked: without the column (migration 0023) it would count as real
+      const t = await sb.from('wa_conversations').insert({ ...row, external_id: null, visitor_id: null, visitor_label: 'Prova', is_test: true }).select().single()
+      if (t.error) throw Object.assign(new Error(/is_test/.test(t.error.message) ? 'Esegui la migrazione 0023 per usare la chat di prova' : t.error.message), { status: 500 })
+      conv = t.data
+    }
+    let ins = isTest ? { data: conv, error: null } : await sb.from('wa_conversations').insert({ ...row, ...geo }).select().single()
     if (ins.error && geo.country) ins = await sb.from('wa_conversations').insert(row).select().single() // 0021 not run yet
     conv = ins.data
     if (lead?.email || lead?.phone) await sb.from('wa_leads').insert({ client_id: client.id, conversation_id: conv.id, name: lead.name, email: lead.email, phone: lead.phone, channel: b.channel || 'web' })
@@ -109,7 +124,7 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
   const wantsHuman = /\b(operatore|persona|umano|human|parlare con qualcuno|agent|mitarbeiter|conseiller|someone real)\b/i.test(content)
   const handoff = handoffEnabled(client)
   // internal escalation (Inbox + email) only when "Passaggio a operatore" is enabled for the client
-  const shouldEscalate = handoff && (wantsHuman || (!confident && conv.message_count >= 2)) && conv.status !== 'escalated'
+  const shouldEscalate = !isTest && handoff && (wantsHuman || (!confident && conv.message_count >= 2)) && conv.status !== 'escalated'
 
   const botId = crypto.randomUUID()
   const reply = { conversation_id: conv.id, role: 'assistant', content: answer, message_id: botId, no_answer: !confident, escalated: shouldEscalate, interrupted: !!interrupted }
@@ -134,7 +149,7 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
     notifyEscalation(sb, client, conv, reason).catch((e) => console.error('escalation mail', e))
   }
   // deliver to external channel (telegram/whatsapp) — widget/standalone receive it via response
-  if (!['web', 'standalone'].includes(conv.channel)) saves.push(deliverToChannel(client, conv, answer))
+  if (!isTest && !['web', 'standalone'].includes(conv.channel)) saves.push(deliverToChannel(client, conv, answer))
   await Promise.all(saves)
 
   return reply

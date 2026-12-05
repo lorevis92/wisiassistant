@@ -28,9 +28,9 @@ Deno.serve(async (req) => {
       return json({ candidates: scoreConversations(convs, msgs, themes), themes: (report.content?.themes?.categories || []).map((c: any) => c.name) })
     }
     // a conversation of this client and of the report's period only
-    const { data: conv } = await sb.from('wa_conversations').select('id,client_id,created_at').eq('id', b.conversation_id).maybeSingle()
+    const { data: conv } = await sb.from('wa_conversations').select('*').eq('id', b.conversation_id).maybeSingle()
     const day = String(conv?.created_at || '').slice(0, 10)
-    if (!conv || conv.client_id !== report.client_id || day < report.period_start || day > report.period_end) return err('Conversazione non trovata nel periodo del report', 404)
+    if (!conv || conv.is_test || conv.client_id !== report.client_id || day < report.period_start || day > report.period_end) return err('Conversazione non trovata nel periodo del report', 404)
     if (b.mode === 'conversation') {
       const { data } = await sb.from('wa_messages').select('id,role,content,created_at,feedback').eq('conversation_id', conv.id).order('created_at').limit(40)
       return json({ messages: (data || []).filter((m: any) => ['user', 'assistant', 'human'].includes(m.role)) })

@@ -68,6 +68,30 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   parte delle pagine fallisce finisce in errore, non "completato".
 - Pagine indicizzate: filtro per stato (OK, con errore, escluse, vuote) e "Riprova tutte quelle in errore".
 
+## Scheda Prova e conversazioni di prova (migrazione 0023)
+
+- **Chat:** è lo stesso componente del widget, con streaming, link, microfono se attivo e messaggio di apertura, a
+  tutta altezza.
+  - "Nuova conversazione" riparte da zero.
+  - Opzioni: il modello da provare (solo per queste risposte, le impostazioni del cliente non cambiano) e il canale
+    simulato (non viene inviato nulla).
+  - Cliccando una risposta, sotto la chat si apre il percorso con cui è stata costruita: ricerca, pagine e
+    frammenti con punteggi, fonti, modello, token, tempi, data di oggi usata e date delle fonti. Un secondo clic lo
+    chiude.
+  - Le domande di prova sono nella vista "Test automatici".
+- **Dati separati:** ogni conversazione della scheda, compresi i test automatici, è salvata con
+  `wa_conversations.is_test = true`. La funzione `chat` lo fa solo per chi ha accesso al cliente
+  (`message` + `test: true`, `test_model`, `channel`).
+  - Le prove non contano mai in: statistiche (`wa_client_stats`), Panoramica, Inbox, Conversazioni (salvo il
+    filtro "Prove"), report, domande frequenti, esempi, limiti di richieste, lead, escalation, notifiche e invii ai
+    canali.
+  - I token delle prove sono contati a parte (`test_tokens_30d`, mostrati nella Panoramica).
+  - Il job `wa_test_cleanup` elimina ogni notte le prove più vecchie di 30 giorni.
+  - Nel pannello il filtro passa da `realOnly()` in `src/lib/supabase.js`, nelle funzioni da `realConversations()`
+    in `_shared/report-data.ts`.
+- **Report:** negli esempi di conversazioni il primo fumetto è il messaggio di apertura dell'assistente
+  (`widget.welcome`), sia nell'anteprima sia nel PDF. Non conta come messaggio.
+
 ## Report a sezioni, stile presentazione (migrazione 0021, fase 1)
 
 - **Periodi sul calendario**: mensile, trimestrale, semestrale, annuale o personalizzato, scelti con un clic in *Genera

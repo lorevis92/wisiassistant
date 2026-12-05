@@ -23,12 +23,28 @@ async function fetchAll(make: (from: number, to: number) => any) {
   }
 }
 
-/** Conversations and messages of a period (paginated; columns of recent migrations are optional). */
+/**
+ * Real conversations of a client in a period: test conversations (Prova tab, is_test, migration 0023) never count.
+ * Falls back to all conversations only when the column does not exist yet (before 0023 nothing was stored as a test).
+ */
+export async function realConversations(sb: any, clientId: string, from: string, to: string, cols: string[]) {
+  const q = (c: string, real: boolean) => fetchAll((a, b) => {
+    let x = sb.from('wa_conversations').select(c).eq('client_id', clientId).gte('created_at', from).lte('created_at', to)
+    if (real) x = x.eq('is_test', false)
+    return x.order('created_at').range(a, b)
+  })
+  for (const c of cols) {
+    try { return await q(c, true) } catch (e) {
+      if (/is_test/.test((e as Error).message)) { try { return await q(c, false) } catch { /* next column set */ } }
+    }
+  }
+  throw new Error('Conversazioni non leggibili')
+}
+
+/** Conversations and messages of a period (paginated; columns of recent migrations are optional; no test conversations). */
 export async function periodData(sb: any, clientId: string, start: string, end: string) {
   const from = `${start}T00:00:00Z`, to = `${end}T23:59:59.999Z`
-  const convQ = (cols: string) => fetchAll((a, b) => sb.from('wa_conversations').select(cols).eq('client_id', clientId).gte('created_at', from).lte('created_at', to).order('created_at').range(a, b))
-  let convs: any[]
-  try { convs = await convQ('id,channel,status,message_count,lead_email,created_at,country') } catch { convs = await convQ('id,channel,status,message_count,lead_email,created_at') }
+  const convs: any[] = await realConversations(sb, clientId, from, to, ['id,channel,status,message_count,lead_email,created_at,country', 'id,channel,status,message_count,lead_email,created_at'])
   const ids = convs.map((c) => c.id)
   const msgs: any[] = []
   let cols = 'id,conversation_id,role,content,no_answer,feedback,created_at,sources,input_type,audio_seconds'
@@ -267,7 +283,7 @@ function enabledSections(c: any) {
 /** How much data a period has, before generating (the panel warns when it is little). */
 export async function periodVolume(sb: any, clientId: string, start: string, end: string) {
   const from = `${start}T00:00:00Z`, to = `${end}T23:59:59.999Z`
-  const convs = await fetchAll((a, b) => sb.from('wa_conversations').select('created_at').eq('client_id', clientId).gte('created_at', from).lte('created_at', to).order('created_at').range(a, b))
+  const convs = await realConversations(sb, clientId, from, to, ['created_at'])
   const days = activeDays(convs)
   return { conversations: convs.length, active_days: days, low: isLowData(convs.length, days), thresholds: LOW_DATA }
 }

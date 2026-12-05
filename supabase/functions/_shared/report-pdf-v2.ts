@@ -292,15 +292,22 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
     y -= 22
     if (ex.summary) { markdown(ex.summary); y -= 2 }
     const NOTE_H = 22
-    const avail = y - BOTTOM - NOTE_H
     const size = 10.5 * S, lh = size * 1.42, pad = 8, gap = 7
     const bw = (W - 2 * MX) * (landscape ? 0.64 : 0.78)
     const msgs = (ex.messages || []).map((m: any, i: number) => ({ ...m, i }))
     const measure = (m: any, cap: number) => {
-      const t = m.text.length > cap ? `${m.text.slice(0, cap).replace(/\s+\S*$/, '')} […]` : m.text
+      let cut = m.text.slice(0, cap)
+      // never cut inside a markdown link: "[Bando Impresa" would show as raw text
+      const open = cut.lastIndexOf('[')
+      if (open >= 0 && !/\]\([^)]*\)/.test(cut.slice(open))) cut = cut.slice(0, open)
+      const t = m.text.length > cap ? `${cut.replace(/\s+\S*$/, '').trimEnd()} […]` : m.text
       const lines = bubbleLines(t, size, bw - 2 * pad)
       return { lines, h: lines.length * lh + 2 * pad - 3 + (m.role === 'human' || m.feedback === 1 ? 12 : 0) }
     }
+    // the assistant's opening message, as the visitor saw it when opening the chat: first bubble, never counted
+    const opening = { role: 'assistant', text: String(client?.widget?.welcome || 'Ciao! Come posso aiutarti?').slice(0, 300), i: -1 }
+    const openingPart = measure(opening, 300)
+    const avail = y - BOTTOM - NOTE_H - openingPart.h - gap
     // exchanges: a visitor message and the answers that follow it
     const ex2: number[][] = []
     msgs.forEach((m: any) => { if (m.role === 'user' || !ex2.length) ex2.push([m.i]); else ex2[ex2.length - 1].push(m.i) })
@@ -345,11 +352,18 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
       page.drawText(t, { x: W / 2 - F.italic.widthOfTextAtSize(t, 9) / 2, y: y - 12, size: 9, font: F.italic, color: hex(MUTED) })
       y -= 20
     }
+    drawBubble(opening, openingPart)
     let prevK = -1
     for (const k of layout.keep) {
       if (k - prevK > 1) omitted(prevK + 1, k)
-      for (const i of ex2[k]) {
-        const m = msgs[i], part = layout.parts.get(i)
+      for (const i of ex2[k]) drawBubble(msgs[i], layout.parts.get(i))
+      prevK = k
+    }
+    if (prevK < ex2.length - 1) omitted(prevK + 1, ex2.length)
+    const note = 'I dati personali sono sostituiti da segnaposto tra parentesi quadre, per esempio [nome].'
+    page.drawText(clean(note), { x: MX, y: BOTTOM - 2, size: 8, font: F.regular, color: hex(MUTED) })
+
+    function drawBubble(m: any, part: any) {
         const user = m.role === 'user'
         const x = user ? W - MX - bw : MX
         const inner = part.h - (m.role === 'human' || m.feedback === 1 ? 12 : 0)
@@ -370,12 +384,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
         if (m.feedback === 1) { page.drawText('Feedback positivo dell’utente', { x: x + 2, y: y - 10, size: 8, font: F.regular, color: hex(MUTED) }); y -= 12 }
         y -= gap
         void top
-      }
-      prevK = k
     }
-    if (prevK < ex2.length - 1) omitted(prevK + 1, ex2.length)
-    const note = 'I dati personali sono sostituiti da segnaposto tra parentesi quadre, per esempio [nome].'
-    page.drawText(clean(note), { x: MX, y: BOTTOM - 2, size: 8, font: F.regular, color: hex(MUTED) })
   }
 
   // ---------------------------------------------------------------- cover

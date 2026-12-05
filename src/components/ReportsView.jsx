@@ -3,6 +3,7 @@ import { supabase, callFunction, callFunctionFile } from '../lib/supabase'
 import { reportPlainText, contentToMarkdown } from '../lib/reportText'
 import { KIND_LABEL, periodLabel, periodOptions } from '../lib/periods'
 import ReportExamples from './ReportExamples'
+import { normalizeWidget } from '../../widget/chat-ui.js'
 import { StatusBadge, Toast, useToast, Modal, EmptyState, ConfirmModal, RowMenu } from './ui'
 import { fmtDate, fmtDateTime, daysAgo, todayIso } from '../lib/utils'
 
@@ -267,7 +268,7 @@ export default function ReportsView({ client }) {
             {tab === 'text' ? (
               <>
                 <div className="field"><label className="label">Oggetto email</label><input className="input" value={edit.subject || ''} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} disabled={edit.status === 'sent'} /></div>
-                {v2(edit) ? <SectionsEditor report={edit} setText={setText} setTheme={setTheme} setEdit={setEdit} setToast={setToast} disabled={edit.status === 'sent'} /> : (
+                {v2(edit) ? <SectionsEditor report={edit} setText={setText} setTheme={setTheme} setEdit={setEdit} setToast={setToast} disabled={edit.status === 'sent'} welcome={normalizeWidget(client?.widget).welcome} /> : (
                   <div className="field"><label className="label">Contenuto (Markdown)</label><textarea className="textarea mono" style={{ minHeight: 380 }} value={edit.body_md || ''} onChange={(e) => setEdit({ ...edit, body_md: e.target.value })} disabled={edit.status === 'sent'} /></div>
                 )}
               </>
@@ -315,7 +316,7 @@ const TEXTS = [
 ]
 
 /** Editable texts of a sectioned report; the figures stay as computed. */
-function SectionsEditor({ report, setText, setTheme, setEdit, setToast, disabled }) {
+function SectionsEditor({ report, setText, setTheme, setEdit, setToast, disabled, welcome }) {
   const t = report.content?.text || {}
   const cats = report.content?.themes?.categories || []
   return (
@@ -329,7 +330,7 @@ function SectionsEditor({ report, setText, setTheme, setEdit, setToast, disabled
           <div className="hint">{hint}{!t[k] ? ' Vuoto: la parte di testo non compare nel PDF.' : ''}</div>
         </div>
       ))}
-      <ReportExamples report={report} onChange={setEdit} setToast={setToast} disabled={disabled} />
+      <ReportExamples report={report} onChange={setEdit} setToast={setToast} disabled={disabled} welcome={welcome} />
       {cats.length > 0 && (
         <div className="field">
           <label className="label">Temi (nome e descrizione; le percentuali sono calcolate)</label>

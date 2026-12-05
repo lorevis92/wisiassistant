@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { supabase } from '../../lib/supabase'
+import { supabase, realOnly } from '../../lib/supabase'
 import { Stat, EmptyState, useToast, Toast } from '../../components/ui'
 import BarChart from '../../components/BarChart'
 import LastCrawl from '../../components/LastCrawl'
@@ -25,17 +25,24 @@ export default function Overview({ client }) {
       const { data } = await supabase.from('wa_client_stats').select('*').eq('client_id', client.id).maybeSingle()
       setS(data || {})
       const since = daysAgo(DAYS)
-      const { data: cv } = await supabase.from('wa_conversations').select('created_at').eq('client_id', client.id).gte('created_at', since).limit(10000)
+      // real conversations only: the Prova tab's test conversations never count (migration 0023)
+      const { data: cv } = await realOnly((real) => { const q = supabase.from('wa_conversations').select('created_at').eq('client_id', client.id).gte('created_at', since).limit(10000); return real ? q.eq('is_test', false) : q })
       setConvDays((cv || []).map((c) => c.created_at))
-      const { data: un } = await supabase.from('wa_messages')
-        .select('content, created_at, conversation:wa_conversations!inner(client_id)')
-        .eq('role', 'user').eq('no_answer', true).eq('conversation.client_id', client.id).gte('created_at', since)
-        .order('created_at', { ascending: false }).limit(8)
+      const { data: un } = await realOnly((real) => {
+        const q = supabase.from('wa_messages')
+          .select(real ? 'content, created_at, conversation:wa_conversations!inner(client_id, is_test)' : 'content, created_at, conversation:wa_conversations!inner(client_id)')
+          .eq('role', 'user').eq('no_answer', true).eq('conversation.client_id', client.id).gte('created_at', since)
+          .order('created_at', { ascending: false }).limit(8)
+        return real ? q.eq('conversation.is_test', false) : q
+      })
       setUnanswered(un || [])
-      const count = (q) => q.then((r) => r.count ?? 0)
-      const base = () => supabase.from('wa_messages').select('id, conversation:wa_conversations!inner(client_id)', { count: 'exact', head: true })
-        .eq('role', 'user').eq('conversation.client_id', client.id).gte('created_at', since)
-      const [total, missing] = await Promise.all([count(base()), count(base().eq('no_answer', true))])
+      const count = (only) => realOnly((real) => {
+        let q = supabase.from('wa_messages').select(real ? 'id, conversation:wa_conversations!inner(client_id, is_test)' : 'id, conversation:wa_conversations!inner(client_id)', { count: 'exact', head: true })
+          .eq('role', 'user').eq('conversation.client_id', client.id).gte('created_at', since)
+        if (only) q = q.eq('no_answer', true)
+        return real ? q.eq('conversation.is_test', false) : q
+      }).then((r) => r.count ?? 0)
+      const [total, missing] = await Promise.all([count(false), count(true)])
       setAnswered({ total, missing })
     })()
   }, [client.id])
@@ -74,6 +81,12 @@ export default function Overview({ client }) {
           ? <Stat k="Lead raccolti" v={s?.leads ?? '–'} s={features.inbox ? `${s?.open_escalations ?? 0} conversazioni in attesa` : 'dal widget'} />
           : <Stat k="Domande senza risposta" v={answered ? answered.missing : '–'} s="ultimi 30 giorni: contenuti da aggiungere" />}
       </div>
+      {s?.tokens_30d !== undefined && (
+        <div className="small muted" style={{ marginTop: -6 }}>
+          Token usati negli ultimi 30 giorni: <span className="num">{Number(s.tokens_30d || 0).toLocaleString('it-IT')}</span> dai visitatori
+          {Number(s.test_tokens_30d) > 0 && <> · <span className="num">{Number(s.test_tokens_30d).toLocaleString('it-IT')}</span> per le prove (scheda Prova), conteggiati a parte</>}
+        </div>
+      )}
 
       <div className="card glow">
         <div className="row between wrap" style={{ marginBottom: 14, alignItems: 'baseline' }}>

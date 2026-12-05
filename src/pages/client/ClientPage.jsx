@@ -11,7 +11,7 @@ import ClientInbox from './ClientInbox'
 import ClientReports from './ClientReports'
 import Settings from './Settings'
 import Leads from './Leads'
-import TestQuestions from './TestQuestions'
+import TestLab from './TestLab'
 import { useFeatures } from '../../lib/features'
 import { useAuth } from '../../lib/auth'
 
@@ -111,7 +111,7 @@ export default function ClientPage() {
         <Route path="leads" element={features.leads ? <Leads client={client} /> : <Navigate to={overview} replace />} />
         <Route path="reports" element={<ClientReports client={client} reload={reload} />} />
         <Route path="settings" element={<Settings client={client} reload={reload} />} />
-        <Route path="tests" element={<TestQuestions client={client} />} />
+        <Route path="tests" element={<TestLab client={client} />} />
       </Routes>
     </div>
   )

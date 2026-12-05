@@ -76,3 +76,14 @@ export async function fetchAll(build, page = 1000) {
     if (!data || data.length < page) return { data: out, error: null }
   }
 }
+
+/**
+ * Real data only: build(real) returns the query, with `.eq('is_test', false)` (or the joined conversation's) when
+ * real = true. Test conversations of the Prova tab (migration 0023) never reach statistics or lists; before the
+ * migration the column does not exist (and nothing was stored as a test), so the query runs without the filter.
+ */
+export async function realOnly(build) {
+  const r = await build(true)
+  if (r?.error && /is_test/.test(r.error.message || '')) return build(false)
+  return r
+}

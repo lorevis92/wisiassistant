@@ -87,16 +87,18 @@ function SourceDate({ date, available }) {
 
 const linkOf = (h) => (h.url && !String(h.url).startsWith('wisi://') ? `${h.url}${h.anchor ? `#${h.anchor}` : ''}` : null)
 
-export default function RetrievalDetails({ retrieval, sources, clientTimings }) {
-  const [open, setOpen] = useState(false)
+/** alwaysOpen: no toggle, details shown at once (test chat panel) */
+export default function RetrievalDetails({ retrieval, sources, clientTimings, alwaysOpen = false }) {
+  const [openState, setOpen] = useState(false)
+  const open = alwaysOpen || openState
   const [full, setFull] = useState(null)
   if (!retrieval && !sources?.length) return null
   const hits = retrieval?.hits || (sources || []).map((s) => ({ ...s, similarity: s.score, used: true }))
   return (
     <div className="why">
-      <button type="button" className="why-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {!alwaysOpen && <button type="button" className="why-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? 'Nascondi' : 'Perché ha risposto così'}
-      </button>
+      </button>}
       {open && (
         <div className="why-body">
           {retrieval ? (

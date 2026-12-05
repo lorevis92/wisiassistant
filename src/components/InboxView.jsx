@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { supabase, callFunction } from '../lib/supabase'
+import { supabase, callFunction, realOnly } from '../lib/supabase'
 import { StatusBadge, Toast, useToast, EmptyState, Spinner } from './ui'
 import { useAuth } from '../lib/auth'
 import ChatThread from './ChatThread'
@@ -21,10 +21,13 @@ export default function InboxView({ clientId }) {
   const bottom = useRef(null)
 
   const load = async () => {
-    let q = supabase.from('wa_conversations').select('*').order('updated_at', { ascending: false }).limit(200)
-    q = showResolved ? q.in('status', ['escalated', 'human', 'resolved']) : q.in('status', ['escalated', 'human'])
-    q = q.eq('client_id', clientId)
-    const { data } = await q
+    // a fresh query each time (builders are mutable); test conversations (Prova tab) never reach the Inbox
+    const { data } = await realOnly((real) => {
+      let q = supabase.from('wa_conversations').select('*').order('updated_at', { ascending: false }).limit(200)
+      q = showResolved ? q.in('status', ['escalated', 'human', 'resolved']) : q.in('status', ['escalated', 'human'])
+      q = q.eq('client_id', clientId)
+      return real ? q.eq('is_test', false) : q
+    })
     setList(data || [])
   }
   useEffect(() => { load() }, [clientId, showResolved])

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { supabase } from '../../lib/supabase'
+import { supabase, realOnly } from '../../lib/supabase'
 import { StatusBadge, Toast, useToast, EmptyState, Spinner } from '../../components/ui'
 import { useAuth } from '../../lib/auth'
 import ChatThread from '../../components/ChatThread'
@@ -15,6 +15,7 @@ export default function Conversations({ client }) {
   const [to, setTo] = useState(todayIso())
   const [channel, setChannel] = useState('')
   const [status, setStatus] = useState('')
+  const [kind, setKind] = useState('real') // real | test (Prova tab conversations, migration 0023)
   const features = useFeatures()
   const [list, setList] = useState(null)
   const [active, setActive] = useState(null)
@@ -35,15 +36,18 @@ export default function Conversations({ client }) {
   }, [params, client.id])
 
   const load = async () => {
-    let q = supabase.from('wa_conversations').select('*').eq('client_id', client.id)
-      .gte('created_at', `${from}T00:00:00`).lte('created_at', `${to}T23:59:59`).order('created_at', { ascending: false }).limit(500)
-    if (channel) q = q.eq('channel', channel)
-    if (status) q = q.eq('status', status)
-    const { data } = await q
+    const { data } = await realOnly((real) => {
+      let q = supabase.from('wa_conversations').select('*').eq('client_id', client.id)
+        .gte('created_at', `${from}T00:00:00`).lte('created_at', `${to}T23:59:59`).order('created_at', { ascending: false }).limit(500)
+      if (channel) q = q.eq('channel', channel)
+      if (status) q = q.eq('status', status)
+      // test conversations only with the explicit "Prove" filter
+      return real ? q.eq('is_test', kind === 'test') : kind === 'test' ? q.eq('id', '00000000-0000-0000-0000-000000000000') : q
+    })
     setList(data || [])
     if (data?.length && !active) setActive(data[0].id)
   }
-  useEffect(() => { load() }, [client.id, from, to, channel, status])
+  useEffect(() => { setActive(null); load() }, [client.id, from, to, channel, status, kind])
 
   useEffect(() => {
     if (!active) return setMessages([])
@@ -81,6 +85,11 @@ export default function Conversations({ client }) {
             {features.inbox && <><option value="escalated">Escalation</option><option value="human">Umano</option></>}
           </select>
         </div>
+        <div><label className="label">Tipo</label>
+          <select className="select" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Conversazioni reali o di prova">
+            <option value="real">Visitatori</option><option value="test">Prove (scheda Prova)</option>
+          </select>
+        </div>
         <div style={{ marginLeft: 'auto' }}>
           <button className="btn primary" disabled={exporting} onClick={exportPdf}>{exporting ? 'Generazione…' : `Scarica PDF (${list?.length || 0})`}</button>
         </div>
@@ -95,7 +104,7 @@ export default function Conversations({ client }) {
             {list?.map((c) => (
               <button type="button" key={c.id} className={`list-item${active === c.id ? ' active' : ''}`} onClick={() => setActive(c.id)} aria-current={active === c.id ? 'true' : undefined}>
                 <div className="row between" style={{ gap: 8 }}>
-                  <span className="who">{(features.leads && c.lead_name) || c.visitor_label || `Visitatore ${c.id.slice(0, 6)}`}</span>
+                  <span className="who">{c.is_test && <span className="badge muted" style={{ marginRight: 6 }}>Prova</span>}{(features.leads && c.lead_name) || c.visitor_label || `Visitatore ${c.id.slice(0, 6)}`}</span>
                   <StatusBadge status={!features.inbox && ['escalated', 'human'].includes(c.status) ? 'open' : c.status} />
                 </div>
                 <div className="preview">{c.last_message || ''}</div>

@@ -20,7 +20,10 @@ import { maxBytesFor, rateKey, transcribe, voiceGate, voiceSettings, VoiceError 
  *                                                                            without a cursor returns no messages, just `cursor` (latest id)
  *  - feedback    { message_id, value }                                     → 👍/👎
  *  - end         { client_slug, conversation_id }                         → visitor ended the chat ("Termina chat"): open → resolved
- *  - test        { client_id, question }        (members with access to the client) → answer + retrieval, nothing stored
+ *  - test        { client_id, question }        (members with access to the client) → answer + retrieval; stored only as a
+ *                 test conversation (is_test, migration 0023) so its token cost is counted apart from real usage
+ *  - message + test: true  (members with access to the client, Prova tab) → same as message, stored as a test conversation;
+ *                 optional test_model (compare models without changing the client) and channel (simulated, nothing sent)
  *  - human_reply { conversation_id, content }  (members with access to the conversation's client)               → operator reply, delivered to channel
  *
  * The RAG pipeline lives in _shared/rag.ts (runMessage) and is reused by the channel webhooks.
@@ -46,7 +49,7 @@ Deno.serve(async (req) => {
   try {
     switch (body.mode) {
       case 'config': return await modeConfig(sb, body)
-      case 'message': return await modeMessage(sb, body, T)
+      case 'message': return await modeMessage(sb, body, T, req)
       case 'history': return await modeHistory(sb, body)
       case 'poll': return await modePoll(sb, body)
       case 'feedback': return await modeFeedback(sb, body)
@@ -60,6 +63,7 @@ Deno.serve(async (req) => {
         const { data: client } = await T.time('setup', sb.from('wa_clients').select('*').eq('id', body.client_id).single())
         if (!client) return err('Cliente non trovato', 404)
         const r = await answerQuestion(sb, withFeatures(client, await getFeatures(sb)), question, [], { timer: T })
+        await storeTestRun(sb, client, question, r).catch((e) => console.warn('test run not stored', e.message))
         return json({ answer: r.answer, confident: r.confident, retrieval: r.retrieval, timings: r.retrieval.timings, model: client.model })
       }
       case 'human_reply': {
@@ -220,13 +224,29 @@ async function modeHumanReply(sb: any, b: any) {
 }
 
 // ------------------------------------------------------------------ MESSAGE (RAG)
-async function modeMessage(sb: any, b: any, T: Timer) {
+async function modeMessage(sb: any, b: any, T: Timer, req: Request) {
   // errors found before answering (unknown client, paused, domain) stay plain JSON with their status code
   const client = await T.time('client', loadClient(sb, b.client_slug))
-  if (!originAllowed(client, b.channel || 'web', b.origin)) return err(`Dominio non autorizzato: ${hostOf(b.origin) || '(sconosciuto)'}`, 403)
-  if (b.audio) return await voiceMessage(sb, client, b, T)
-  if (!b.stream) return json(await runMessage(sb, client, b, { timer: T }))
-  return sse((send) => runMessage(sb, client, b, { timer: T, onEvent: send }))
+  let test: { model: string | null } | undefined
+  if (b.test) {
+    // Prova tab: only members with access to the client; nothing of it ever counts as real (rag.ts, opts.test)
+    const denied = await requireClientAccess(req, client.id)
+    if (denied) return denied
+    test = { model: typeof b.test_model === 'string' && /^(anthropic|openai|google|mistral|xai|groq)\/[\w.:-]+$/.test(b.test_model) ? b.test_model : null }
+    b.channel = ['web', 'standalone', 'telegram', 'whatsapp'].includes(b.channel) ? b.channel : 'web'
+    delete b.lead; delete b.country; delete b.country_source; delete b.external_id
+  } else if (!originAllowed(client, b.channel || 'web', b.origin)) return err(`Dominio non autorizzato: ${hostOf(b.origin) || '(sconosciuto)'}`, 403)
+  if (b.audio) return await voiceMessage(sb, client, b, T, test)
+  if (!b.stream) return json(await runMessage(sb, client, b, { timer: T, test }))
+  return sse((send) => runMessage(sb, client, b, { timer: T, onEvent: send, test }))
+}
+
+/** An automatic test question, stored as a test conversation (is_test): its tokens count as "prove", never as usage. */
+async function storeTestRun(sb: any, client: any, question: string, r: any) {
+  const { data: conv, error } = await sb.from('wa_conversations').insert({ client_id: client.id, channel: 'web', visitor_label: 'Test automatico', is_test: true, status: 'resolved' }).select('id').single()
+  if (error) throw error // migration 0023 not run yet: nothing stored (as before)
+  await sb.from('wa_messages').insert({ conversation_id: conv.id, role: 'user', content: question })
+  await sb.from('wa_messages').insert({ conversation_id: conv.id, role: 'assistant', content: r.answer, sources: r.sources, retrieval: r.retrieval, model: client.model, tokens_in: r.result?.tokens_in, tokens_out: r.result?.tokens_out })
 }
 
 /**
@@ -234,7 +254,7 @@ async function modeMessage(sb: any, b: any, T: Timer) {
  * is transcribed; then, in the stream, transcription → `transcript` event → the usual answer. The audio bytes only
  * live in this request.
  */
-async function voiceMessage(sb: any, client: any, b: any, T: Timer) {
+async function voiceMessage(sb: any, client: any, b: any, T: Timer, test?: { model: string | null }) {
   const vs = voiceSettings(client)
   if (!vs.enabled) return err('I messaggi vocali non sono attivi per questo assistente', 403)
   const data = String(b.audio?.data || '')
@@ -244,17 +264,19 @@ async function voiceMessage(sb: any, client: any, b: any, T: Timer) {
   if (claimed > vs.maxSeconds + 1 || data.length * 0.75 > maxBytesFor(vs.maxSeconds)) return err(`Messaggio vocale troppo lungo: massimo ${vs.maxSeconds} secondi`, 413)
   let bytes: Uint8Array
   try { bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0)) } catch { return err('Audio non valido') }
-  try {
-    await voiceGate(sb, client, rateKey(client, b), claimed || bytes.length / 4000)
-  } catch (e) {
-    return err((e as Error).message, (e as VoiceError).status || 429)
+  if (!test) { // visitors' limits; a test chat is only reachable by the client's members
+    try {
+      await voiceGate(sb, client, rateKey(client, b), claimed || bytes.length / 4000)
+    } catch (e) {
+      return err((e as Error).message, (e as VoiceError).status || 429)
+    }
   }
   const run = async (send?: (event: string, data: unknown) => void) => {
     const t = await T.time('transcription', transcribe(bytes, mime, claimed))
     if (t.seconds > vs.maxSeconds + 2) throw new VoiceError('too_long', `Messaggio vocale troppo lungo: massimo ${vs.maxSeconds} secondi`, 413)
     send?.('transcript', { text: t.text, seconds: t.seconds, language: t.language })
     const r = await runMessage(sb, client, { ...b, audio: undefined, content: t.text, voice: { seconds: t.seconds, language: t.language } },
-      { timer: T, onEvent: send, skipRateLimit: true })
+      { timer: T, onEvent: send, skipRateLimit: true, test })
     return { ...r, transcript: t.text, audio_seconds: t.seconds }
   }
   if (!b.stream) return json(await run())

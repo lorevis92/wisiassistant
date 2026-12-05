@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import { supabase, callFunction } from '../../lib/supabase'
+import { supabase, callFunction, realOnly } from '../../lib/supabase'
 import { daysAgo, fmtDateTime, renderMessageHtml } from '../../lib/utils'
 import { Toast, useToast, EmptyState, Spinner } from '../../components/ui'
 import RetrievalDetails from '../../components/RetrievalDetails'
 
 /**
  * Test questions of a client (wa_eval_questions, migration 0009). Each question runs the same retrieval + answer as
- * the chat (chat function, mode 'test', nothing stored as a conversation) and is checked automatically:
+ * the chat (chat function, mode 'test'; stored only as a test conversation, is_test, migration 0023) and is checked automatically:
  *  - the answer contains the expected information (terms separated by commas), if given
  *  - the answer contains a link (and the expected page, if given)
  *  - the answer is not "just a link": without links there must still be real content
@@ -70,8 +70,11 @@ export default function TestQuestions({ client }) {
 
   // starter set: the questions visitors asked most in the last 30 days
   const seed = async () => {
-    const { data } = await supabase.from('wa_messages').select('content, conversation:wa_conversations!inner(client_id)')
-      .eq('role', 'user').eq('conversation.client_id', client.id).gte('created_at', daysAgo(30)).limit(500)
+    const { data } = await realOnly((real) => {
+      const q = supabase.from('wa_messages').select(real ? 'content, conversation:wa_conversations!inner(client_id, is_test)' : 'content, conversation:wa_conversations!inner(client_id)')
+        .eq('role', 'user').eq('conversation.client_id', client.id).gte('created_at', daysAgo(30)).limit(500)
+      return real ? q.eq('conversation.is_test', false) : q
+    })
     const freq = {}
     for (const m of data || []) { const k = String(m.content || '').trim(); if (k.length > 10 && k.length < 200) freq[k] = (freq[k] || 0) + 1 }
     const top = Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([q]) => q)
@@ -111,7 +114,7 @@ export default function TestQuestions({ client }) {
           <div style={{ maxWidth: 640 }}>
             <div className="card-title" style={{ marginBottom: 6 }}>Domande di prova</div>
             <p className="secondary small" style={{ margin: 0 }}>
-              Ogni domanda passa dalla stessa ricerca e dallo stesso modello della chat, senza creare conversazioni.
+              Ogni domanda passa dalla stessa ricerca e dallo stesso modello della chat, ed è registrata solo come prova: non conta nelle statistiche, nei report e nelle conversazioni dei visitatori.
               Una risposta è promossa se contiene le informazioni attese, indica la pagina fonte e non si limita al link.
             </p>
           </div>

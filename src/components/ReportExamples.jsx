@@ -35,7 +35,8 @@ function Bubbles({ messages, max = 40 }) {
   )
 }
 
-export default function ReportExamples({ report, onChange, setToast, disabled }) {
+/** welcome: the assistant's opening message, shown as the first bubble (as in the PDF; never counted) */
+export default function ReportExamples({ report, onChange, setToast, disabled, welcome }) {
   const examples = report.content?.examples || []
   const [originals, setOriginals] = useState({}) // conversation id → original messages (to recompute after edits)
   const [picker, setPicker] = useState(null) // { replace: index | null }
@@ -89,7 +90,7 @@ export default function ReportExamples({ report, onChange, setToast, disabled })
           <label className="label" htmlFor={`ex-sum-${ex.id}`} style={{ marginTop: 8 }}>Riassunto (sopra la conversazione)</label>
           <textarea id={`ex-sum-${ex.id}`} className="textarea" style={{ minHeight: 64 }} value={ex.summary || ''} disabled={disabled} onChange={(e) => patch(i, { summary: e.target.value })} />
           <div className="grid2" style={{ gap: 12, marginTop: 8, alignItems: 'start' }}>
-            <div style={{ maxHeight: 340, overflow: 'auto', padding: 4 }}><Bubbles messages={ex.messages} /></div>
+            <div style={{ maxHeight: 340, overflow: 'auto', padding: 4 }}><Bubbles messages={welcome ? [{ role: 'assistant', text: welcome }, ...(ex.messages || [])] : ex.messages} /></div>
             <Replacements reps={ex.replacements || []} disabled={disabled} onChange={(reps) => setReplacements(i, reps)} />
           </div>
         </div>

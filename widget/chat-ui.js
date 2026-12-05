@@ -93,7 +93,7 @@ export function makeApi(url, anonKey) {
  * Resolves at `done`. An error after some text carries `partial`. A function that does not stream yet (older
  * deployment) answers with plain JSON: returned as is.
  */
-async function streamMessage(url, headers, body, { onMeta, onDelta, onTranscript, signal } = {}) {
+export async function streamMessage(url, headers, body, { onMeta, onDelta, onTranscript, signal } = {}) {
   const r = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...body, stream: true }), signal })
   if (!r.ok || !String(r.headers.get('content-type') || '').includes('text/event-stream') || !r.body) {
     const j = await r.json().catch(() => ({}))
@@ -277,6 +277,9 @@ function styles(w, mode) {
 .row.bot .bubble{background:var(--soft);color:var(--ink);border-bottom-left-radius:6px}
 .row.user .bubble{background:var(--cg);color:var(--on);border-bottom-right-radius:6px;box-shadow:0 6px 18px -10px color-mix(in srgb,var(--c) 80%,transparent)}
 .bubble a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.bubble.pick{cursor:pointer;transition:box-shadow .15s}
+.bubble.pick:hover{box-shadow:0 0 0 1px var(--line)}
+.bubble.picked{box-shadow:0 0 0 2px var(--c)}
 .row.bot .bubble a{color:var(--link)}
 .bubble strong{font-weight:600}
 .row.fresh{animation:wa-in .24s cubic-bezier(.2,.7,.2,1) both}
@@ -381,7 +384,9 @@ export function hostIsDark(doc = document) {
 // ------------------------------------------------------------------ mount
 export function mountChat(host, opts) {
   // theme: forced theme (admin preview); themeMenu: { get(), set(pref) } adds a theme choice to the menu (standalone page)
-  const { cfg, api, slug, mode = 'widget', channel = 'web', preview = 'open', theme: forcedTheme, themeMenu } = opts
+  // storageKey: where the conversation id is remembered (the admin's test chat uses its own, never the public page's)
+  // onAnswerClick(id | null): clicking an assistant answer selects it (admin test chat: shows how it was built)
+  const { cfg, api, slug, mode = 'widget', channel = 'web', preview = 'open', theme: forcedTheme, themeMenu, storageKey, onAnswerClick } = opts
   const w = normalizeWidget(cfg.widget)
   // platform functions hidden (cfg.features from the chat function, flags in wa_settings): never a lead form or a
   // handoff, whatever the client's saved settings say. The server already strips them; this keeps old configs safe.
@@ -390,7 +395,8 @@ export function mountChat(host, opts) {
   const isWidget = mode === 'widget', isPage = mode === 'page', isPreview = mode === 'preview'
   const session = isPreview ? noStore : storage('sessionStorage')
   const local = isPreview ? noStore : storage('localStorage')
-  const convKey = `wa-conv-${slug}`
+  const convKey = `wa-conv-${storageKey || slug}`
+  let picked = null // assistant answer selected with onAnswerClick
   const teaserKey = `wa-teaser-off-${slug}`
 
   ensureFont()
@@ -752,6 +758,17 @@ export function mountChat(host, opts) {
       b.className = m.live ? 'bubble live' : 'bubble'
       b.innerHTML = renderText(m.live ? safePartial(m.content) : m.content)
       m.el = b
+      if (onAnswerClick && m.role === 'assistant' && m.id && !m.live) {
+        b.classList.add('pick')
+        if (picked === m.id) b.classList.add('picked')
+        b.tabIndex = 0
+        b.setAttribute('role', 'button')
+        b.setAttribute('aria-pressed', String(picked === m.id))
+        b.setAttribute('aria-label', picked === m.id ? 'Nascondi il percorso di questa risposta' : 'Mostra il percorso di questa risposta')
+        const toggle = () => { picked = picked === m.id ? null : m.id; onAnswerClick(picked); paint() }
+        b.addEventListener('click', (e) => { if (!e.target.closest('a')) toggle() })
+        b.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('a')) { e.preventDefault(); toggle() } })
+      }
       wrap.appendChild(b)
       if (m.note) wrap.insertAdjacentHTML('beforeend', `<div class="note">${esc(m.note)}</div>`)
       if (m.role === 'assistant' && m.id && !m.live) {
@@ -880,6 +897,10 @@ export function mountChat(host, opts) {
 
   return {
     open: () => setOpen(true),
+    /** new conversation from scratch (admin test chat) */
+    restart: () => { picked = null; onAnswerClick?.(null); restart() },
+    /** clears the selected answer (the admin closed its details) */
+    unpick: () => { if (picked) { picked = null; paint() } },
     close: () => setOpen(false),
     destroy() {
       st.epoch++
