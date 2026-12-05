@@ -28,14 +28,22 @@ async function latest(clientId, statuses) {
   return data || null
 }
 
-/** Outcome of the client's last finished crawl (new, updated, unchanged, removed, errors, duration) + live progress. */
-export default function LastCrawl({ client, pagesIndexed }) {
+/**
+ * Outcome of the client's last finished crawl (new, updated, unchanged, removed, errors, duration) + live progress.
+ * `compact`: one quiet line for the foot of the Panoramica (date, pages indexed, link to the Crawling page).
+ */
+export default function LastCrawl({ client, pagesIndexed, compact = false }) {
   const [last, setLast] = useState(undefined)
   const [active, setActive] = useState(null)
+  const [ownIndexed, setOwnIndexed] = useState(null) // when the page does not pass pagesIndexed (Crawling)
 
   const load = async () => {
-    const [done, run] = await Promise.all([latest(client.id, ['done', 'error', 'review']), latest(client.id, ACTIVE)])
+    const [done, run, st] = await Promise.all([
+      latest(client.id, ['done', 'error', 'review']), latest(client.id, ACTIVE),
+      pagesIndexed === undefined ? supabase.from('wa_client_stats').select('pages_indexed').eq('client_id', client.id).maybeSingle() : null,
+    ])
     setLast(done); setActive(run)
+    if (st && !st.error) setOwnIndexed(st.data?.pages_indexed ?? null)
   }
   useEffect(() => { load() }, [client.id])
   useEffect(() => {
@@ -48,6 +56,20 @@ export default function LastCrawl({ client, pagesIndexed }) {
   }, [client.id])
 
   if (last === undefined) return null
+  if (pagesIndexed === undefined) pagesIndexed = ownIndexed
+  const indexed = pagesIndexed == null ? '' : pagesIndexed === 1 ? '1 pagina indicizzata' : `${pagesIndexed} pagine indicizzate`
+  if (compact) {
+    return (
+      <span className="last-crawl-line">
+        {active ? <>Lettura del sito in corso · </> : last ? <>Contenuti aggiornati il {fmtDateTime(last.finished_at || last.started_at || last.created_at)} · </> : <>Il sito non è ancora stato letto · </>}
+        {indexed && <>{indexed} · </>}
+        <Link to={`/clients/${client.id}/crawling`}>Pagine e storico</Link>
+      </span>
+    )
+  }
+  // pages read in the last update that are not indexed now: say why, so the two numbers add up
+  const read = last ? (last.new_count || 0) + (last.updated_count || 0) + (last.unchanged_count || 0) : 0
+  const notIndexed = pagesIndexed != null && read > pagesIndexed ? read - pagesIndexed : 0
   const items = last ? [
     ['Nuove', last.new_count],
     ['Aggiornate', last.updated_count],
@@ -89,11 +111,16 @@ export default function LastCrawl({ client, pagesIndexed }) {
               {last.resumed_count > 0 && <>Ripreso {last.resumed_count === 1 ? 'una volta' : `${last.resumed_count} volte`} dopo un riavvio del servizio di lettura, dal punto in cui era arrivato.</>}
             </div>
           )}
+          {notIndexed > 0 && (
+            <div className="small muted" style={{ marginTop: 8 }}>
+              Lette {read} pagine, indicizzate {pagesIndexed}: {notIndexed === 1 ? 'una pagina non è indicizzata perché' : `${notIndexed} pagine non sono indicizzate perché`} senza testo utile, escluse o disattivate dopo la lettura.
+            </div>
+          )}
           {last.error && <div className="small" style={{ marginTop: 8, color: last.status === 'error' ? 'var(--danger)' : 'var(--yellow)' }}>{last.error}</div>}
         </>
       )}
       <div className="row between wrap small" style={{ gap: 8, marginTop: 12 }}>
-        <span className="secondary">{pagesIndexed != null ? (pagesIndexed === 1 ? '1 pagina indicizzata in tutto' : `${pagesIndexed} pagine indicizzate in tutto`) : ''}</span>
+        <span className="secondary">{indexed ? `${indexed} in tutto` : ''}</span>
         <Link to={`/clients/${client.id}/crawling`}>Pagine e storico</Link>
       </div>
     </div>

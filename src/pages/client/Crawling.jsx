@@ -812,7 +812,7 @@ function IndexedPages({ client, setToast }) {
 
       <ConfirmModal open={!!askExclude} title="Eliminare e non reindicizzare più?" confirmLabel="Elimina ed escludi" onClose={() => setAskExclude(null)}
         onConfirm={async () => { const l = askExclude; setAskExclude(null); await excludeIds(l) }}>
-        <p style={{ margin: 0 }}>{askExclude?.length === 1 ? 'La pagina esce' : `Le ${askExclude?.length} pagine escono`} dalla base di conoscenza e non verranno più indicizzate da nessun crawling o aggiornamento automatico.
+        <p style={{ margin: 0 }}>{askExclude?.length === 1 ? 'La pagina esce' : `Le ${askExclude?.length} pagine escono`} dai contenuti dell’assistente e non verranno più indicizzate da nessun crawling o aggiornamento automatico.
           Puoi rimetterle in qualsiasi momento con “Ripristina” in “Pagine escluse”.</p>
       </ConfirmModal>
       {pages === null ? <div className="empty">Caricamento…</div> : pages.length === 0 ? (

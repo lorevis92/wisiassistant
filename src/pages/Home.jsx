@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth, ROLE_LABEL } from '../lib/auth'
 import { BRAND } from '../lib/brand'
 import { Modal } from '../components/ui'
 import { OrgMark } from '../components/Account'
 import ReceivedInvites from '../components/ReceivedInvites'
+import { ATTENTION, attentionSummary, loadAttentionItems } from '../lib/attention'
 
 
 function greeting() {
@@ -24,6 +25,15 @@ async function createOrg(name) {
   return r.data
 }
 
+/** Plain-language reason, never the database text. */
+function orgError(e) {
+  const m = `${e?.code || ''} ${e?.message || ''}`
+  if (/duplicate|unique|23505|exists|esist/i.test(m)) return 'Esiste già un’organizzazione con questo nome: scegline un altro.'
+  if (/permission|not allowed|denied|42501|forbidden|only|first/i.test(m)) return 'Non puoi creare un’altra organizzazione con questo account. Chiedi un invito a chi gestisce quella che ti serve.'
+  if (/fetch|network|failed to|timeout/i.test(m)) return 'Connessione non riuscita: controlla la rete e riprova.'
+  return 'Non sono riuscito a creare l’organizzazione. Riprova tra poco.'
+}
+
 export function NewOrgModal({ open, onClose }) {
   const { refresh, selectOrg } = useAuth()
   const [name, setName] = useState('')
@@ -40,7 +50,7 @@ export function NewOrgModal({ open, onClose }) {
       await refresh()
       onClose()
       nav('/clients')
-    } catch (x) { setErr(x.message) }
+    } catch (x) { setErr(orgError(x)) }
     setBusy(false)
   }
   return (
@@ -70,7 +80,8 @@ const STEPS = [
 /** Home after sign-in: "Le tue organizzazioni". */
 export default function Home() {
   const { profile, memberships, invites, canCreateOrg, selectOrg, legacy, session } = useAuth()
-  const [signals, setSignals] = useState(null) // { [org_id]: { clients, recrawl_review, recrawl_error, draft_reports, new_suggestions } }
+  const [counts, setCounts] = useState(null) // { [org_id]: clients } · false = not available
+  const [items, setItems] = useState(null) // what needs attention, every client (wa_attention) · false = not available
   const [creating, setCreating] = useState(false)
   const nav = useNavigate()
   const verified = !!session?.user.email_confirmed_at
@@ -79,18 +90,11 @@ export default function Home() {
     if (!memberships.length || legacy) return
     let live = true
     ;(async () => {
-      // one query for every organization (migration 0027); without it, only the clients this person can see (RLS)
-      const r = await supabase.rpc('wa_org_signals')
-      const out = {}
-      if (!r.error) {
-        for (const x of r.data || []) out[x.org_id] = x
-      } else {
-        const { data, error } = await supabase.from('wa_clients').select('org_id')
-        if (error) { if (live) setSignals(false); return }
-        for (const c of data || []) (out[c.org_id] ||= { clients: 0, partial: true }).clients++
-        out.partial = true // only the counts: never claim "nothing new" without the signals
-      }
-      if (live) setSignals(out)
+      const [cl, att] = await Promise.all([supabase.from('wa_clients').select('org_id'), loadAttentionItems()])
+      if (!live) return
+      if (cl.error) setCounts(false)
+      else { const out = {}; for (const c of cl.data || []) out[c.org_id] = (out[c.org_id] || 0) + 1; setCounts(out) }
+      setItems(att || false) // without migration 0028: only the counts, never "Niente da vedere"
     })()
     return () => { live = false }
   }, [memberships.length, legacy])
@@ -148,10 +152,9 @@ export default function Home() {
   }
 
   // ------------------------------------------------------------------ organizations
-  const todo = (x) => (x ? (x.recrawl_review || 0) + (x.recrawl_error || 0) + (x.draft_reports || 0) + (x.new_suggestions || 0) : 0)
-  const totalTodo = signals ? memberships.reduce((a, m) => a + todo(signals[m.org_id]), 0) : 0
   const hello = `${greeting()}${name ? `, ${name}` : ''}.`
-  const summary = !signals || legacy || signals.partial ? '' : totalTodo === 0 ? ' Nessuna novità da vedere.' : totalTodo === 1 ? ' C’è una cosa da vedere.' : ` Ci sono ${totalTodo} cose da vedere.`
+  const summary = items ? ` ${attentionSummary(items.length)}` : ''
+  const MAX = 5
   return (
     <div className="page home">
       <div className="page-head">
@@ -163,33 +166,48 @@ export default function Home() {
       {invitesBox}
       <div className="org-grid">
         {memberships.map((m, i) => {
-          const x = signals ? signals[m.org_id] : null
-          const n = x?.clients || 0
-          const lines = x ? [
-            x.recrawl_error > 0 && ['red', x.recrawl_error === 1 ? '1 aggiornamento automatico non riuscito' : `${x.recrawl_error} aggiornamenti automatici non riusciti`],
-            x.recrawl_review > 0 && ['yellow', x.recrawl_review === 1 ? '1 aggiornamento da verificare' : `${x.recrawl_review} aggiornamenti da verificare`],
-            x.draft_reports > 0 && ['yellow', x.draft_reports === 1 ? '1 report in bozza' : `${x.draft_reports} report in bozza`],
-            x.new_suggestions > 0 && ['yellow', x.new_suggestions === 1 ? '1 suggerimento nuovo dal cliente' : `${x.new_suggestions} suggerimenti nuovi dai clienti`],
-          ].filter(Boolean) : []
+          const n = counts ? counts[m.org_id] || 0 : 0
+          const mine = items ? items.filter((x) => x.org_id === m.org_id) : []
+          const go = () => { if (m.org_id) selectOrg(m.org_id) }
           return (
-            <button key={m.org_id || 'legacy'} type="button" className="org-card" onClick={() => open(m)} style={{ animationDelay: `${i * 40}ms` }}>
-              <span className="org-card-top">
-                <OrgMark name={m.org.name} size={40} />
-                <span className="org-card-role">{ROLE_LABEL[m.role]}</span>
-              </span>
-              <span className="org-card-name">{m.org.name}</span>
-              {!legacy && (
-                <span className="org-card-meta num">
-                  {signals === null ? 'Caricamento…' : signals === false ? 'Assistenti non disponibili' : n === 1 ? '1 assistente' : `${n} assistenti`}
+            <div key={m.org_id || 'legacy'} className={`org-card${mine.length ? ' has-items' : ''}`} style={{ animationDelay: `${i * 40}ms` }}>
+              <button type="button" className="org-card-open" onClick={() => open(m)} aria-label={`Apri ${m.org.name}, ${ROLE_LABEL[m.role]}`}>
+                <span className="org-card-top">
+                  <OrgMark name={m.org.name} size={40} />
+                  <span className="org-card-role">{ROLE_LABEL[m.role]}</span>
                 </span>
+                <span className="org-card-name">{m.org.name}</span>
+                {!legacy && (
+                  <span className="org-card-meta num">
+                    {counts === null ? 'Caricamento…' : counts === false ? 'Assistenti non disponibili' : n === 1 ? '1 assistente' : `${n} assistenti`}
+                  </span>
+                )}
+              </button>
+              {!legacy && items && (
+                <div className="org-card-signals">
+                  <span className="org-card-signals-title">{mine.length ? 'Da vedere' : 'Niente da vedere'}</span>
+                  {mine.length > 0 && (
+                    <ul>
+                      {mine.slice(0, MAX).map((x) => {
+                        const k = ATTENTION[x.kind]
+                        return (
+                          <li key={x.client_id + x.kind}>
+                            <Link to={k.to(x.client_id)} onClick={go} className={`org-signal ${k.tone}`}>
+                              <b>{x.client_name}</b>: {k.text(x.n)}{k.period ? ' (30 giorni)' : ''}
+                            </Link>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                  {mine.length > MAX && (
+                    <button type="button" className="org-signal-more" onClick={() => open(m)}>
+                      e altre {mine.length - MAX} nei clienti
+                    </button>
+                  )}
+                </div>
               )}
-              {!legacy && signals && !signals.partial && (
-                <span className="org-card-signals">
-                  {lines.length ? lines.map(([tone, text]) => <span key={text} className={`org-signal ${tone}`}>{text}</span>)
-                    : <span className="org-signal ok">Nessuna novità</span>}
-                </span>
-              )}
-            </button>
+            </div>
           )
         })}
       </div>

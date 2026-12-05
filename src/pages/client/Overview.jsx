@@ -1,17 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { supabase, realOnly } from '../../lib/supabase'
-import { Stat, EmptyState, useToast, Toast } from '../../components/ui'
+import { Stat, useToast, Toast } from '../../components/ui'
 import BarChart from '../../components/BarChart'
 import LastCrawl from '../../components/LastCrawl'
-import CrawlNews from '../../components/CrawlNews'
 import FaqCard from '../../components/FaqCard'
 import { daysAgo, fmtDate, fmtDateTime, fmtInt } from '../../lib/utils'
-import { standaloneUrl, widgetSnippet } from '../../lib/brand'
+import { widgetSnippet } from '../../lib/brand'
 import { useFeatures } from '../../lib/features'
+import { ATTENTION, ATTENTION_DAYS, attentionSummary, loadAttentionItems, questionKey } from '../../lib/attention'
 
 const DAYS = 30
-const plural = (n, one, many) => `${fmtInt(n)} ${n === 1 ? one : many}`
 
 /** "+18% sui 30 giorni precedenti" (or nothing when there is no previous period to compare with). */
 function delta(cur, prev) {
@@ -21,20 +20,28 @@ function delta(cur, prev) {
   return d === 0 ? `come nei ${DAYS} giorni precedenti` : `${d > 0 ? '+' : '−'}${Math.abs(d)}% sui ${DAYS} giorni precedenti`
 }
 
-/** Share of questions with content found: never "100%" while one is missing. */
-function foundRate(total, missing) {
-  if (!total) return '–'
-  const r = (100 * (total - missing)) / total
-  if (missing > 0 && r >= 99.5) return '≥99%'
-  return `${Math.round(r)}%`
+/**
+ * Three shares of the questions that add up to 100: with content found (and not referred), referred to the offices,
+ * without content found. Never "100%" while another share has questions, never "0%" for a share that has some.
+ */
+function shares(parts) {
+  const total = parts.reduce((a, p) => a + p.n, 0)
+  if (!total) return parts.map((p) => ({ ...p, pct: 0, label: '–' }))
+  const raw = parts.map((p) => (100 * p.n) / total)
+  const out = raw.map(Math.floor)
+  let left = 100 - out.reduce((a, x) => a + x, 0)
+  raw.map((r, i) => [r - Math.floor(r), i]).sort((x, y) => y[0] - x[0]).forEach(([, i]) => { if (left > 0) { out[i]++; left-- } })
+  return parts.map((p, i) => ({
+    ...p, pct: raw[i],
+    label: p.n === total ? '100%' : p.n > 0 && out[i] >= 100 ? '≥99%' : p.n > 0 && out[i] === 0 ? '<1%' : `${out[i]}%`,
+  }))
 }
 
 /** Same question asked several times counts once, with how many times and the latest conversation. */
 function groupQuestions(items) {
-  const key = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
   const map = new Map()
   for (const it of items) {
-    const k = key(it.text) || it.text
+    const k = questionKey(it.text) || it.text
     const g = map.get(k)
     if (g) g.count++
     else map.set(k, { ...it, count: 1 })
@@ -84,8 +91,8 @@ async function loadAttention(clientId) {
 export default function Overview({ client }) {
   const [s, setS] = useState(null)
   const [att, setAtt] = useState(null)
+  const [items, setItems] = useState(null) // "Da vedere" (wa_attention, 0028) · false = not available
   const [convDays, setConvDays] = useState(null)
-  const [todo, setTodo] = useState({ drafts: 0, suggestions: 0 })
   const [failed, setFailed] = useState(false)
   const [toast, setToast] = useToast()
   const features = useFeatures()
@@ -93,28 +100,23 @@ export default function Overview({ client }) {
   const load = async () => {
     setFailed(false)
     try {
-      const [stats, attention, cv, drafts, sugg] = await Promise.all([
+      const [stats, attention, cv, todo] = await Promise.all([
         supabase.from('wa_client_stats').select('*').eq('client_id', client.id).maybeSingle(),
         loadAttention(client.id),
         // real conversations only: the Prova tab's test conversations never count (migration 0023)
         realOnly((real) => { const q = supabase.from('wa_conversations').select('created_at').eq('client_id', client.id).gte('created_at', daysAgo(DAYS)).limit(10000); return real ? q.eq('is_test', false) : q }),
-        supabase.from('wa_reports').select('id', { count: 'exact', head: true }).eq('client_id', client.id).eq('status', 'draft'),
-        // new suggestions from the client portal (migration 0026; none when not run)
-        supabase.from('wa_portal_suggestions').select('id', { count: 'exact', head: true }).eq('client_id', client.id).eq('status', 'new'),
+        loadAttentionItems(client.id),
       ])
       if (stats.error || cv.error) throw stats.error || cv.error
       setS(stats.data || {})
       setAtt(attention)
       setConvDays((cv.data || []).map((c) => c.created_at))
-      setTodo({ drafts: drafts.error ? 0 : drafts.count || 0, suggestions: sugg.error ? 0 : sugg.count || 0 })
+      setItems(todo || false)
     } catch {
       setFailed(true)
     }
   }
   useEffect(() => { load() }, [client.id])
-
-  // never used: no real conversation ever (0027), or none in the last 30 days without it
-  const neverUsed = att ? (att.first_conversation_at === undefined ? (s?.conversations_30d ?? 0) === 0 : !att.first_conversation_at) : false
 
   // conversations per local day; a client live for less than 30 days is shown from its first conversation (min. 7 days)
   const chart = useMemo(() => {
@@ -123,21 +125,26 @@ export default function Overview({ client }) {
     const counts = {}
     for (const c of convDays) { const k = key(new Date(c)); counts[k] = (counts[k] || 0) + 1 }
     let span = DAYS
+    let live = null // days since the first conversation, when that is inside the window
     if (att?.first_conversation_at) {
-      const since = Math.floor((Date.now() - new Date(att.first_conversation_at).getTime()) / 86400000) + 1
-      span = Math.min(DAYS, Math.max(7, since))
+      live = Math.floor((Date.now() - new Date(att.first_conversation_at).getTime()) / 86400000) + 1
+      span = Math.min(DAYS, Math.max(7, live))
     }
     const out = []
     for (let i = span - 1; i >= 0; i--) {
       const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - i)
       out.push({
         key: key(d), value: counts[key(d)] || 0,
-        label: d.toLocaleDateString('it-CH', { weekday: 'short', day: 'numeric', month: 'long' }),
-        short: d.toLocaleDateString('it-CH', { day: 'numeric', month: 'short' }),
+        label: d.toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'long' }),
+        short: d.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }),
       })
     }
     const total = out.reduce((a, d) => a + d.value, 0)
-    return { data: out, span, total, avg: total / span }
+    // the caption says exactly what the axis shows
+    const caption = span === DAYS ? `Ultimi ${DAYS} giorni`
+      : live != null && live < 7 ? `Ultimi 7 giorni · prima conversazione il ${fmtDate(att.first_conversation_at)}`
+      : `Dal ${fmtDate(att.first_conversation_at)}, giorno della prima conversazione`
+    return { data: out, span, total, avg: total / span, caption }
   }, [convDays, att?.first_conversation_at])
 
   if (failed) {
@@ -152,12 +159,8 @@ export default function Overview({ client }) {
   const loading = !att || !s
   const gaps = att ? groupQuestions(att.recent_no_answer || []) : []
   const referrals = att ? groupQuestions(att.recent_referrals || []) : []
-  const items = att ? [
-    att.no_answer > 0 && { tone: 'yellow', n: att.no_answer, text: att.no_answer === 1 ? 'domanda senza contenuto trovato' : 'domande senza contenuto trovato', to: '#lacune', action: 'Vedi le domande' },
-    att.referrals > 0 && { tone: 'muted', n: att.referrals, text: att.referrals === 1 ? 'domanda rimandata agli uffici' : 'domande rimandate agli uffici', to: '#uffici', action: 'Vedi le domande' },
-    todo.drafts > 0 && { tone: 'yellow', n: todo.drafts, text: todo.drafts === 1 ? 'report in bozza da approvare' : 'report in bozza da approvare', to: `/clients/${client.id}/reports`, action: 'Apri i report' },
-    todo.suggestions > 0 && { tone: 'yellow', n: todo.suggestions, text: todo.suggestions === 1 ? 'suggerimento nuovo dal portale cliente' : 'suggerimenti nuovi dal portale cliente', to: `/clients/${client.id}/settings/portal`, action: 'Leggi' },
-  ].filter(Boolean) : []
+  const neverUsed = att ? (att.first_conversation_at === undefined ? (s?.conversations_30d ?? 0) === 0 : !att.first_conversation_at) : false
+  const tokens = [s?.tokens_30d, s?.test_tokens_30d, s?.faq_tokens_30d].some((x) => Number(x) > 0)
 
   return (
     <div className="overview">
@@ -168,91 +171,190 @@ export default function Overview({ client }) {
         </Link>
       )}
 
-      {/* what needs the agency, before any number */}
-      <section className="attention" aria-labelledby="att-title" aria-busy={loading}>
+      {/* 1 · what to do */}
+      <Attention client={client} items={items} att={att} loading={loading || items === null} setToast={setToast} />
+
+      {/* 2 · numbers */}
+      {neverUsed ? (
+        <p className="overview-note small secondary">Numeri, andamento e domande dei visitatori compaiono qui dopo le prime conversazioni.</p>
+      ) : (
+        <>
+          <div className="grid4 overview-stats">
+            <Stat k={`Conversazioni (${DAYS} giorni)`} v={loading ? '–' : fmtInt(att.conversations)} s={loading ? null : delta(att.conversations, att.conversations_prev) || `${fmtInt(s.messages_30d ?? 0)} messaggi`} />
+            <Stat k="Domande dei visitatori" v={loading ? '–' : fmtInt(att.questions)} s={loading ? null : delta(att.questions, att.questions_prev)} />
+            <Outcome att={att} loading={loading} />
+          </div>
+          {(features.inbox || features.leads) && (
+            <div className="grid4">
+              {features.inbox && <Stat k="Risolte dall’assistente" v={s?.resolution_rate != null ? `${s.resolution_rate}%` : '–'} s="senza passaggio a operatore" />}
+              {features.inbox && <Stat k="In attesa di un operatore" v={s?.open_escalations ?? '–'} s="conversazioni" />}
+              {features.leads && <Stat k="Lead raccolti" v={s?.leads ?? '–'} s="dal widget" />}
+            </div>
+          )}
+
+          <div className="card">
+            <div className="row between wrap" style={{ marginBottom: 14, alignItems: 'baseline', gap: 8 }}>
+              <h2 className="card-title" style={{ margin: 0 }}>Conversazioni al giorno</h2>
+              {chart && <span className="small muted">
+                {chart.caption}
+                {chart.total > 0 && <> · media <span className="num">{chart.avg.toLocaleString('it-IT', { maximumFractionDigits: 1 })}</span> al giorno</>}
+              </span>}
+            </div>
+            {chart === null ? <div style={{ height: 200 }} aria-hidden="true" /> : chart.total === 0 ? (
+              <p className="small secondary" style={{ margin: 0 }}>Nessuna conversazione negli ultimi {DAYS} giorni.</p>
+            ) : chart.total < 3 ? (
+              <p className="small secondary" style={{ margin: 0 }}>{chart.total === 1 ? 'Una conversazione' : `${chart.total} conversazioni`} nel periodo: troppo poche per un grafico. L’andamento compare qui quando i dati aumentano.</p>
+            ) : <BarChart data={chart.data} average={chart.avg} />}
+          </div>
+
+          {/* 3 · details: one list for the visitors' questions */}
+          <Questions client={client} gaps={gaps} referrals={referrals} att={att} loading={loading} />
+        </>
+      )}
+
+      {/* last update and consumption: one quiet line */}
+      <footer className="overview-foot small muted">
+        <LastCrawl client={client} pagesIndexed={s?.pages_indexed} compact />
+        {tokens && (
+          <span>
+            Consumi negli ultimi {DAYS} giorni: <span className="num">{fmtInt(s.tokens_30d || 0)}</span> token per le risposte
+            {Number(s.test_tokens_30d) > 0 && <>, <span className="num">{fmtInt(s.test_tokens_30d)}</span> per le prove</>}
+            {Number(s.faq_tokens_30d) > 0 && <>, <span className="num">{fmtInt(s.faq_tokens_30d)}</span> per le domande frequenti</>}
+          </span>
+        )}
+      </footer>
+    </div>
+  )
+}
+
+/** 1 · "Da vedere": the same items, in the same words, as the home (wa_attention). */
+function Attention({ client, items, att, loading, setToast }) {
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(widgetSnippet(client.slug)); setToast('Codice copiato: incollalo prima di </body> in ogni pagina del sito') } catch { setToast('Copia non riuscita: apri Impostazioni › Installazione nel sito e copialo da lì') }
+  }
+  const list = items || []
+  return (
+    <section className={`attention${list.length ? ' has-items' : ''}`} aria-labelledby="att-title" aria-busy={loading}>
+      <div className="row between wrap" style={{ gap: 8, alignItems: 'baseline' }}>
         <h2 id="att-title" className="attention-title">Da vedere</h2>
-        {loading ? <p className="attention-quiet">Controllo in corso…</p> : items.length ? (
+        {!loading && items && list.length > 1 && <span className="small muted">{attentionSummary(list.length)}</span>}
+      </div>
+      {loading ? <p className="attention-quiet">Controllo in corso…</p>
+        : items === false ? <p className="attention-quiet">L’elenco delle cose da vedere sarà disponibile dopo il prossimo aggiornamento del database.</p>
+        : list.length ? (
           <ul className="attention-list">
-            {items.map((it) => (
-              <li key={it.text}>
-                <span className={`attention-n ${it.tone}`}>{fmtInt(it.n)}</span>
-                <span className="attention-text">{it.text}{it.to.startsWith('#') ? <span className="muted"> · ultimi {DAYS} giorni</span> : null}</span>
-                {it.to.startsWith('#') ? <a className="btn sm" href={it.to}>{it.action}</a> : <Link className="btn sm" to={it.to}>{it.action}</Link>}
-              </li>
-            ))}
+            {list.map((x) => {
+              const k = ATTENTION[x.kind]
+              return (
+                <li key={x.kind}>
+                  <span className={`attention-dot ${k.tone}`} aria-hidden="true" />
+                  <span className="attention-text">{k.text(x.n)}{k.period ? <span className="muted"> · ultimi {ATTENTION_DAYS} giorni</span> : null}</span>
+                  {x.kind === 'install' ? (
+                    <span className="row wrap" style={{ gap: 6 }}>
+                      <button type="button" className="btn sm primary" onClick={copy}>Copia il codice</button>
+                      <Link className="btn sm ghost" to={k.to(client.id)}>Istruzioni</Link>
+                    </span>
+                  ) : <Link className="btn sm" to={k.to(client.id)}>{k.action}</Link>}
+                </li>
+              )
+            })}
           </ul>
         ) : (
           <p className="attention-quiet">
-            {att.questions ? `Niente da vedere: negli ultimi ${DAYS} giorni nessuna domanda è rimasta senza contenuto${att.referrals === null ? '' : ' o è stata rimandata agli uffici'}, e non ci sono report in bozza.` : `Niente da vedere: nessuna domanda dei visitatori negli ultimi ${DAYS} giorni.`}
+            {att?.questions ? `Niente da vedere: negli ultimi ${ATTENTION_DAYS} giorni nessuna domanda è rimasta senza contenuto e nessuna domanda ripetuta è stata rimandata agli uffici.` : `Niente da vedere: nessuna domanda dei visitatori negli ultimi ${ATTENTION_DAYS} giorni.`}
           </p>
         )}
-      </section>
+    </section>
+  )
+}
 
-      <CrawlNews client={client} setToast={setToast} compact />
-
-      <div className="grid4">
-        <Stat k={`Conversazioni (${DAYS} giorni)`} v={loading ? '–' : fmtInt(att.conversations)} s={loading ? null : delta(att.conversations, att.conversations_prev) || `${fmtInt(s.messages_30d ?? 0)} messaggi`} />
-        <Stat k="Domande dei visitatori" v={loading ? '–' : fmtInt(att.questions)} s={loading ? null : delta(att.questions, att.questions_prev)} />
-        {features.inbox
-          ? <Stat k="Risolte dall’assistente" v={s?.resolution_rate != null ? `${s.resolution_rate}%` : '–'} s="senza passaggio a operatore" />
-          : <Stat featured k="Con contenuto trovato" v={loading ? '–' : foundRate(att.questions, att.no_answer)} s={loading ? null : att.questions ? plural(att.no_answer, 'domanda senza contenuto', 'domande senza contenuto') : 'nessuna domanda nel periodo'} />}
-        {features.leads
-          ? <Stat k="Lead raccolti" v={s?.leads ?? '–'} s={features.inbox ? `${s?.open_escalations ?? 0} conversazioni in attesa` : 'dal widget'} />
-          : <Stat k="Rimandate agli uffici" v={loading || att.referrals === null ? '–' : fmtInt(att.referrals)} s={loading || att.referrals === null ? null : att.questions ? `${Math.round((100 * att.referrals) / att.questions)}% delle domande` : 'nessuna domanda nel periodo'} />}
-      </div>
-
-      <div className="card">
-        <div className="row between wrap" style={{ marginBottom: 14, alignItems: 'baseline', gap: 8 }}>
-          <h2 className="card-title" style={{ margin: 0 }}>Conversazioni al giorno</h2>
-          {chart && <span className="small muted">
-            {chart.span < DAYS ? `Dal primo giorno con conversazioni, ${fmtDate(att.first_conversation_at)}` : `Ultimi ${DAYS} giorni`}
-            {chart.total > 0 && <> · media <span className="num">{chart.avg.toLocaleString('it-IT', { maximumFractionDigits: 1 })}</span> al giorno</>}
-          </span>}
-        </div>
-        {chart === null ? <div style={{ height: 200 }} aria-hidden="true" /> : chart.total === 0 ? (
-          <p className="small secondary" style={{ margin: 0 }}>{neverUsed ? 'Ancora nessuna conversazione: quando i visitatori iniziano a scrivere, qui vedi l’andamento giorno per giorno.' : `Nessuna conversazione negli ultimi ${DAYS} giorni.`}</p>
-        ) : chart.total < 3 ? (
-          <p className="small secondary" style={{ margin: 0 }}>{chart.total === 1 ? 'Una conversazione' : `${chart.total} conversazioni`} nel periodo: troppo poche per un grafico. L’andamento compare qui quando i dati aumentano.</p>
-        ) : <BarChart data={chart.data} average={chart.avg} />}
-      </div>
-
-      <div className="grid2 gaps">
-        <QuestionList id="lacune" title="Domande senza contenuto trovato"
-          sub="L’assistente non ha trovato la risposta nel sito o nei documenti: sono i contenuti da aggiungere. Compaiono anche nei report."
-          groups={gaps} loading={loading} client={client}
-          empty={att && !att.questions ? `Nessuna domanda dei visitatori negli ultimi ${DAYS} giorni.` : `Nessuna domanda è rimasta senza contenuto negli ultimi ${DAYS} giorni.`}
-          footer={gaps.length > 0 && <Link className="btn sm" to={`/clients/${client.id}/knowledge`}>Aggiungi una risposta nei contenuti</Link>} />
-        <QuestionList id="uffici" title="Rimandate agli uffici"
-          sub="Risposte che invitano a contattare o raggiungere un ufficio. Se una domanda torna spesso, valuta se aggiungere le informazioni ai contenuti."
-          groups={referrals} loading={loading} client={client}
-          empty={att?.referrals === null ? 'Il conteggio sarà disponibile dopo il prossimo aggiornamento del database.' : att && !att.questions ? `Nessuna domanda dei visitatori negli ultimi ${DAYS} giorni.` : `Nessuna risposta ha rimandato agli uffici negli ultimi ${DAYS} giorni.`} />
-      </div>
-
-      <FaqCard client={client} />
-
-      <LastCrawl client={client} pagesIndexed={s?.pages_indexed} />
-
-      {neverUsed && <InstallCard client={client} setToast={setToast} />}
-
-      {s?.tokens_30d !== undefined && (
-        <p className="small muted" style={{ margin: 0 }}>
-          Consumi negli ultimi {DAYS} giorni: <span className="num">{fmtInt(s.tokens_30d || 0)}</span> token per le risposte ai visitatori
-          {Number(s.test_tokens_30d) > 0 && <>, <span className="num">{fmtInt(s.test_tokens_30d)}</span> per le prove</>}
-          {Number(s.faq_tokens_30d) > 0 && <>, <span className="num">{fmtInt(s.faq_tokens_30d)}</span> per il raggruppamento delle domande frequenti</>}.
-        </p>
+/** 2 · the three shares of the questions, in one tile. */
+function Outcome({ att, loading }) {
+  const ref = att?.referrals
+  const parts = loading ? [] : shares([
+    { key: 'found', label: 'Con contenuto trovato', n: Math.max(0, att.questions - att.no_answer - (ref || 0)) },
+    ...(ref == null ? [] : [{ key: 'ref', label: 'Rimandate agli uffici', n: ref }]),
+    { key: 'gap', label: 'Senza contenuto trovato', n: att.no_answer },
+  ].map((p) => ({ ...p, name: p.label })))
+  const total = loading ? 0 : att.questions
+  return (
+    <div className="stat key outcome">
+      <div className="k">Esito delle domande ({DAYS} giorni)</div>
+      {loading ? <div className="v">–</div> : !total ? <div className="s" style={{ marginTop: 12 }}>Nessuna domanda nel periodo.</div> : (
+        <>
+          <div className="outcome-bar" role="img" aria-label={parts.map((p) => `${p.name} ${p.label}`).join(', ')}>
+            {parts.filter((p) => p.n > 0).map((p) => <span key={p.key} className={`seg ${p.key}`} style={{ flexGrow: p.n }} />)}
+          </div>
+          <dl className="outcome-legend">
+            {parts.map((p) => (
+              <div key={p.key}>
+                <dt><span className={`sw ${p.key}`} aria-hidden="true" />{p.name}</dt>
+                <dd><span className="num pct">{p.label}</span> <span className="num muted">{fmtInt(p.n)}</span></dd>
+              </div>
+            ))}
+          </dl>
+        </>
       )}
     </div>
   )
 }
 
-/** A short list of questions (grouped when repeated), each opening its latest conversation. */
-function QuestionList({ id, title, sub, groups, loading, client, empty, footer }) {
-  const [all, setAll] = useState(false)
-  const shown = all ? groups : groups.slice(0, 6)
+const QTABS = [
+  ['frequenti', 'Più frequenti'],
+  ['lacune', 'Senza contenuto trovato'],
+  ['uffici', 'Rimandate agli uffici'],
+]
+
+/** 3 · the visitors' questions: one card, one list at a time (frequent groups, without content, referred). */
+function Questions({ client, gaps, referrals, att, loading }) {
+  const loc = useLocation()
+  const fromHash = (h) => (h === '#lacune' ? 'lacune' : h === '#uffici' ? 'uffici' : null)
+  const [tab, setTab] = useState(() => fromHash(loc.hash) || 'frequenti')
+  const box = useRef(null)
+  // "Vedi le domande" in Da vedere (or a link from the home): open that list and move there
+  useEffect(() => {
+    const t = fromHash(loc.hash)
+    if (!t) return
+    setTab(t)
+    requestAnimationFrame(() => { box.current?.scrollIntoView({ block: 'start' }); box.current?.querySelector('h2')?.focus({ preventScroll: true }) })
+  }, [loc.hash, loc.key])
+  const count = { lacune: att?.no_answer, uffici: att?.referrals }
   return (
-    <section className="card" id={id} aria-labelledby={`${id}-title`}>
-      <h2 className="card-title" id={`${id}-title`}>{title}</h2>
-      <p className="card-sub">{sub}</p>
+    <section className="card questions" id="domande" ref={box} aria-labelledby="q-title">
+      <h2 className="card-title" id="q-title" tabIndex={-1}>Domande dei visitatori</h2>
+      <div className="qtabs" role="tablist" aria-label="Elenchi di domande">
+        {QTABS.map(([id, label]) => (
+          <button key={id} type="button" role="tab" id={`qt-${id}`} aria-controls={`qp-${id}`} aria-selected={tab === id}
+            className={`chip${tab === id ? ' on' : ''}`} onClick={() => setTab(id)}>
+            {label}{count[id] != null && !loading ? <span className="num"> {fmtInt(count[id])}</span> : null}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`qp-${tab}`} aria-labelledby={`qt-${tab}`}>
+        {tab === 'frequenti' && <FaqCard client={client} embedded />}
+        {tab === 'lacune' && (
+          <QuestionList groups={gaps} loading={loading} client={client}
+            sub="L’assistente non ha trovato la risposta nel sito o nei documenti: sono i contenuti da aggiungere. Compaiono anche nei report."
+            empty={`Nessuna domanda è rimasta senza contenuto negli ultimi ${DAYS} giorni.`}
+            footer={gaps.length > 0 && <Link className="btn sm" to={`/clients/${client.id}/knowledge`}>Aggiungi una risposta nei contenuti</Link>} />
+        )}
+        {tab === 'uffici' && (
+          <QuestionList groups={referrals} loading={loading} client={client}
+            sub="Risposte che invitano a contattare o raggiungere un ufficio: spesso è la risposta giusta. Se la stessa domanda torna più volte, valuta se aggiungere le informazioni ai contenuti."
+            empty={att?.referrals === null ? 'Il conteggio sarà disponibile dopo il prossimo aggiornamento del database.' : `Nessuna risposta ha rimandato agli uffici negli ultimi ${DAYS} giorni.`} />
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** A list of questions (grouped when repeated, most repeated first), each opening its latest conversation. */
+function QuestionList({ sub, groups, loading, client, empty, footer }) {
+  const [all, setAll] = useState(false)
+  const shown = all || groups.length <= 8 ? groups : groups.slice(0, 6)
+  return (
+    <>
+      <p className="card-sub" style={{ marginTop: 10 }}>{sub}</p>
       {loading ? <p className="small muted" style={{ margin: 0 }}>Caricamento…</p> : !groups.length ? (
         <p className="small secondary" style={{ margin: 0 }}>{empty}</p>
       ) : (
@@ -268,28 +370,11 @@ function QuestionList({ id, title, sub, groups, loading, client, empty, footer }
             ))}
           </ul>
           <div className="row wrap" style={{ gap: 8, marginTop: 12 }}>
-            {groups.length > 6 && <button type="button" className="btn sm ghost" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Mostra meno' : `Mostra tutte (${groups.length})`}</button>}
+            {groups.length > 8 && <button type="button" className="btn sm ghost" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Mostra meno' : `Mostra tutte (${groups.length})`}</button>}
             {footer}
           </div>
         </>
       )}
-    </section>
-  )
-}
-
-/** Only until the assistant has its first real conversation: how to put it on the site (always in Impostazioni). */
-function InstallCard({ client, setToast }) {
-  const embed = widgetSnippet(client.slug)
-  const copy = async () => { try { await navigator.clipboard.writeText(embed); setToast('Codice copiato') } catch { setToast('Copia non riuscita: seleziona il testo e copialo') } }
-  return (
-    <section className="card" aria-labelledby="install-title">
-      <h2 className="card-title" id="install-title">L’assistente non ha ancora ricevuto domande</h2>
-      <p className="card-sub">Per metterlo sul sito, inserisci questo codice prima di <span className="mono">&lt;/body&gt;</span> in ogni pagina. Lo ritrovi sempre in Impostazioni.</p>
-      <div className="code">{embed}</div>
-      <div className="row wrap" style={{ marginTop: 12 }}>
-        <button className="btn sm" onClick={copy}>Copia il codice</button>
-        <a className="btn sm ghost" href={standaloneUrl(client.slug)} target="_blank" rel="noopener">Apri la pagina chat</a>
-      </div>
-    </section>
+    </>
   )
 }

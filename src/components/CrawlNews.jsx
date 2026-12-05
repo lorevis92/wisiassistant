@@ -69,7 +69,7 @@ export default function CrawlNews({ client, setToast, compact = false, onChange 
         </span>
       </div>
       <p className="small secondary" style={{ margin: '0 0 10px' }}>
-        Pagine nuove trovate sul sito dall’aggiornamento automatico e già aggiunte alla base di conoscenza.
+        Pagine nuove trovate sul sito dall’aggiornamento automatico e già aggiunte ai contenuti dell’assistente.
         {compact ? ' Se una non serve, puoi escluderla nella pagina Crawling.' : ' Se una non serve, escludila: viene eliminata e non sarà più indicizzata.'}
       </p>
       <ul className="news-list">

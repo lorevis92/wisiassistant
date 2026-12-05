@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase, callCrawler } from '../../lib/supabase'
 import { fmtDateTime } from '../../lib/utils'
 import { instructionConflicts } from '../../lib/instructions'
@@ -452,8 +452,11 @@ function ReportBrand({ client, brand, onChange, setToast }) {
 function InstallCard({ client, setToast }) {
   const embed = widgetSnippet(client.slug)
   const copy = async () => { try { await navigator.clipboard.writeText(embed); setToast('Codice copiato') } catch { setToast('Copia non riuscita: seleziona il testo e copialo') } }
+  const ref = useRef(null)
+  // reached from "Da vedere" (…/settings#installazione): bring the card into view
+  useEffect(() => { if (window.location.hash === '#installazione') ref.current?.scrollIntoView({ block: 'start' }) }, [])
   return (
-    <div className="card">
+    <div className="card" id="installazione" ref={ref} style={{ scrollMarginTop: 90 }}>
       <div className="card-title">Installazione nel sito</div>
       <p className="card-sub">Inserisci questo codice prima di <span className="mono">&lt;/body&gt;</span> in ogni pagina del sito. Funziona su qualsiasi sito, a meno che tu non limiti i domini in “Domini autorizzati”, più sotto.</p>
       <div className="code">{embed}</div>

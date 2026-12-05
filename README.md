@@ -245,6 +245,18 @@ che cambia, domanda sulla data).
 - **Trasparenza**: solo in *Perché ha risposto così* si vedono la data di oggi usata, se la domanda è stata considerata
   legata al tempo e la data di ogni fonte (dichiarata, con l'origine, o stimata).
 
+## "Da vedere" con un solo significato (migrazione 0028)
+
+- **Stesse voci e stesse parole** sulla home e nella Panoramica, calcolate dalla stessa funzione `wa_attention(cliente facoltativo)`. Nell'ordine: assistente non ancora sul sito (nessuna conversazione vera), aggiornamento automatico non riuscito, aggiornamento automatico da verificare, report in bozza, suggerimenti nuovi dal portale, domande senza contenuto trovato (30 giorni), pagine nuove aggiunte dall'aggiornamento automatico, domande rimandate agli uffici **solo quando la stessa domanda si ripete** (almeno 2 volte in 30 giorni; maiuscole, accenti e punteggiatura non contano, `wa_question_key`).
+- **Home:** ogni voce è un collegamento con il nome del cliente e porta direttamente al punto giusto (report, pagina Crawling, suggerimenti, elenco delle domande, installazione). Le card con qualcosa da vedere hanno il bordo luminoso.
+- **Panoramica in tre livelli:**
+  1. *cosa fare*: "Da vedere" (per un assistente mai usato la prima voce è il codice di installazione, con "Copia il codice");
+  2. *numeri*: conversazioni, domande e un riquadro unico con le tre quote delle domande (con contenuto trovato, rimandate agli uffici, senza contenuto trovato, sempre al 100% in totale); poi il grafico, con una didascalia che dice esattamente cosa mostra l'asse;
+  3. *dettagli*: una sola scheda "Domande dei visitatori" con tre elenchi (più frequenti, senza contenuto trovato, rimandate agli uffici), uno alla volta.
+  In fondo, una riga discreta: ultimo aggiornamento dei contenuti, pagine indicizzate e consumi (nascosti quando sono a zero). L'avviso dell'aggiornamento automatico non riuscito o da verificare non si ripete in cima alla Panoramica: è già in "Da vedere".
+- **Senza la migrazione 0028** la home mostra solo il numero di assistenti e la Panoramica dice che l'elenco sarà disponibile dopo l'aggiornamento del database; i numeri e gli elenchi funzionano lo stesso.
+- Date nel formato italiano (04/12/2026); "contenuti" al posto di "base di conoscenza" e "knowledge base"; pulsanti alti almeno 40 px sul telefono.
+
 ## Cose da vedere: Panoramica e home (migrazione 0027)
 
 - **Panoramica del cliente**, dall'alto:

@@ -109,7 +109,8 @@ export default function ClientPage() {
         </a>
       </div>
 
-      {['review', 'error'].includes(client.last_recrawl_status) && <RecrawlNotice client={client} />}
+      {/* on the Panoramica the same thing is the first lines of "Da vedere" */}
+      {['review', 'error'].includes(client.last_recrawl_status) && here !== `/clients/${id}` && <RecrawlNotice client={client} />}
 
       <nav className="subnav" aria-label="Sezioni del cliente" ref={subnav} data-more={more || undefined} onScroll={edges}>
         {TABS.filter(([, , flag]) => !flag || features[flag]).map(([path, label]) => (

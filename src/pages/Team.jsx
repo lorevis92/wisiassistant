@@ -454,7 +454,7 @@ function AssignModal({ member, onClose, clients, current, onSave }) {
   return (
     <Modal open={!!member} title={`Clienti di ${member?.email || ''}`} onClose={onClose}>
       <ClientChecklist clients={clients} value={ids} onChange={setIds} />
-      <div className="hint">Il collaboratore vede solo questi clienti: conversazioni, knowledge, impostazioni e report.</div>
+      <div className="hint">Il collaboratore vede solo questi clienti: conversazioni, contenuti, impostazioni e report.</div>
       <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
         <button className="btn ghost" onClick={onClose}>Annulla</button>
         <button className="btn primary" onClick={() => onSave(ids)}>Salva</button>

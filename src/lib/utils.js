@@ -1,8 +1,8 @@
-export const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('it-CH', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—')
-export const fmtDateTime = (d) => (d ? new Date(d).toLocaleString('it-CH', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
+export const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—')
+export const fmtDateTime = (d) => (d ? new Date(d).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
 /** Whole number in Italian format, always grouped: 1.284 and 12.840 alike (toLocaleString leaves 4 digits ungrouped). */
 export const fmtInt = (n) => String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
-export const fmtTime = (d) => (d ? new Date(d).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' }) : '')
+export const fmtTime = (d) => (d ? new Date(d).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '')
 
 export const slugify = (s) =>
   (s || '')

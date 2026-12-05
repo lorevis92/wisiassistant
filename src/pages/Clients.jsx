@@ -56,7 +56,7 @@ export default function Clients() {
         <div>
           {org?.name && <nav className="crumbs" aria-label="Percorso"><Link to="/">Organizzazioni</Link> <span aria-hidden="true">/</span> {org.name}</nav>}
           <h1>Clienti</h1>
-          <p className="lead" style={{ margin: '6px 0 0' }}>{isOrgAdmin ? 'Ogni cliente ha la propria knowledge base, il proprio modello AI e i propri canali.' : 'I clienti che ti sono stati assegnati.'}</p>
+          <p className="lead" style={{ margin: '6px 0 0' }}>{isOrgAdmin ? 'Ogni cliente ha i propri contenuti, il proprio modello AI e i propri canali.' : 'I clienti che ti sono stati assegnati.'}</p>
         </div>
         {isOrgAdmin && <button className="btn primary" onClick={() => setOpen(true)}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>

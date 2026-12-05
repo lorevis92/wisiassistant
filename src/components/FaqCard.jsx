@@ -17,7 +17,8 @@ const PERIODS = [
   { id: 'prev', label: 'Mese scorso', range: () => { const d = new Date(); const a = new Date(d.getFullYear(), d.getMonth() - 1, 1); const b = new Date(d.getFullYear(), d.getMonth(), 0); const f = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; return [f(a), f(b)] } },
 ]
 
-export default function FaqCard({ client }) {
+/** `embedded`: inside the Panoramica's "Domande dei visitatori" card (no card, no title of its own). */
+export default function FaqCard({ client, embedded = false }) {
   const [period, setPeriod] = useState('30')
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
@@ -32,19 +33,21 @@ export default function FaqCard({ client }) {
 
   const [all, setAll] = useState(false)
   const allGroups = (data?.groups || []).slice(0, 15)
-  const groups = all ? allGroups : allGroups.slice(0, 7)
+  const groups = all || allGroups.length <= 9 ? allGroups : allGroups.slice(0, 7)
   const cats = []
   for (const g of groups) { const c = g.category || ''; if (!cats.includes(c)) cats.push(c) }
   const max = Math.max(...allGroups.map((g) => g.count), 1)
   return (
-    <div className="card">
-      <div className="row between wrap" style={{ gap: 8, marginBottom: 6 }}>
-        <h2 className="card-title" style={{ margin: 0 }}>Domande più frequenti</h2>
+    <div className={embedded ? 'faq-embedded' : 'card'}>
+      <div className="row between wrap" style={{ gap: 8, marginBottom: 6, marginTop: embedded ? 10 : 0, alignItems: 'center' }}>
+        {embedded
+          ? <p className="card-sub" style={{ margin: 0, flex: '1 1 260px' }}>Raggruppate per significato, anche se scritte con parole diverse. Saluti, ringraziamenti e domande fuori tema non sono in elenco.</p>
+          : <h2 className="card-title" style={{ margin: 0 }}>Domande più frequenti</h2>}
         <select className="select sm" aria-label="Periodo delle domande frequenti" value={period} onChange={(e) => setPeriod(e.target.value)}>
           {PERIODS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>
       </div>
-      <p className="card-sub" style={{ marginTop: 6 }}>Domande dei visitatori raggruppate per significato, anche se scritte con parole diverse. Saluti, ringraziamenti e domande fuori tema non sono in elenco.</p>
+      {!embedded && <p className="card-sub" style={{ marginTop: 6 }}>Domande dei visitatori raggruppate per significato, anche se scritte con parole diverse. Saluti, ringraziamenti e domande fuori tema non sono in elenco.</p>}
       {error && (
         <div className="callout danger small row between wrap" role="alert" style={{ gap: 8 }}>
           <span>Non sono riuscito a raggruppare le domande. Riprova tra poco.</span>
@@ -84,7 +87,7 @@ export default function FaqCard({ client }) {
               </ol>
             </div>
           ))}
-          {allGroups.length > 7 && (
+          {allGroups.length > 9 && (
             <button type="button" className="btn sm ghost" style={{ margin: '2px 0 8px' }} aria-expanded={all} onClick={() => setAll(!all)}>
               {all ? 'Mostra meno' : `Mostra tutti i gruppi (${allGroups.length})`}
             </button>
