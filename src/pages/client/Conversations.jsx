@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { StatusBadge, Toast, useToast, EmptyState, Spinner } from '../../components/ui'
 import { useAuth } from '../../lib/auth'
@@ -20,6 +21,18 @@ export default function Conversations({ client }) {
   const [messages, setMessages] = useState([])
   const [toast, setToast] = useToast()
   const [exporting, setExporting] = useState(false)
+  // ?c=<conversation id> (from the home's frequent questions): open that conversation, widening the dates if needed
+  const [params] = useSearchParams()
+  useEffect(() => {
+    const c = params.get('c')
+    if (!c) return
+    supabase.from('wa_conversations').select('created_at').eq('id', c).eq('client_id', client.id).maybeSingle().then(({ data }) => {
+      if (!data) return
+      const d = String(data.created_at).slice(0, 10)
+      setFrom((f) => (d < f ? d : f))
+      setActive(c)
+    })
+  }, [params, client.id])
 
   const load = async () => {
     let q = supabase.from('wa_conversations').select('*').eq('client_id', client.id)

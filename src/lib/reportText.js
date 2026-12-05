@@ -29,9 +29,18 @@ export function contentToMarkdown(content) {
   if (t.numbers) out.push(`## ${SECTION_TITLES.numbers}\n\n${t.numbers}`)
   const th = content?.themes?.categories || []
   if (th.length || t.themes) out.push(`## ${SECTION_TITLES.themes}\n\n${t.themes || ''}\n\n${th.map((c) => `- **${c.name}** (${String(c.pct).replace('.', ',')}%): ${c.description}`).join('\n')}`.trim())
+  const fq = faqVisible(content?.faq)
+  if (fq.length) out.push(`## Domande più frequenti\n\n${t.faq ? `${t.faq}\n\n` : ''}${fq.map((g) => `- **${g.title}**${g.category ? ` (${g.category})` : ''}: ${content.faq.low ? `${g.count} domande` : `${g.count} domande, ${String(g.pct).replace('.', ',')}%`}`).join('\n')}`)
   if (t.quality) out.push(`## ${SECTION_TITLES.quality}\n\n${t.quality}`)
   const ex = (content?.examples || []).filter((e) => e.approved && e.summary)
   if (ex.length) out.push(`## ${SECTION_TITLES.examples}\n\n${ex.map((e) => `- ${e.theme ? `**${e.theme}**: ` : ''}${e.summary}`).join('\n')}`)
   if (t.conclusions) out.push(`## ${SECTION_TITLES.conclusions}\n\n${t.conclusions}`)
   return out.join('\n\n')
+}
+
+/** Frequent questions shown in the report (same rule as faqVisible in supabase/functions/_shared/faq.ts). */
+export function faqVisible(faq) {
+  const g = (faq?.groups || []).filter((x) => x.count > 1)
+  if (!g.length) return []
+  return faq.low ? g.slice(0, 5) : g.slice(0, 12)
 }

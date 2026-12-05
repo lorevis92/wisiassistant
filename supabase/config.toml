@@ -31,3 +31,6 @@ verify_jwt = true   # PDF dei report: membri con accesso al cliente
 
 [functions.report-examples]
 verify_jwt = true   # esempi di conversazioni dei report: membri con accesso al cliente
+
+[functions.faq]
+verify_jwt = true   # domande frequenti nella home del cliente: membri con accesso al cliente

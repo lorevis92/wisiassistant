@@ -1,7 +1,7 @@
 -- =====================================================================================================================
 -- Sardesk — SCHEMA COMPLETO per un progetto Supabase VUOTO (generato da scripts/build-schema.mjs, non modificare a mano)
 --
--- Contiene, nell'ordine, le migrazioni 0001 → 0021 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
+-- Contiene, nell'ordine, le migrazioni 0001 → 0022 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
 -- pg_net), tabelle wa_, funzioni, trigger, policy RLS, realtime, bucket di storage wa-documents (privato) e wa-avatars
 -- (pubblico) con le loro policy, impostazioni iniziali in wa_settings (iscrizione libera spenta, Inbox e Lead spenti) e
 -- il job pg_cron senza segreti wa_ratelimit_cleanup.
@@ -2431,6 +2431,38 @@ create policy wa_avatars_org_assets on storage.objects for all to authenticated
   with check (bucket_id = 'wa-avatars' and public.wa_can_write_org_asset(name));
 
 -- =====================================================================================================================
+-- >>> 0022_faq_groups.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0022: DOMANDE PIÙ FREQUENTI raggruppate per significato (report e home del cliente).
+-- Idempotente, aggiunge solo due tabelle di servizio; nessun dato esistente modificato.
+--
+--  - wa_question_vectors: embedding di ogni domanda degli utenti, calcolato una volta sola (text-embedding-3-small) e
+--    riusato per raggrupparle; si cancella da sé con il messaggio (on delete cascade)
+--  - wa_faq_cache: risultato del raggruppamento per cliente e periodo (home del cliente), valido qualche ora, così
+--    aprire la home non ricalcola nulla
+-- Entrambe usate solo dalle Edge Functions (service role): RLS attiva senza policy = nessun accesso dal browser.
+-- =====================================================================================================================
+
+create table if not exists public.wa_question_vectors (
+  message_id uuid primary key references public.wa_messages(id) on delete cascade,
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  embedding vector(1536) not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists wa_question_vectors_client on public.wa_question_vectors (client_id);
+alter table public.wa_question_vectors enable row level security;
+
+create table if not exists public.wa_faq_cache (
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  period_key text not null,            -- "2026-11-05..2026-12-04"
+  result jsonb not null,
+  created_at timestamptz not null default now(),
+  primary key (client_id, period_key)
+);
+alter table public.wa_faq_cache enable row level security;
+
+-- =====================================================================================================================
 -- >>> verifica finale
 -- =====================================================================================================================
 do $$
@@ -2445,7 +2477,7 @@ begin
   if (select count(*) from storage.buckets where id in ('wa-documents', 'wa-avatars')) < 2 then
     raise exception 'Sardesk: bucket di storage mancanti';
   end if;
-  raise notice 'Sardesk: schema completo (fino a 0021_reports_v2.sql).';
+  raise notice 'Sardesk: schema completo (fino a 0022_faq_groups.sql).';
 end $$;
 
 notify pgrst, 'reload schema';

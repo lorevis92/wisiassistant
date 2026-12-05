@@ -551,3 +551,4 @@ button.org-card-new:hover .org-new-plus { transform: rotate(90deg) scale(1.06); 
 .auto-rule .checkbox { margin-top: 3px; flex: none; }
 .auto-rule .mono { overflow-wrap: anywhere; }
 .map-progress .crawl-stats { margin-top: 12px; }
+.faq-row:hover, .faq-row:focus-visible { background: var(--surfaceAlt) !important; outline: none; }

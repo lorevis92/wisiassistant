@@ -14,10 +14,11 @@
  *     sentences pointed out, then whatever is still forbidden is removed before the administrator sees it.
  */
 import { llm } from './common.ts'
+import { faqVisible } from './faq.ts'
 
 export const LOW_DATA = { conversations: 20, days: 7 }
-export type Texts = { intro: string; numbers: string; themes: string; quality: string; conclusions: string }
-export const TEXT_KEYS: (keyof Texts)[] = ['intro', 'numbers', 'themes', 'quality', 'conclusions']
+export type Texts = { intro: string; numbers: string; themes: string; faq: string; quality: string; conclusions: string }
+export const TEXT_KEYS: (keyof Texts)[] = ['intro', 'numbers', 'themes', 'faq', 'quality', 'conclusions']
 
 const CH: Record<string, string> = { web: 'widget del sito', standalone: 'pagina dedicata', telegram: 'Telegram', whatsapp: 'WhatsApp', instagram: 'Instagram', messenger: 'Messenger', email: 'email' }
 const delta = (cur?: number | null, prev?: number | null) => (cur == null || prev == null || !prev ? null : Math.round(((cur - prev) / prev) * 1000) / 10)
@@ -109,6 +110,7 @@ export function removeSentences(md: string, bad: string[]) {
 // ------------------------------------------------------------------ generation
 type Inputs = {
   client: any; label: string; s: any; prev: any; themes: any; msgs: any[]
+  faq?: any // frequent questions (faq.ts), shown only when faqVisible() is not empty
   enabled: string[] // sections enabled for the client
   days: number
 }
@@ -129,6 +131,10 @@ function available(i: Inputs) {
     keys.push('numbers')
   }
   if (on('themes') && themes?.categories?.length) { list.push('Temi delle conversazioni (classificazione con percentuali)'); keys.push('themes') }
+  if (on('faq') && faqVisible(i.faq).length) {
+    list.push(`Domande più frequenti: gruppi di domande simili con il numero di domande${i.faq.low ? '' : ', la percentuale'} e la categoria${i.faq.groups.some((g: any) => g.flags?.unanswered || g.flags?.referral) ? ', segnalazione dei gruppi spesso senza risposta o rimandati agli uffici' : ''}${i.faq.compare && i.faq.groups.some((g: any) => g.trend) ? ', andamento rispetto al periodo precedente dove indicato' : ''}`)
+    keys.push('faq')
+  }
   const hasQuality = !!s.quality || i.msgs.some((m) => m.role === 'user' && m.no_answer)
   if (on('quality') && hasQuality) { list.push('Qualità e lacune: risposte con link a una fonte, domande senza risposta, rimandi agli uffici, pagine più citate'); keys.push('quality') }
   if (on('conclusions')) { list.push('Conclusioni e priorità'); keys.push('conclusions') }
@@ -158,6 +164,8 @@ function dataFor(i: Inputs) {
     percentuale_domande_con_risposta: prev.stats.answered_rate, variazione_conversazioni_percento: delta(s.conversations, prev.stats.conversations),
   }
   if (themes?.categories?.length) data.temi = themes.categories.map((t: any) => ({ tema: t.name, descrizione: t.description, percentuale: t.pct }))
+  const fq = faqVisible(i.faq)
+  if (fq.length) data.domande_frequenti = fq.map((g: any) => ({ domanda: g.title, categoria: g.category, numero: g.count, ...(i.faq.low ? {} : { percentuale: g.pct }), ...(g.flags?.unanswered ? { spesso_senza_risposta: true } : {}), ...(g.flags?.referral ? { spesso_rimandata_agli_uffici: true } : {}), ...(g.trend ? { andamento: g.trend === 'up' ? 'in aumento' : 'in calo' } : {}), esempio: g.examples?.[0] }))
   if (s.quality) data.qualita = {
     risposte_con_link_a_una_fonte_percento: s.quality.with_source_rate, risposte_che_rimandano_agli_uffici_percento: s.quality.referral_rate,
     pagine_piu_citate: s.quality.top_pages.map((p: any) => ({ titolo: p.title, url: p.url, citazioni: p.count })),
@@ -168,6 +176,7 @@ function dataFor(i: Inputs) {
     ...(themes?.categories || []).flatMap((t: any) => [t.name, t.description]),
     ...(s.quality?.top_pages || []).flatMap((p: any) => [p.title, p.url]),
     ...unanswered, ...negative,
+    ...fq.flatMap((g: any) => [g.title, ...(g.examples || [])]),
   ].filter(Boolean)
   return { data, examples, feedback }
 }
@@ -178,12 +187,14 @@ function prompt(i: Inputs, list: string[], keys: (keyof Texts)[], low: boolean, 
     intro: '2-3 frasi: di cosa hanno chiesto gli utenti, in modo concreto, e i numeri principali',
     numbers: '1-2 frasi sui numeri, senza interpretazioni',
     themes: '1 frase sui temi che emergono',
+    faq: '1 frase sulle domande che ricorrono, senza percentuali e senza tendenze',
     quality: '1-2 frasi solo se ci sono domande senza risposta o rimandi agli uffici concreti; altrimenti stringa vuota',
     conclusions: '1-2 frasi su cosa emerge dalle conversazioni; nessun elenco e nessuna priorità',
   } : {
     intro: '3-5 frasi: di cosa hanno chiesto gli utenti nel periodo, in modo concreto, e il quadro generale',
     numbers: '2-4 frasi di commento ai numeri' + (i.prev ? ' e al confronto con il periodo indicato' : ''),
     themes: '2-3 frasi sui temi principali e su cosa indicano',
+    faq: '1-3 frasi sulle domande più frequenti e su cosa indicano per i contenuti del sito; cita le domande segnalate come spesso senza risposta o rimandate agli uffici, se ci sono; parla di aumento o calo solo per le domande che nei DATI hanno un andamento',
     quality: 'qualità delle risposte e lacune dei contenuti: risposte con fonte, domande senza risposta, rimandi agli uffici, informazioni che gli utenti cercano e non trovano sul sito; tono costruttivo e fattuale',
     conclusions: 'una frase su cosa emerge, poi da 2 a 5 priorità come elenco puntato "- ". Ogni priorità è un’azione sui contenuti (informazione da aggiungere o chiarire sul sito, pagina o documento cercato e non trovato, link da correggere, percorso verso gli uffici poco chiaro, domanda ricorrente senza risposta) e cita tra parentesi l’esempio concreto dei DATI da cui nasce (la domanda, la pagina o il tema). Se nei DATI non c’è nulla di concreto, scrivi meno priorità o nessuna',
   }

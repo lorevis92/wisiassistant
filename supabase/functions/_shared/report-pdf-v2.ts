@@ -10,12 +10,13 @@
  */
 import { PDFDocument, PDFName, PDFString, rgb, type PDFFont, type PDFImage, type PDFPage } from 'npm:pdf-lib@1.17.1'
 import fontkit from 'npm:@pdf-lib/fontkit@1.1.1'
+import { faqVisible } from './faq.ts'
 import { CHANNEL, brandColor, fmtDay, fontBytes, hex, inline, luminance, num, parseMarkdown, type Run } from './report-pdf.ts'
 
-export const DEFAULT_SECTIONS = ['cover', 'index', 'intro', 'numbers', 'themes', 'quality', 'examples', 'conclusions']
+export const DEFAULT_SECTIONS = ['cover', 'index', 'intro', 'numbers', 'themes', 'faq', 'quality', 'examples', 'conclusions']
 export const SECTION_NAME: Record<string, string> = {
   cover: 'Copertina', index: 'Indice', intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni',
-  quality: 'Qualità e lacune', examples: 'Esempi di conversazioni', conclusions: 'Conclusioni e priorità',
+  faq: 'Domande più frequenti', quality: 'Qualità e lacune', examples: 'Esempi di conversazioni', conclusions: 'Conclusioni e priorità',
 }
 const INK = '#0B1020', TEXT = '#3A4254', MUTED = '#6B7385', LINE = '#E1E5EE', SOFT = '#F4F6FA'
 
@@ -515,6 +516,59 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
         for (const c of cats) { drawLines(wrap([{ text: `${c.name}: `, style: 'bold' }, { text: c.description, style: 'regular' }], BODY * 0.92, W - 2 * MX), MX, BODY * 0.92, BODY * 1.35); y -= 3 }
       }
       note(`Classificazione automatica delle conversazioni in temi${content.themes.sampled ? `, su un campione di ${num(content.themes.classified)} conversazioni su ${num(content.themes.total)}` : `, su ${num(content.themes.classified)} conversazioni`}. Le percentuali sono calcolate sulle conversazioni classificate.`)
+    }
+
+    if (id === 'faq' && faqVisible(content.faq).length) {
+      // frequent questions by category: title + one example, a sober bar with the share, discreet labels
+      const fq = content.faq
+      const list = faqVisible(fq).slice(0, landscape ? 8 : 12) // one page in the presentation format
+      startSection(id, SECTION_NAME.faq)
+      if (text.faq) { markdown(text.faq); y -= 4 }
+      const order: string[] = []
+      for (const g of list) { const c = g.category || ''; if (!order.includes(c)) order.push(c) }
+      const totals = Object.fromEntries(order.map((c) => [c, list.filter((g: any) => (g.category || '') === c).reduce((t: number, g: any) => t + g.count, 0)]))
+      order.sort((a, b) => totals[b] - totals[a])
+      const max = Math.max(...list.map((g: any) => g.pct || 0), 1)
+      const titleW = (W - 2 * MX) * (landscape ? 0.42 : 0.46)
+      const barX = MX + titleW + 14, barW = landscape ? (W - 2 * MX) * 0.26 : (W - 2 * MX) * 0.22
+      const tagX = barX + barW + (fq.low ? 0 : 74)
+      const S2 = 10 * S
+      for (const cat of order) {
+        ensure(46)
+        if (cat) {
+          page.drawRectangle({ x: MX, y: y - 11, width: 3, height: 11, color: accent })
+          page.drawText(clean(cat), { x: MX + 9, y: y - 10, size: 10.5 * S, font: F.bold, color: accentText })
+          y -= 20
+        }
+        for (const g of list.filter((x: any) => (x.category || '') === cat)) {
+          const tl = wrap([{ text: g.title, style: 'bold' }], S2, titleW)
+          const ex = g.examples?.[0] ? wrap([{ text: `“${g.examples[0]}”`, style: 'italic' }], 8.5 * S, titleW) : []
+          const h = tl.length * S2 * 1.35 + ex.slice(0, 2).length * 8.5 * S * 1.35 + 9
+          ensure(h)
+          const top = y
+          drawLines(tl, MX + (cat ? 9 : 0), S2, S2 * 1.35, hex(INK))
+          if (ex.length) drawLines(ex.slice(0, 2), MX + (cat ? 9 : 0), 8.5 * S, 8.5 * S * 1.35, hex(MUTED))
+          const mid = top - S2 + 1
+          if (!fq.low) {
+            page.drawRectangle({ x: barX, y: mid - 1, width: Math.max(2, (g.pct / max) * barW), height: 8, color: accent })
+            page.drawText(clean(`${String(g.pct).replace('.', ',')}% · ${num(g.count)}`), { x: barX + Math.max(2, (g.pct / max) * barW) + 6, y: mid, size: 8.5 * S, font: F.bold, color: hex(INK) })
+          } else page.drawText(clean(`${num(g.count)} domande`), { x: barX, y: mid, size: 8.5 * S, font: F.bold, color: hex(INK) })
+          const tags = [g.flags?.unanswered && 'spesso senza risposta', g.flags?.referral && 'spesso rimandata agli uffici', g.trend === 'up' && 'in aumento', g.trend === 'down' && 'in calo'].filter(Boolean) as string[]
+          let tx = tagX
+          for (const t of tags) {
+            const w = F.regular.widthOfTextAtSize(t, 7.5 * S) + 10
+            if (tx + w > W - MX) break
+            page.drawRectangle({ x: tx, y: mid - 3, width: w, height: 12, color: hex(SOFT), borderColor: hex(LINE), borderWidth: 0.5 })
+            page.drawText(t, { x: tx + 5, y: mid, size: 7.5 * S, font: F.regular, color: hex(TEXT) })
+            tx += w + 5
+          }
+          y = Math.min(y, top - h) - 2
+          page.drawLine({ start: { x: MX + (cat ? 9 : 0), y: y + 4 }, end: { x: W - MX, y: y + 4 }, thickness: 0.4, color: hex(LINE) })
+        }
+        y -= 8
+      }
+      const ex = fq.excluded || {}
+      note(`Domande dei visitatori raggruppate per significato${fq.low ? '' : `; percentuali sulle ${num(fq.considered)} domande considerate`}. Esclusi${ex.small_talk ? ` ${num(ex.small_talk)} saluti, ringraziamenti o prove` : ' saluti e ringraziamenti'}${ex.off_topic ? ` e ${num(ex.off_topic)} domande non legate al servizio` : ''}. Gli esempi sono anonimizzati.${fq.sampled ? ' Calcolo su un campione delle domande del periodo.' : ''}${fq.compare && list.some((g: any) => g.trend) ? ' “In aumento” e “in calo” indicano solo variazioni significative rispetto al periodo precedente.' : ''}`)
     }
 
     if (id === 'quality' && (st.quality || text.quality)) {

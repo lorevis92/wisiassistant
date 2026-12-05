@@ -111,6 +111,22 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
     `{ mode: 'volume' }`).
   - **Controllo automatico**: ogni frase viene controllata. Le frasi vietate fanno riscrivere i testi una volta; quelle
     che restano vengono tolte. L'amministratore vede nell'editor cosa è stato tolto e perché.
+- **Domande più frequenti** (`_shared/faq.ts`, migrazione 0022), nel report e nella home del cliente:
+  - **Raggruppamento per significato:** con gli embeddings (salvati una volta per domanda in
+    `wa_question_vectors`), poi una chiamata al modello dà a ogni gruppo un titolo breve e la categoria. Nel report
+    sono le categorie dei Temi; nella home quelle dell'ultimo report. I gruppi con lo stesso titolo si uniscono.
+  - **Esclusioni:** saluti, ringraziamenti, prove e domande fuori tema restano nei totali ma non nell'elenco.
+  - **Conteggi:** numero di domande, percentuale sulle domande considerate, 1–2 esempi anonimizzati con le regole
+    degli esempi di conversazioni, etichette "spesso senza risposta" e "spesso rimandata agli uffici" (almeno il 30%
+    delle domande del gruppo).
+  - **Confronto col periodo precedente:** "in aumento" o "in calo" solo con una differenza significativa (almeno 5
+    domande, almeno 5 punti di quota e una variazione di almeno il 50%).
+  - **Nel report:** sezione attivabile e riordinabile "Domande più frequenti", con commento modificabile. Con pochi
+    dati (meno di 20 conversazioni) mostra al massimo 5 gruppi senza percentuali; se nessun gruppo ha più di una
+    domanda la sezione non c'è.
+  - **Nella home:** funzione `faq` con filtro per periodo e risultato salvato per 6 ore (`wa_faq_cache`). Con pochi
+    dati compare la nota "dati ancora pochi". Cliccando un gruppo si vedono le conversazioni, che si aprono in
+    Conversazioni (`?c=<id>`).
 - **Esempi di conversazioni** (`_shared/report-examples.ts`, funzione `report-examples`):
   - **Proposta automatica** al momento della generazione: conversazioni complete (3–10 messaggi), con una risposta
     con fonte, feedback positivo o ringraziamento dell'utente, senza domande senza risposta, feedback negativi o

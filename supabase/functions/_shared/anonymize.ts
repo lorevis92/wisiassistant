@@ -30,7 +30,8 @@ const RULES: [string, RegExp][] = [
   ['address', /\b(?:via|viale|piazza|piazzale|corso|vicolo|largo|strada|contrada|localit[àa]|loc\.)\s+(?:[A-ZÀ-Ý][\wÀ-ÿ'’.]*|d[ei]l?l?[aoe']?|de|di|del|della|san|santa)(?:\s+(?:[A-ZÀ-Ý][\wÀ-ÿ'’.]*|d[ei]l?l?[aoe']?|de|di|del|della)){0,4},?\s*\d{1,4}\s?[A-Za-z]?\b/g],
 ]
 // names the visitor introduces: "mi chiamo Mario Rossi", "sono Anna Bianchi", "Sig.ra Verdi", "firmato Luca"
-const NAME_INTRO = /\b(?:mi chiamo|il mio nome è|il mio nome e'|sono il signor|sono la signora|sono|firmato|cordiali saluti,?|saluti,?|sig\.?(?:ra)?|signor[a]?|dott\.?(?:ssa)?|ing\.|avv\.|geom\.)\s+((?:[A-ZÀ-Ý][a-zà-ÿ'’]+)(?:\s+[A-ZÀ-Ý][a-zà-ÿ'’]+){0,2})/g
+// the introducing words in any case ("Sono", "SONO"), the name itself capitalised
+const NAME_INTRO = /\b(?:[Mm]i [Cc]hiamo|[Ii]l mio nome è|[Ii]l mio nome e'|[Ss]ono il signor|[Ss]ono la signora|[Ss]ono|SONO|[Ff]irmato|[Cc]ordiali saluti,?|[Ss]aluti,?|[Ss]ig\.?(?:ra)?|[Ss]ignor[a]?|[Dd]ott\.?(?:ssa)?|[Ii]ng\.|[Aa]vv\.|[Gg]eom\.)\s+((?:[A-ZÀ-Ý][a-zà-ÿ'’]+)(?:\s+[A-ZÀ-Ý][a-zà-ÿ'’]+){0,2})/g
 const NOT_NAMES = new Set(['Buongiorno', 'Buonasera', 'Salve', 'Ciao', 'Grazie', 'Sono', 'Vorrei', 'Volevo', 'Interessato', 'Interessata', 'Residente', 'Iscritto', 'Iscritta', 'Titolare', 'Cliente', 'Il', 'La', 'Un', 'Una', 'In', 'Di', 'Da', 'Del', 'Della', 'Qui', 'Nuovo', 'Nuova'])
 
 /** Personal data written by the visitor. `known` = names the conversation carries (visitor label, lead name). */

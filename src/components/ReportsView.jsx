@@ -309,6 +309,7 @@ const TEXTS = [
   ['intro', 'Introduzione', 'Sintesi del periodo: di cosa hanno chiesto gli utenti, in modo concreto.'],
   ['numbers', 'Numero di conversazioni: commento', 'Commento ai numeri e al confronto con il periodo precedente (i numeri nel PDF sono calcolati e non si modificano).'],
   ['themes', 'Temi: commento', 'Cosa indicano i temi principali.'],
+  ['faq', 'Domande più frequenti: commento', 'Cosa indicano le domande che ricorrono (i gruppi, i conteggi e le percentuali sono calcolati e non si modificano).'],
   ['quality', 'Qualità e lacune', 'Risposte con fonte, domande senza risposta, rimandi agli uffici, contenuti mancanti.'],
   ['conclusions', 'Conclusioni e priorità', 'Cosa emerge e cosa migliorare nel periodo successivo.'],
 ]

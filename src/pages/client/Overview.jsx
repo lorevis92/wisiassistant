@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { Stat, EmptyState, useToast, Toast } from '../../components/ui'
 import BarChart from '../../components/BarChart'
 import LastCrawl from '../../components/LastCrawl'
+import FaqCard from '../../components/FaqCard'
 import { modelLabel } from '../../lib/models'
 import { daysAgo, fmtDateTime } from '../../lib/utils'
 import { standaloneUrl, widgetSnippet } from '../../lib/brand'
@@ -13,7 +14,6 @@ const DAYS = 30
 
 export default function Overview({ client }) {
   const [s, setS] = useState(null)
-  const [top, setTop] = useState([])
   const [unanswered, setUnanswered] = useState([])
   const [convDays, setConvDays] = useState(null)
   const [answered, setAnswered] = useState(null) // { total, missing } user questions, last 30 days
@@ -27,15 +27,6 @@ export default function Overview({ client }) {
       const since = daysAgo(DAYS)
       const { data: cv } = await supabase.from('wa_conversations').select('created_at').eq('client_id', client.id).gte('created_at', since).limit(10000)
       setConvDays((cv || []).map((c) => c.created_at))
-      const { data: q } = await supabase.from('wa_messages')
-        .select('content, conversation:wa_conversations!inner(client_id)')
-        .eq('role', 'user').eq('conversation.client_id', client.id).gte('created_at', since).limit(500)
-      const freq = {}
-      for (const m of q || []) {
-        const k = (m.content || '').trim().toLowerCase().slice(0, 80)
-        if (k.length > 6) freq[k] = (freq[k] || 0) + 1
-      }
-      setTop(Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 8))
       const { data: un } = await supabase.from('wa_messages')
         .select('content, created_at, conversation:wa_conversations!inner(client_id)')
         .eq('role', 'user').eq('no_answer', true).eq('conversation.client_id', client.id).gte('created_at', since)
@@ -68,7 +59,6 @@ export default function Overview({ client }) {
   }, [convDays])
 
   const embed = widgetSnippet(client.slug)
-  const maxTop = top[0]?.[1] || 1
   const copy = async () => { try { await navigator.clipboard.writeText(embed); setToast('Snippet copiato') } catch { setToast('Copia non riuscita: seleziona il testo e copialo') } }
 
   return (
@@ -98,24 +88,7 @@ export default function Overview({ client }) {
       </div>
 
       <div className="grid2">
-        <div className="card">
-          <div className="card-title">Domande più frequenti</div>
-          {top.length === 0 ? <EmptyState icon="chat" title="Ancora nessuna domanda">Le domande ricorrenti dei visitatori compariranno qui.</EmptyState> : (
-            <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {top.map(([q, n]) => (
-                <li key={q}>
-                  <div className="row between" style={{ gap: 12, alignItems: 'baseline' }}>
-                    <span className="small" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{q}</span>
-                    <span className="small secondary num">{n}</span>
-                  </div>
-                  <div style={{ height: 4, borderRadius: 4, background: 'var(--surfaceAlt)', marginTop: 5 }}>
-                    <div style={{ height: '100%', width: `${(n / maxTop) * 100}%`, borderRadius: 4, background: 'var(--grad)', boxShadow: '0 0 10px rgba(34,230,214,.35)' }} />
-                  </div>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
+        <FaqCard client={client} />
         <div className="card">
           <div className="card-title">Domande senza risposta</div>
           <p className="card-sub">Cosa manca sul sito o nei documenti del cliente. Compare anche nei report periodici.</p>

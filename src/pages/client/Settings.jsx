@@ -308,10 +308,10 @@ export default function Settings({ client, reload }) {
   )
 }
 
-const SECTION_IDS = ['cover', 'index', 'intro', 'numbers', 'themes', 'quality', 'examples', 'conclusions']
+const SECTION_IDS = ['cover', 'index', 'intro', 'numbers', 'themes', 'faq', 'quality', 'examples', 'conclusions']
 const SECTION_LABEL = {
   cover: 'Copertina', index: 'Indice', intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni',
-  quality: 'Qualità e lacune', examples: 'Esempi di conversazioni', conclusions: 'Conclusioni e priorità',
+  faq: 'Domande più frequenti', quality: 'Qualità e lacune', examples: 'Esempi di conversazioni', conclusions: 'Conclusioni e priorità',
 }
 function sectionsForm(saved) {
   const list = (Array.isArray(saved) ? saved : []).filter((x) => SECTION_IDS.includes(x?.id)).map((x) => ({ id: x.id, enabled: x.enabled !== false }))
