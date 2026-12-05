@@ -195,7 +195,7 @@ export default function Overview({ client }) {
         <Stat k="Domande dei visitatori" v={loading ? '–' : fmtInt(att.questions)} s={loading ? null : delta(att.questions, att.questions_prev)} />
         {features.inbox
           ? <Stat k="Risolte dall’assistente" v={s?.resolution_rate != null ? `${s.resolution_rate}%` : '–'} s="senza passaggio a operatore" />
-          : <Stat k="Con contenuto trovato" v={loading ? '–' : foundRate(att.questions, att.no_answer)} s={loading ? null : att.questions ? plural(att.no_answer, 'domanda senza contenuto', 'domande senza contenuto') : 'nessuna domanda nel periodo'} />}
+          : <Stat featured k="Con contenuto trovato" v={loading ? '–' : foundRate(att.questions, att.no_answer)} s={loading ? null : att.questions ? plural(att.no_answer, 'domanda senza contenuto', 'domande senza contenuto') : 'nessuna domanda nel periodo'} />}
         {features.leads
           ? <Stat k="Lead raccolti" v={s?.leads ?? '–'} s={features.inbox ? `${s?.open_escalations ?? 0} conversazioni in attesa` : 'dal widget'} />
           : <Stat k="Rimandate agli uffici" v={loading || att.referrals === null ? '–' : fmtInt(att.referrals)} s={loading || att.referrals === null ? null : att.questions ? `${Math.round((100 * att.referrals) / att.questions)}% delle domande` : 'nessuna domanda nel periodo'} />}

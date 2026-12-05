@@ -10,10 +10,11 @@ export default function ChatThread({ messages, showTime = true, showWhy = false 
     <div className="chat">
       {messages.map((m) => (
         <div key={m.id || m.created_at + m.role} className={`msg ${m.role}`}>
+          {m.role === 'human' && <div className="msg-who">Operatore</div>}
           <div dangerouslySetInnerHTML={{ __html: renderMessageHtml(m.content) }} />
           {showTime && (
             <div className="meta">
-              {m.role === 'human' ? 'Operatore, ' : ''}{m.input_type === 'voice' ? `Vocale trascritto${m.audio_seconds ? ` (${Math.round(m.audio_seconds)} s)` : ''}, ` : ''}{fmtTime(m.created_at)}
+              {m.input_type === 'voice' ? `Vocale trascritto${m.audio_seconds ? ` (${Math.round(m.audio_seconds)} s)` : ''}, ` : ''}{fmtTime(m.created_at)}
               {m.feedback === 1 ? ', risposta utile' : m.feedback === -1 ? ', risposta non utile' : ''}
             </div>
           )}

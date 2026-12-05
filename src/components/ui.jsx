@@ -16,9 +16,10 @@ export function useToast() {
   return [msg, setMsg]
 }
 
-export function Stat({ k, v, s }) {
+/** Number tile. `featured`: the one metric that matters most on the page gets the luminous edge (DESIGN.md). */
+export function Stat({ k, v, s, featured = false }) {
   return (
-    <div className="stat">
+    <div className={featured ? 'stat key' : 'stat'}>
       <div className="k">{k}</div>
       <div className="v">{v}</div>
       {s && <div className="s">{s}</div>}

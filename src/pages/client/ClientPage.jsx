@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { standaloneUrl, BRAND } from '../../lib/brand'
-import { supabase } from '../../lib/supabase'
+import { supabase, callCrawler } from '../../lib/supabase'
 import { fmtDateTime } from '../../lib/utils'
 import { StatusBadge, Spinner, EmptyState } from '../../components/ui'
 import Overview from './Overview'
@@ -21,7 +21,7 @@ import { useAuth } from '../../lib/auth'
 const TABS = [
   ['', 'Panoramica'],
   ['crawling', 'Crawling'],
-  ['knowledge', 'Knowledge'],
+  ['knowledge', 'Contenuti'],
   ['conversations', 'Conversazioni'],
   ['inbox', 'Inbox', 'inbox'],
   ['leads', 'Lead', 'leads'],
@@ -58,6 +58,27 @@ export default function ClientPage() {
     return () => { supabase.removeChannel(ch) }
   }, [id])
 
+  // tabs off-screen on a narrow screen: fade the edge that has more, and bring the active tab into view
+  const subnav = useRef(null)
+  const [more, setMore] = useState('')
+  const edges = () => {
+    const el = subnav.current
+    if (!el) return
+    const start = el.scrollLeft > 4
+    const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 4
+    setMore(start && end ? 'both' : start ? 'start' : end ? 'end' : '')
+  }
+  useEffect(() => {
+    const el = subnav.current
+    if (!el) return
+    el.querySelector('a.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    edges()
+    if (typeof ResizeObserver !== 'function') return
+    const ro = new ResizeObserver(edges)
+    ro.observe(el)
+    return () => ro.disconnect()
+  })
+
   if (missing) {
     return (
       <div className="page">
@@ -87,26 +108,9 @@ export default function ClientPage() {
         </a>
       </div>
 
-      {client.last_recrawl_status === 'review' && (
-        <div className="callout warn row between wrap" role="status" style={{ marginBottom: 16 }}>
-          <span className="small">
-            <StatusBadge status="review" /> <b>Aggiornamento automatico da verificare</b>{client.last_recrawl_at ? ` (${fmtDateTime(client.last_recrawl_at)})` : ''}: {client.last_recrawl_error || 'troppi errori durante la lettura del sito'}
-            <span className="secondary"> · Per sicurezza nulla è stato modificato o rimosso: l’assistente continua a usare i contenuti indicizzati in precedenza. Controlla il sito, poi usa “Esegui ora” nelle impostazioni.</span>
-          </span>
-          <NavLink className="btn sm" to={`/clients/${id}/crawling`}>Vedi storico</NavLink>
-        </div>
-      )}
-      {client.last_recrawl_status === 'error' && (
-        <div className="callout danger row between wrap" style={{ marginBottom: 16 }}>
-          <span className="small">
-            <StatusBadge status="failed" /> <b>Aggiornamento automatico non riuscito</b>{client.last_recrawl_at ? ` il ${fmtDateTime(client.last_recrawl_at)}` : ''}: {client.last_recrawl_error || 'errore sconosciuto'}
-            <span className="secondary"> · L’assistente continua a usare i contenuti indicizzati in precedenza.</span>
-          </span>
-          <NavLink className="btn sm" to={`/clients/${id}/crawling`}>Vedi storico</NavLink>
-        </div>
-      )}
+      {['review', 'error'].includes(client.last_recrawl_status) && <RecrawlNotice client={client} />}
 
-      <nav className="subnav" aria-label="Sezioni del cliente">
+      <nav className="subnav" aria-label="Sezioni del cliente" ref={subnav} data-more={more || undefined} onScroll={edges}>
         {TABS.filter(([, , flag]) => !flag || features[flag]).map(([path, label]) => (
           <NavLink key={path} to={`/clients/${id}/${path}`} end={path === ''} className={({ isActive }) => (isActive ? 'active' : '')}>
             {label}
@@ -154,5 +158,36 @@ function SettingsTabs({ client, reload }) {
         <Route path="*" element={<Navigate to={base} replace />} />
       </Routes>
     </>
+  )
+}
+
+/**
+ * The last automatic update needs a look (too many errors: nothing was changed) or failed. Says what happened in one
+ * line, what it means for the assistant, and offers both ways forward: see the history, or run it again now.
+ */
+function RecrawlNotice({ client }) {
+  const [state, setState] = useState('') // '' | 'busy' | 'started' | 'failed'
+  const review = client.last_recrawl_status === 'review'
+  const runNow = async () => {
+    setState('busy')
+    try { await callCrawler('/recrawl', { client_id: client.id }); setState('started') } catch { setState('failed') }
+  }
+  return (
+    <div className={`callout ${review ? 'warn' : 'danger'} recrawl-notice`} role="status">
+      <div className="small">
+        <b>{review ? 'Aggiornamento automatico da verificare' : 'Aggiornamento automatico non riuscito'}</b>
+        {client.last_recrawl_at ? <span className="secondary"> · {fmtDateTime(client.last_recrawl_at)}</span> : null}
+        <div className="secondary" style={{ marginTop: 2 }}>
+          {review ? 'Troppi errori durante la lettura del sito, quindi non è stato cambiato nulla.' : 'Non è stato cambiato nulla.'} L’assistente continua a usare i contenuti di prima.
+          {client.last_recrawl_error ? <> Dettaglio: {client.last_recrawl_error}</> : null}
+        </div>
+        {state === 'started' && <div style={{ marginTop: 4 }}>Aggiornamento avviato: l’avanzamento è nella pagina Crawling.</div>}
+        {state === 'failed' && <div style={{ marginTop: 4 }}>Non sono riuscito ad avviarlo: il servizio di lettura non risponde. Riprova tra qualche minuto.</div>}
+      </div>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <NavLink className="btn sm" to={`/clients/${client.id}/crawling`}>Vedi cosa è successo</NavLink>
+        <button type="button" className="btn sm" onClick={runNow} disabled={state === 'busy' || state === 'started'}>{state === 'busy' ? 'Avvio…' : 'Esegui di nuovo ora'}</button>
+      </div>
+    </div>
   )
 }

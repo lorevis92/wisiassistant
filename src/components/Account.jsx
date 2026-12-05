@@ -17,7 +17,7 @@ export function OrgMark({ name, size = 44 }) {
   let h = 0
   for (const ch of String(name || '')) h = (h * 31 + ch.charCodeAt(0)) % 360
   return (
-    <span className="org-mark" style={{ width: size, height: size, fontSize: Math.round(size * 0.36), '--h': h }} aria-hidden="true">
+    <span className="org-mark" style={{ width: size, height: size, fontSize: Math.max(11, Math.round(size * 0.36)), '--h': h }} aria-hidden="true">
       {initials(name)}
     </span>
   )

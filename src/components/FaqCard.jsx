@@ -26,7 +26,7 @@ export default function FaqCard({ client }) {
     setError(null); setData(null)
     const [from, to] = PERIODS.find((p) => p.id === period).range()
     // recalculated on the server only when the period has new questions (faq function)
-    try { setData(await callFunction('faq', { client_id: client.id, from, to })) } catch (e) { setError(e.message) }
+    try { setData(await callFunction('faq', { client_id: client.id, from, to })) } catch { setError(true) }
   }
   useEffect(() => { load() }, [client.id, period])
 
@@ -40,13 +40,18 @@ export default function FaqCard({ client }) {
     <div className="card">
       <div className="row between wrap" style={{ gap: 8, marginBottom: 6 }}>
         <h2 className="card-title" style={{ margin: 0 }}>Domande più frequenti</h2>
-        <select className="select" style={{ width: 'auto', padding: '4px 28px 4px 10px', fontSize: 13 }} aria-label="Periodo" value={period} onChange={(e) => setPeriod(e.target.value)}>
+        <select className="select sm" aria-label="Periodo delle domande frequenti" value={period} onChange={(e) => setPeriod(e.target.value)}>
           {PERIODS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>
       </div>
-      <p className="card-sub">Domande dei visitatori raggruppate per significato, anche se scritte con parole diverse. Saluti, ringraziamenti e domande fuori tema non sono in elenco.</p>
-      {error && <div className="callout danger small" role="alert">Elenco non disponibile: {error}</div>}
-      {!data && !error && <div className="empty">Raggruppamento delle domande…</div>}
+      <p className="card-sub" style={{ marginTop: 6 }}>Domande dei visitatori raggruppate per significato, anche se scritte con parole diverse. Saluti, ringraziamenti e domande fuori tema non sono in elenco.</p>
+      {error && (
+        <div className="callout danger small row between wrap" role="alert" style={{ gap: 8 }}>
+          <span>Non sono riuscito a raggruppare le domande. Riprova tra poco.</span>
+          <button type="button" className="btn sm" onClick={load}>Riprova</button>
+        </div>
+      )}
+      {!data && !error && <p className="small secondary" role="status" style={{ margin: '4px 0' }}><span className="spinner" aria-hidden="true" /> Raggruppo le domande per significato: può richiedere qualche secondo.</p>}
       {data && !groups.length && <EmptyState icon="chat" title="Ancora nessuna domanda">Le domande ricorrenti dei visitatori compariranno qui.</EmptyState>}
       {data && groups.length > 0 && (
         <>

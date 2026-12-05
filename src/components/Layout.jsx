@@ -72,7 +72,7 @@ function Topbar() {
       </header>
       {session && tabs.length > 1 && (
         <nav className="mobilenav" aria-label="Sezioni">
-          {tabs.map((t) => <NavLink key={t.to} to={t.to} className={() => (isActive(t.to) ? 'active' : '')}>{t.to === '/' ? 'Tutte' : t.label}{t.count ? ` (${t.count})` : ''}</NavLink>)}
+          {tabs.map((t) => <NavLink key={t.to} to={t.to} className={() => (isActive(t.to) ? 'active' : '')}>{t.to === '/' ? 'Organizzazioni' : t.label}{t.count ? ` (${t.count})` : ''}</NavLink>)}
         </nav>
       )}
     </>
@@ -91,14 +91,17 @@ export function Footer() {
 function InvitesBanner() {
   const { invites } = useAuth()
   const loc = useLocation()
-  const [hidden, setHidden] = useState(false)
-  if (!invites.length || hidden || loc.pathname === '/invites' || loc.pathname === '/') return null
+  // "Più tardi" lasts for this browser session and for these invites: a new invite shows the banner again
+  const key = invites.map((i) => i.id).sort().join(',')
+  const [hiddenKey, setHiddenKey] = useState(() => { try { return sessionStorage.getItem('sardesk-invites-later') || '' } catch { return '' } })
+  const later = () => { try { sessionStorage.setItem('sardesk-invites-later', key) } catch { /* private mode */ } setHiddenKey(key) }
+  if (!invites.length || hiddenKey === key || loc.pathname === '/invites' || loc.pathname === '/') return null
   return (
     <div className="invite-banner" role="status">
       <span>{invites.length === 1 ? `${invites[0].org_name} ti ha invitato a entrare nel team.` : `Hai ${invites.length} inviti da altre organizzazioni.`}</span>
       <span className="row" style={{ gap: 8 }}>
         <Link className="btn sm primary" to="/">Vedi {invites.length === 1 ? 'invito' : 'inviti'}</Link>
-        <button className="btn sm ghost" aria-label="Nascondi" onClick={() => setHidden(true)}>Più tardi</button>
+        <button type="button" className="btn sm ghost" onClick={later}>Più tardi</button>
       </span>
     </div>
   )

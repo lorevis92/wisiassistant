@@ -100,7 +100,7 @@ export default function Settings({ client, reload }) {
   }
 
   const recrawlNow = async () => {
-    try { await callCrawler('/recrawl', { client_id: client.id }); setToast('Re-crawl avviato: segui l’avanzamento nella scheda Crawling') } catch (e) { setToast(e.message) }
+    try { await callCrawler('/recrawl', { client_id: client.id }); setToast('Aggiornamento avviato: segui l’avanzamento nella pagina Crawling') } catch { setToast('Non sono riuscito ad avviare l’aggiornamento: il servizio di lettura non risponde. Riprova tra qualche minuto.') }
   }
 
   // Inbox / Lead platform flags (src/lib/features.js): when off, handoff, escalation and lead capture are hidden and
