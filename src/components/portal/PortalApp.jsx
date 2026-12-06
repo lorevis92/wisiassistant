@@ -282,7 +282,7 @@ function StatTile({ k, v, prev, hint }) {
     <div className="stat">
       <div className="k">{k}</div>
       <div className="v num">{nf(v)}</div>
-      <div className="s">{hint ? <>{hint} · </> : null}<Delta cur={v} prev={prev} /></div>
+      <div className="s">{hint}{hint && v != null && prev != null ? ' · ' : ''}<Delta cur={v} prev={prev} /></div>
     </div>
   )
 }

@@ -493,7 +493,7 @@ label.chip:has(input:checked) { border-color: var(--primaryBorder); background: 
 .client-card.urgent { border-color: color-mix(in srgb, var(--yellow) 55%, var(--border)); }
 .client-card:has(.client-card-name:hover) { border-color: var(--primaryBorder); }
 .client-card.is-loading { gap: 14px; min-height: 230px; }
-.client-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.client-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
 .client-card-name { font-family: var(--font-display); font-size: 19px; font-weight: 600; letter-spacing: -0.02em; color: var(--heading); line-height: 1.2; overflow-wrap: anywhere; }
 .client-card-name:hover { color: var(--primary); }
 /* the whole card opens the client; the links inside stay on top */
@@ -501,7 +501,7 @@ label.chip:has(input:checked) { border-color: var(--primaryBorder); background: 
 .client-card-name:focus-visible { outline: none; }
 .client-card-name:focus-visible::after { box-shadow: var(--focus); }
 .client-card .att-tag { position: relative; z-index: 1; }
-.client-card-top .badge { flex: none; max-width: 60%; white-space: normal; text-align: right; }
+.client-card-top .badge { flex: none; white-space: nowrap; }
 .client-card-domain { color: var(--textSecondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: -4px; }
 .client-card-todo { flex: 1; display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--border); min-height: 64px; }
 .client-card-label, .client-card-facts dt { font-size: var(--fs-xs); font-weight: 600; color: var(--textSecondary); }
