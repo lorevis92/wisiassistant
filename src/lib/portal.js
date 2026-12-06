@@ -23,9 +23,10 @@ async function asJson(res) {
   try { j = JSON.parse(text) } catch { j = {} }
   if (res.status === 401) throw new PortalAuthError(j.error || 'Accesso richiesto')
   if (!res.ok) {
-    // the client reads plain Italian: never a status code or the name of the platform's machinery
-    if (res.status >= 500 || (res.status === 404 && !j.error)) {
-      console.warn('portal', res.status, j.error || text.slice(0, 200))
+    // the function's own messages are already plain Italian (technical failures are worded there): shown as they are.
+    // Without one (function unreachable, gateway error) a plain sentence, never a status code.
+    if (!j.error) {
+      console.warn('portal', res.status, text.slice(0, 200))
       throw new Error('Non sono riuscito a caricare i dati. Riprova tra qualche minuto.')
     }
     // login blocked after wrong attempts: the page stops the form and shows the support contact

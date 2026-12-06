@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import PortalApp from '../../components/portal/PortalApp'
+import ErrorBoundary from '../../components/ErrorBoundary'
 import { portalInfo, portalLogin, portalLogout, sessionApi, readSession, saveSession, clearSession, portalColorCss } from '../../lib/portal'
 import { renderMessageHtml } from '../../lib/utils'
 import { useTheme } from '../../lib/theme'
@@ -70,7 +71,7 @@ export default function PortalPage() {
     <div className="portal-page">
       <div className="portal-wrap">
         <div className="portal-topright">{theme}</div>
-        <PortalApp api={api.api} apiFile={api.apiFile} onLogout={logout} onAuthError={expired} />
+        <ErrorBoundary hint="Ricarica la pagina; se si ripete, scrivi al contatto per assistenza."><PortalApp api={api.api} apiFile={api.apiFile} onLogout={logout} onAuthError={expired} /></ErrorBoundary>
       </div>
     </div>
   )

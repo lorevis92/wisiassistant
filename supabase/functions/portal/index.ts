@@ -119,7 +119,11 @@ Deno.serve(async (req) => {
     }
   } catch (e) {
     console.error('portal', b?.mode, e)
-    return err((e as Error).message || 'Errore', (e as any).status || 500)
+    // messages written for the reader (with a status) pass; a technical failure is told plainly to the client and in
+    // full to Sardesk (admin modes), so the cause can be found
+    if ((e as any).status) return err((e as Error).message, (e as any).status)
+    if (String(b?.mode || '').startsWith('admin')) return err(`Salvataggio non riuscito: ${(e as Error).message || 'errore del server'}`, 500)
+    return err('Non sono riuscito a caricare i dati. Riprova tra qualche minuto.', 500)
   }
 })
 
@@ -259,7 +263,7 @@ async function adminSave(sb: any, req: Request, b: any) {
   const username = str(b.username, 60)
   if (username && !USERNAME.test(username)) return err('Nome utente non valido: da 3 a 60 caratteri tra lettere, numeri e . _ @ -')
   const password = typeof b.password === 'string' ? b.password : ''
-  if (password && (password.length < 10 || password.length > 200)) return err('La password deve avere almeno 10 caratteri.')
+  if (password.length > 200) return err('La password può avere al massimo 200 caratteri.')
   const { data: taken } = await sb.from('wa_portals').select('client_id').eq('slug', slug).neq('client_id', b.client_id).maybeSingle()
   if (taken) return err('Questo link è già usato da un altro portale: scegline un altro.')
   const { data: cur, error: readErr } = await sb.from('wa_portals').select('*').eq('client_id', b.client_id).maybeSingle()
@@ -271,10 +275,13 @@ async function adminSave(sb: any, req: Request, b: any) {
   const newPassword = !!password && password !== (cur?.password_plain || '')
   if (newPassword) { row.password_hash = await hashPassword(password); row.password_plain = password; row.password_set_at = now }
   const { error } = await sb.from('wa_portals').upsert(row, { onConflict: 'client_id' })
-  if (error && /password_plain/.test(error.message)) return err('Esegui la migrazione 0029_portal_password_visible.sql per salvare la password del portale.', 503)
+  if (error && /password_plain/.test(error.message)) return err('Password non salvata: nel database manca la migrazione 0029_portal_password_visible.sql. Eseguila e riprova.', 503)
   if (error) return err(/duplicate|unique/i.test(error.message) ? 'Questo link è già usato da un altro portale.' : error.message)
   // a new password also lifts the block after wrong attempts: the client can enter right away
-  if (newPassword) await sb.from('wa_portal_login_attempts').delete().or(`key.eq.portal:${b.client_id},key.like.ip:${b.client_id}:*`)
+  if (newPassword) {
+    await sb.from('wa_portal_login_attempts').delete().eq('key', `portal:${b.client_id}`)
+    await sb.from('wa_portal_login_attempts').delete().like('key', `ip:${b.client_id}:%`)
+  }
   // a new password or a different username logs out whoever is inside
   const changedUser = cur && (cur.username || '') !== (username || '')
   if (newPassword || changedUser) await sb.from('wa_portal_sessions').delete().eq('client_id', b.client_id)

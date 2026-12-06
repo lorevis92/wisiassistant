@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { memo } from './memo'
 
 /**
  * "Da vedere": one meaning and the same words on the home, in the Clienti table and in the client's Panoramica. The
@@ -104,10 +105,13 @@ export const attentionSummary = (count, clients) => {
  * Items for every client the user can see (clientId omitted) or for one client. Resolves to null when the list could
  * not be loaded: the caller then says so, with Riprova, and makes no claim about what needs attention.
  */
-export async function loadAttentionItems(clientId) {
-  const { data, error } = await supabase.rpc('wa_attention', clientId ? { p_client: clientId } : {})
-  if (error) return null
-  return (data || []).filter((x) => ATTENTION[x.kind])
+/** Kept 30 seconds in this tab (Home, Clienti and Panoramica ask for the same list); null when it cannot be read. */
+export function loadAttentionItems(clientId) {
+  return memo(`attention:${clientId || 'all'}`, 30_000, async () => {
+    const { data, error } = await supabase.rpc('wa_attention', clientId ? { p_client: clientId } : {})
+    if (error) return null
+    return (data || []).filter((x) => ATTENTION[x.kind])
+  })
 }
 
 /** The same question written differently only in case, accents, punctuation or spaces: same key (wa_question_key). */

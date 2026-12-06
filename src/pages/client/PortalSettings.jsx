@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { portalAdmin, previewApi } from '../../lib/portal'
 import { Modal, Toast, useToast, EmptyState, ConfirmModal } from '../../components/ui'
 import PortalApp from '../../components/portal/PortalApp'
+import ErrorBoundary from '../../components/ErrorBoundary'
 import { fmtDateTime } from '../../lib/utils'
 
 /**
@@ -19,13 +20,6 @@ const PRIVACY = [
   ['none', 'No', 'Il cliente vede numeri, domande e risposte (anonimizzate), ma non apre le conversazioni complete.'],
 ]
 const STATUS = [['new', 'Nuovo'], ['in_progress', 'Preso in carico'], ['resolved', 'Risolto']]
-
-/** 16 characters, no look-alike letters (no 0/O, 1/l/I) */
-function newPassword() {
-  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
-  const r = crypto.getRandomValues(new Uint32Array(16))
-  return Array.from(r, (x) => abc[x % abc.length]).join('').replace(/(.{4})(?!$)/g, '$1-')
-}
 
 export default function PortalSettings({ client }) {
   const [state, setState] = useState(null) // { portal, defaults } from the function
@@ -64,7 +58,7 @@ export default function PortalSettings({ client }) {
   const save = async (patch = {}) => {
     setBusy(true)
     try {
-      if (changedPassword && password.length < 10) throw new Error('La password deve avere almeno 10 caratteri.')
+      if (changedPassword && !password) throw new Error('Scrivi una password: l’accesso al portale è sempre con nome utente e password.')
       const body = { client_id: client.id, ...f, ...patch, ...(changedPassword ? { password } : {}) }
       const r = await portalAdmin('admin_save', body)
       fill(r)
@@ -93,7 +87,7 @@ export default function PortalSettings({ client }) {
   }
   if (!f) return <div className="empty">Caricamento…</div>
   const color = /^#[0-9a-f]{6}$/i.test(f.settings.color || '') ? f.settings.color : ''
-  const canEnable = !!f.username && (password.length >= 10 || (hasPassword && !changedPassword))
+  const canEnable = !!f.username && (!!password || (hasPassword && !changedPassword))
 
   return (
     <div className="col" style={{ gap: 16 }}>
@@ -148,12 +142,10 @@ export default function PortalSettings({ client }) {
             </label>
             <div className="row wrap" style={{ gap: 8 }}>
               {/* in clear on purpose: whoever manages the client reads it and passes it on (0029) */}
-              <input id="pt-pass" className="input mono" style={{ flex: '1 1 200px' }} type="text" autoComplete="off" spellCheck={false} value={password} onChange={(e) => setPassword(e.target.value.slice(0, 200))} placeholder={resetNeeded ? 'Scrivi una nuova password' : 'Almeno 10 caratteri'} />
+              <input id="pt-pass" className="input mono" style={{ flex: '1 1 200px' }} type="text" autoComplete="off" spellCheck={false} value={password} onChange={(e) => setPassword(e.target.value.slice(0, 200))} placeholder={resetNeeded ? 'Scrivi una nuova password' : 'Scrivi la password'} />
               <button type="button" className="btn sm" disabled={!password} onClick={() => copy(password, 'Password')}>Copia</button>
-              <button type="button" className="btn sm ghost" onClick={() => setPassword(newPassword())}>Genera</button>
             </div>
             <div className="hint">
-              {password && password.length < 10 ? 'Troppo corta: almeno 10 caratteri. ' : ''}
               {resetNeeded
                 ? 'La password attuale è stata salvata prima che fosse leggibile qui: funziona ancora, ma per vederla scrivine una nuova e salva.'
                 : `Sempre visibile qui, a chi gestisce questo cliente. Per cambiarla scrivi la nuova e salva.${hasPassword ? ' Salvando una password nuova, chi è dentro al portale deve accedere di nuovo.' : ''}`}
@@ -242,7 +234,7 @@ export default function PortalSettings({ client }) {
 function PreviewApp({ clientId, settings }) {
   const key = JSON.stringify(settings)
   const api = useMemo(() => previewApi(clientId, settings), [clientId, key])
-  return <PortalApp api={api.api} apiFile={api.apiFile} preview settingsKey={key} />
+  return <ErrorBoundary resetKey={key}><PortalApp api={api.api} apiFile={api.apiFile} preview settingsKey={key} /></ErrorBoundary>
 }
 
 /** "Suggerimenti dei clienti": what the client wrote from the portal, with its status. */

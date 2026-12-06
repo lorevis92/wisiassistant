@@ -4,7 +4,7 @@ import { supabase, realOnly } from '../../lib/supabase'
 import { Stat, useToast, Toast } from '../../components/ui'
 import BarChart from '../../components/BarChart'
 import LastCrawl from '../../components/LastCrawl'
-import FaqCard from '../../components/FaqCard'
+import FaqCard, { prefetchFaq } from '../../components/FaqCard'
 import { daysAgo, fmtDate, fmtDateTime, fmtInt } from '../../lib/utils'
 import { widgetSnippet } from '../../lib/brand'
 import { useFeatures } from '../../lib/features'
@@ -121,7 +121,8 @@ export default function Overview({ client }) {
       setFailed(true)
     }
   }
-  useEffect(() => { load() }, [client.id])
+  // the frequent questions take seconds on the server: asked now, in parallel, so the tab finds them ready
+  useEffect(() => { prefetchFaq(client.id); load() }, [client.id])
   useEffect(() => {
     let live = true
     setItems(null)
@@ -232,7 +233,7 @@ export default function Overview({ client }) {
 
       {/* last update and consumption: one quiet line */}
       <footer className="overview-foot small muted">
-        <LastCrawl client={client} pagesIndexed={s?.pages_indexed} compact />
+        <LastCrawl client={client} pagesIndexed={s ? s.pages_indexed ?? null : null} compact />
         {tokens && (
           <span title="I token sono le unità di testo che il modello AI legge e scrive: su questi si calcola il costo del servizio.">
             Testo elaborato dal modello AI negli ultimi {DAYS} giorni: <span className="num">{fmtInt(s.tokens_30d || 0)}</span> token per le risposte

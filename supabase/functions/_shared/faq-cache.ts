@@ -15,6 +15,17 @@ export async function cachedFaq(sb: any, clientId: string, from: string, to: str
   const { data: hit } = await sb.from('wa_faq_cache').select('result,created_at').eq('client_id', clientId).eq('period_key', key).maybeSingle()
   // v2: the result also lists the ids of the questions left out (excluded_ids); older results are recalculated once
   if (hit && print && hit.result?.fingerprint === print && hit.result?.v >= 2) return { ...hit.result, cached_at: hit.created_at, reused: true }
+  // "last 30 days" moves every day, and so does its key. Same fingerprint for the new dates (same number of
+  // questions, same latest one) = no question came in or dropped out: the saved result of the old dates is the same.
+  if (print) {
+    const { data: same } = await sb.from('wa_faq_cache').select('result,created_at').eq('client_id', clientId).eq('result->>fingerprint', print).order('created_at', { ascending: false }).limit(1)
+    const prev = same?.[0]
+    if (prev?.result?.v >= 2) {
+      const moved = { ...prev.result, from, to }
+      await sb.from('wa_faq_cache').upsert({ client_id: clientId, period_key: key, result: moved, created_at: prev.created_at }, { onConflict: 'client_id,period_key' })
+      return { ...moved, cached_at: prev.created_at, reused: true }
+    }
+  }
 
   const { data: client } = await sb.from('wa_clients').select('*').eq('id', clientId).single()
   if (!client) throw Object.assign(new Error('Cliente non trovato'), { status: 404 })

@@ -486,7 +486,28 @@ label.chip:has(input:checked) { border-color: var(--primaryBorder); background: 
 .att-tag-text { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
 .att-tag:hover { text-decoration: none; }
 .att-tag:hover .att-tag-text { text-decoration-color: currentColor; }
-.att-urgent { font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--heading); }
+.att-urgent { font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--heading); white-space: nowrap; flex: none; }
+/* Clienti: one card per client, every card the same height (rows stretch; facts at the bottom) */
+.client-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: var(--s-4); align-items: stretch; }
+.client-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); box-shadow: var(--edge), var(--shadow-1); position: relative; }
+.client-card.urgent { border-color: color-mix(in srgb, var(--yellow) 55%, var(--border)); }
+.client-card:has(.client-card-name:hover) { border-color: var(--primaryBorder); }
+.client-card.is-loading { gap: 14px; min-height: 230px; }
+.client-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.client-card-name { font-family: var(--font-display); font-size: 19px; font-weight: 600; letter-spacing: -0.02em; color: var(--heading); line-height: 1.2; overflow-wrap: anywhere; }
+.client-card-name:hover { color: var(--primary); }
+/* the whole card opens the client; the links inside stay on top */
+.client-card-name::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.client-card-name:focus-visible { outline: none; }
+.client-card-name:focus-visible::after { box-shadow: var(--focus); }
+.client-card .att-tag { position: relative; z-index: 1; }
+.client-card-top .badge { flex: none; max-width: 60%; white-space: normal; text-align: right; }
+.client-card-domain { color: var(--textSecondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: -4px; }
+.client-card-todo { flex: 1; display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--border); min-height: 64px; }
+.client-card-label, .client-card-facts dt { font-size: var(--fs-xs); font-weight: 600; color: var(--textSecondary); }
+.client-card-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px 14px; margin: 0; padding-top: 10px; border-top: 1px solid var(--border); }
+.client-card-facts > div { min-width: 0; }
+.client-card-facts dd { margin: 2px 0 0; font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
 .att-tag::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--textMuted); opacity: .7; transform: translateY(-1px); }
 .att-tag.yellow, .att-tag.red { font-weight: 500; }
 .att-tag.yellow::before { background: var(--yellow); opacity: 1; box-shadow: 0 0 8px var(--yellow); }

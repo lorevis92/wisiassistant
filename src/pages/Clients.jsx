@@ -21,12 +21,14 @@ export default function Clients() {
   // the database returns only the clients this user can access (RLS); here we narrow to the organization in use
   const { org, isOrgAdmin, legacy } = useAuth()
 
+  // clients, their figures and "Da vedere" in parallel (they were one after the other); only the columns shown
   const load = async () => {
-    let q = supabase.from('wa_clients').select('*').order('created_at', { ascending: false })
+    let q = supabase.from('wa_clients').select('id,name,domain,status,model,channels,created_at').order('created_at', { ascending: false })
     if (!legacy && org?.id) q = q.eq('org_id', org.id)
-    const { data } = await q
+    const [{ data }, { data: s }, att] = await Promise.all([
+      q, supabase.from('wa_client_stats').select('client_id,conversations_30d,open_escalations,pages_indexed'), loadAttentionItems(),
+    ])
     setClients(data || [])
-    const [{ data: s }, att] = await Promise.all([supabase.from('wa_client_stats').select('*'), loadAttentionItems()])
     const m = {}
     for (const r of s || []) m[r.client_id] = r
     setStats(m)
@@ -74,55 +76,56 @@ export default function Clients() {
       </div>
 
       <div className="grid4" style={{ marginBottom: 24 }}>
-        <Stat k="Clienti" v={total} s={todo ? (withTodo ? `${withTodo} con qualcosa da vedere` : 'niente da vedere') : null} />
-        <Stat k="Assistenti pronti" v={ready} />
-        <Stat k="Conversazioni (30 giorni)" v={convs} />
-        {features.inbox ? <Stat k="Escalation aperte" v={openEsc} /> : <Stat k="Pagine indicizzate" v={pages} />}
+        {/* "–" while loading: never a 0 that is not true */}
+        <Stat k="Clienti" v={clients ? total : '–'} s={todo ? (withTodo ? `${withTodo} con qualcosa da vedere` : 'niente da vedere') : null} />
+        <Stat k="Assistenti pronti" v={clients ? ready : '–'} />
+        <Stat k="Conversazioni (30 giorni)" v={clients ? convs : '–'} />
+        {features.inbox ? <Stat k="Escalation aperte" v={clients ? openEsc : '–'} /> : <Stat k="Pagine indicizzate" v={clients ? pages : '–'} />}
       </div>
 
-      <div className="card flush">
-        {clients?.length === 0 ? (
-          isOrgAdmin ? (
+      {clients?.length === 0 ? (
+        <div className="card">
+          {isOrgAdmin ? (
             <EmptyState icon="people" title="Ancora nessun cliente" action={<button className="btn primary" onClick={() => setOpen(true)}>Crea il primo cliente</button>}>
               Crea un cliente, mappa il suo sito e in pochi minuti l’assistente è pronto da incollare nel sito.
             </EmptyState>
           ) : (
             <EmptyState icon="people" title="Nessun cliente assegnato">Quando un amministratore ti assegna un cliente, lo trovi qui.</EmptyState>
-          )
-        ) : (
-        <div className="table-scroll">
-        <table className="table stack stack-wide">
-          <thead>
-            <tr>
-              <th>Cliente</th><th>Da vedere</th><th>Dominio</th><th>Stato</th><th>Pagine</th><th>Modello</th><th>Conversazioni (30 giorni)</th><th>Canali</th><th>Creato</th>
-            </tr>
-          </thead>
-          <tbody>
-            {clients === null && <tr><td colSpan={9} className="empty">Caricamento…</td></tr>}
-            {rows?.map((c) => {
-              const s = stats[c.id] || {}
-              return (
-                <tr key={c.id}>
-                  <td className="cell-main"><Link to={`/clients/${c.id}`} style={{ color: 'var(--text)', fontWeight: 600 }}>{c.name}</Link></td>
-                  <td data-label="Da vedere" className="cell-todo">
-                    {todo === null ? <span className="skeleton-line" aria-label="Controllo in corso" /> : todo === false ? <span className="small muted">non disponibile</span>
-                      : todo[c.id] ? <AttentionTags items={todo[c.id]} /> : <span className="small muted">niente</span>}
-                  </td>
-                  <td className="mono" data-label="Dominio"><span className="truncate" style={{ maxWidth: 220 }}>{c.domain?.replace(/^https?:\/\//, '')}</span></td>
-                  <td data-label="Stato"><StatusBadge status={c.status === 'ready' && todo && todo[c.id]?.some((x) => x.kind === 'install') ? 'unused' : c.status} /></td>
-                  <td className="mono" data-label="Pagine">{s.pages_indexed || 0}</td>
-                  <td data-label="Modello">{modelLabel(c.model)}</td>
-                  <td className="mono" data-label="Conversazioni (30 giorni)">{s.conversations_30d || 0}</td>
-                  <td data-label="Canali"><span className="row" style={{ gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>{(c.channels || ['web']).map((ch) => <span key={ch} className="badge">{ch}</span>)}</span></td>
-                  <td className="mono nowrap" data-label="Creato">{fmtDate(c.created_at)}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+          )}
         </div>
-        )}
-      </div>
+      ) : (
+        /* one card per client, all the same height: name and state, what to see, then the same five facts in the same
+           place; reads the same on a phone (the 9-column table scrolled sideways) */
+        <ul className="client-grid" aria-label="Clienti" aria-busy={clients === null}>
+          {clients === null && [0, 1, 2].map((i) => <li key={i} className="client-card is-loading" aria-hidden="true"><span className="skeleton-line" /><span className="skeleton-line" /><span className="skeleton-line" /></li>)}
+          {rows?.map((c) => {
+            const s = stats[c.id] || {}
+            const items = todo && todo[c.id]
+            const urgent = items && items.some((x) => ATTENTION[x.kind].urgent)
+            return (
+              <li key={c.id} className={`client-card ${urgent ? 'urgent' : ''}`}>
+                <div className="client-card-top">
+                  <Link to={`/clients/${c.id}`} className="client-card-name">{c.name}</Link>
+                  <StatusBadge status={c.status === 'ready' && items?.some((x) => x.kind === 'install') ? 'unused' : c.status} />
+                </div>
+                {c.domain && <div className="client-card-domain mono small" title={c.domain}>{c.domain.replace(/^https?:\/\//, '').replace(/\/$/, '')}</div>}
+                <div className="client-card-todo">
+                  <span className="client-card-label">Da vedere</span>
+                  {todo === null ? <span className="skeleton-line" aria-label="Controllo in corso" /> : todo === false ? <span className="small muted">non disponibile</span>
+                    : items ? <AttentionTags items={items} /> : <span className="small muted">niente</span>}
+                </div>
+                <dl className="client-card-facts">
+                  <div><dt>Conversazioni</dt><dd className="num">{s.conversations_30d || 0}<span className="muted"> in 30 giorni</span></dd></div>
+                  <div><dt>Pagine</dt><dd className="num">{s.pages_indexed || 0}</dd></div>
+                  <div><dt>Modello</dt><dd>{modelLabel(c.model)}</dd></div>
+                  <div><dt>Canali</dt><dd>{(c.channels || ['web']).join(', ')}</dd></div>
+                  <div><dt>Creato</dt><dd className="num">{fmtDate(c.created_at)}</dd></div>
+                </dl>
+              </li>
+            )
+          })}
+        </ul>
+      )}
 
       <Modal open={open} title="Nuovo cliente" onClose={() => setOpen(false)}>
         <form onSubmit={create}>

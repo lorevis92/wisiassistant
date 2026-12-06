@@ -31,7 +31,8 @@ async function loadMemberships(userId) {
 async function loadCanCreate(memberCount) {
   const { data, error } = await supabase.rpc('wa_can_create_org')
   if (!error) return data === true
-  // migration 0012 not run yet: the sign-up rule (open sign-up, first organization only)
+  // migration 0012 not run yet: the sign-up rule (open sign-up, first organization only); null = count not known yet
+  if (memberCount === null) return null
   if (memberCount > 0) return false
   const { data: s } = await supabase.from('wa_settings').select('value').eq('key', 'public_signup').maybeSingle()
   return s?.value === true
@@ -82,9 +83,14 @@ export function AuthProvider({ children }) {
   const apply = useCallback(async (s) => {
     if (!s) { setSession(null); setMemberships([]); setInvites([]); setCanCreateOrg(false); setLoading(false); return }
     setLoading(true)
-    await supabase.rpc('wa_claim_invites').then(() => {}, () => {}) // automatic join for invited new accounts (0007)
-    const [r, inv] = await Promise.all([loadMemberships(s.user.id), loadInvites()])
-    const can = r.legacy ? false : await loadCanCreate(r.memberships.length)
+    // all at once (they were four requests one after the other). The automatic join of invited new accounts (0007)
+    // rarely finds anything: only then are the memberships and the "create" right read again.
+    const [claimed, first, inv, canFirst] = await Promise.all([
+      supabase.rpc('wa_claim_invites').then(({ data }) => Number(data) || 0, () => 0),
+      loadMemberships(s.user.id), loadInvites(), loadCanCreate(null),
+    ])
+    const r = claimed > 0 ? await loadMemberships(s.user.id) : first
+    const can = r.legacy ? false : claimed > 0 || canFirst === null ? await loadCanCreate(r.memberships.length) : canFirst
     setMemberships(r.memberships); setLegacy(r.legacy); setInvites(inv); setCanCreateOrg(can); setSession(s); setLoading(false)
   }, [])
 

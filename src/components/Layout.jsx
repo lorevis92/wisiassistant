@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth'
 import { BRAND } from '../lib/brand'
 import { Logo } from './Brand'
 import { AccountMenu, OrgMark } from './Account'
+import ErrorBoundary from './ErrorBoundary'
 
 const Icon = ({ d }) => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
@@ -108,6 +109,7 @@ function InvitesBanner() {
 }
 
 export function Shell({ children, bare = false }) {
+  const loc = useLocation()
   if (bare) return children
   return (
     <div className="app">
@@ -115,7 +117,7 @@ export function Shell({ children, bare = false }) {
       <div className="main">
         <Topbar />
         <InvitesBanner />
-        <main style={{ flex: 1 }}>{children}</main>
+        <main style={{ flex: 1 }}><ErrorBoundary resetKey={loc.pathname}>{children}</ErrorBoundary></main>
         <Footer />
       </div>
     </div>

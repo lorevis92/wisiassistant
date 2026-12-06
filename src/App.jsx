@@ -1,19 +1,25 @@
+import { Suspense, lazy, useEffect } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './lib/auth'
 import { Shell } from './components/Layout'
 import Login from './pages/Login'
 import Clients from './pages/Clients'
-import ClientPage from './pages/client/ClientPage'
-import Team from './pages/Team'
-import Invite from './pages/Invite'
-import Signup from './pages/Signup'
 import Home from './pages/Home'
-import AccountSettings from './pages/AccountSettings'
-import Invites from './pages/Invites'
-import Welcome from './pages/Welcome'
-import ResetPassword from './pages/ResetPassword'
-import Standalone from './pages/Standalone'
-import PortalPage from './pages/portal/PortalPage'
+
+// Each page in its own file, downloaded when it is opened: Home and Clienti no longer wait for the client's pages,
+// the reports, the portal or the public chat. The client's pages are fetched in the background right after start.
+const loadClientPage = () => import('./pages/client/ClientPage')
+const ClientPage = lazy(loadClientPage)
+const Team = lazy(() => import('./pages/Team'))
+const Invite = lazy(() => import('./pages/Invite'))
+const Signup = lazy(() => import('./pages/Signup'))
+const AccountSettings = lazy(() => import('./pages/AccountSettings'))
+const Invites = lazy(() => import('./pages/Invites'))
+const Welcome = lazy(() => import('./pages/Welcome'))
+const ResetPassword = lazy(() => import('./pages/ResetPassword'))
+const Standalone = lazy(() => import('./pages/Standalone'))
+const PortalPage = lazy(() => import('./pages/portal/PortalPage'))
+const Waiting = () => <div className="empty" style={{ paddingTop: '30vh' }}><span className="spinner" aria-label="Caricamento" /></div>
 
 /**
  * Signed-in pages. Without any organization only the home (welcome, invitations, "create your first organization")
@@ -29,7 +35,15 @@ function Protected({ children }) {
 }
 
 export default function App() {
+  const loc = useLocation()
+  useEffect(() => {
+    // the public pages never need the client's pages
+    if (/^\/(c|p)\//.test(loc.pathname)) return
+    const t = setTimeout(() => { loadClientPage().catch(() => {}) }, 1500)
+    return () => clearTimeout(t)
+  }, [])
   return (
+    <Suspense fallback={<Waiting />}>
     <Routes>
       {/* Public standalone chat page: <APP_URL>/c/<slug> */}
       <Route path="/c/:slug" element={<Standalone />} />
@@ -57,5 +71,6 @@ export default function App() {
       <Route path="/reports" element={<Navigate to="/" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   )
 }

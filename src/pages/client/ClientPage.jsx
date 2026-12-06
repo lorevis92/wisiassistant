@@ -147,6 +147,7 @@ export default function ClientPage() {
         <Route path="reports" element={<ClientReports client={client} reload={reload} />} />
         <Route path="settings/*" element={<SettingsTabs client={client} reload={reload} />} />
         <Route path="tests" element={<TestLab client={client} />} />
+        <Route path="*" element={<Navigate to={overview} replace />} />
       </Routes>
     </div>
   )

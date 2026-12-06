@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { callFunction } from '../lib/supabase'
 import { EmptyState, Modal } from './ui'
 import { daysAgo, fmtDateTime, todayIso } from '../lib/utils'
+import { memo } from '../lib/memo'
 
 /**
  * "Domande più frequenti" in the client's home: the visitors' questions grouped by meaning (faq function, same
@@ -17,6 +18,13 @@ const PERIODS = [
   { id: 'prev', label: 'Mese scorso', range: () => { const d = new Date(); const a = new Date(d.getFullYear(), d.getMonth() - 1, 1); const b = new Date(d.getFullYear(), d.getMonth(), 0); const f = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; return [f(a), f(b)] } },
 ]
 
+/** The frequent questions of a period, kept 5 minutes in this tab. prefetchFaq starts the default period early. */
+function loadFaq(clientId, periodId) {
+  const [from, to] = PERIODS.find((p) => p.id === periodId).range()
+  return memo(`faq:${clientId}:${from}:${to}`, 5 * 60_000, () => callFunction('faq', { client_id: clientId, from, to }))
+}
+export const prefetchFaq = (clientId) => { loadFaq(clientId, '30').catch(() => {}) }
+
 /** `embedded`: inside the Panoramica's "Domande dei visitatori" card (no card, no title of its own). */
 export default function FaqCard({ client, embedded = false }) {
   const [period, setPeriod] = useState('30')
@@ -25,9 +33,8 @@ export default function FaqCard({ client, embedded = false }) {
   const [open, setOpen] = useState(null) // group shown in the drill-down
   const load = async () => {
     setError(null); setData(null)
-    const [from, to] = PERIODS.find((p) => p.id === period).range()
     // recalculated on the server only when the period has new questions (faq function)
-    try { setData(await callFunction('faq', { client_id: client.id, from, to })) } catch { setError(true) }
+    try { setData(await loadFaq(client.id, period)) } catch { setError(true) }
   }
   useEffect(() => { load() }, [client.id, period])
 
