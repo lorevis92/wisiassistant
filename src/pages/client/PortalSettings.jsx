@@ -43,7 +43,7 @@ export default function PortalSettings({ client }) {
     const p = r.portal
     setF({
       enabled: p?.enabled || false, slug: p?.slug || r.defaults.slug || '', username: p?.username || '',
-      settings: { name: '', logo_url: '', color: r.defaults.color || '', welcome: '', hide_brand: false, privacy: 'anonymized', ...(p?.settings || {}) },
+      settings: { name: '', logo_url: '', color: r.defaults.color || '', welcome: '', hide_brand: false, privacy: 'anonymized', support: '', ...(p?.settings || {}) },
     })
   }
   useEffect(() => { portalAdmin('admin_get', { client_id: client.id }).then(fill).catch((e) => setLoadError(e.message)) }, [client.id])
@@ -194,9 +194,14 @@ export default function PortalSettings({ client }) {
             <textarea id="pt-welcome" className="textarea" rows={3} maxLength={1200} value={f.settings.welcome} onChange={(e) => setS('welcome', e.target.value)} placeholder="Benvenuti nel portale dell’assistente virtuale…" />
             <div className="hint">Compare nella pagina di accesso e in alto nel portale. Link con [testo](https://…).</div>
           </div>
+          <div className="field">
+            <label className="label" htmlFor="pt-support">Contatto per assistenza</label>
+            <input id="pt-support" className="input" maxLength={160} value={f.settings.support || ''} onChange={(e) => setS('support', e.target.value)} placeholder="Es. assistenza@agenzia.it oppure 070 123 4567" />
+            <div className="hint">Compare nella pagina di accesso: “Problemi di accesso? Scrivi o chiama: …”. Un’email o un numero diventano un link.</div>
+          </div>
           <label className="row" style={{ gap: 8 }}>
             <input type="checkbox" className="checkbox" checked={f.settings.hide_brand} onChange={(e) => setS('hide_brand', e.target.checked)} />
-            <span className="small"><b>Nascondi Sardesk</b>: nessun riferimento al marchio (testi, titolo e icona della scheda del browser).</span>
+            <span className="small"><b>Nascondi Sardesk</b>: nessun riferimento al marchio (testi, colori, titolo e icona della scheda del browser).</span>
           </label>
         </div>
       </div>

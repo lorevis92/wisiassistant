@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import BarChart from '../BarChart'
 import { EmptyState } from '../ui'
 import { renderMessageHtml, todayIso, daysAgo } from '../../lib/utils'
@@ -18,21 +18,28 @@ const dayTime = (d) => (d ? new Date(d).toLocaleString('it-IT', { day: 'numeric'
 const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
 const PERIODS = [
-  { id: '7', label: '7 giorni', range: () => [daysAgo(6), todayIso()] },
-  { id: '30', label: '30 giorni', range: () => [daysAgo(29), todayIso()] },
-  { id: '90', label: '90 giorni', range: () => [daysAgo(89), todayIso()] },
+  { id: '30', label: 'Ultimi 30 giorni', range: () => [daysAgo(29), todayIso()] },
   { id: 'month', label: 'Questo mese', range: () => [`${todayIso().slice(0, 8)}01`, todayIso()] },
   { id: 'prev', label: 'Mese scorso', range: () => { const d = new Date(); return [isoLocal(new Date(d.getFullYear(), d.getMonth() - 1, 1)), isoLocal(new Date(d.getFullYear(), d.getMonth(), 0))] } },
   { id: 'custom', label: 'Personalizzato' },
 ]
+// Report second: it is what the client takes to its superiors
 const TABS = [
   ['overview', 'Panoramica'],
+  ['reports', 'Report'],
   ['questions', 'Argomenti e domande'],
   ['satisfaction', 'Soddisfazione'],
   ['improve', 'Da migliorare'],
   ['suggestions', 'I tuoi suggerimenti'],
-  ['reports', 'Report'],
 ]
+/** The latest report the client has already seen announced, per portal (this browser only). */
+const SEEN = (slug) => `sardesk-portal-report-seen:${slug || 'preview'}`
+const readSeen = (slug) => { try { return localStorage.getItem(SEEN(slug)) || '' } catch { return '' } }
+const writeSeen = (slug, v) => { try { localStorage.setItem(SEEN(slug), v) } catch { /* this visit only */ } }
+/** Suggestion drafts survive closing the window by mistake (this browser tab only). */
+const DRAFT = (id) => `sardesk-portal-draft:${id}`
+const readDraft = (id) => { try { return sessionStorage.getItem(DRAFT(id)) || '' } catch { return '' } }
+const writeDraft = (id, v) => { try { if (v) sessionStorage.setItem(DRAFT(id), v); else sessionStorage.removeItem(DRAFT(id)) } catch { /* nothing */ } }
 const STATUS = { new: ['muted', 'Nuovo'], in_progress: ['yellow', 'Preso in carico'], resolved: ['green', 'Risolto'] }
 
 function saveBlob(blob, filename) {
@@ -53,6 +60,7 @@ export default function PortalApp({ api, apiFile, preview = false, onLogout, onA
   const [suggestFor, setSuggestFor] = useState(null) // { message_id, question, answer }
   const [openConv, setOpenConv] = useState(null) // conversation id
   const [sugReload, setSugReload] = useState(0)
+  const [meTry, setMeTry] = useState(0)
 
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 3000); return () => clearTimeout(t) }, [toast])
   const call = async (mode, body) => {
@@ -61,14 +69,14 @@ export default function PortalApp({ api, apiFile, preview = false, onLogout, onA
       throw e
     }
   }
-  useEffect(() => { setError(null); call('me').then(setMe).catch((e) => setError(e.message)) }, [settingsKey])
+  useEffect(() => { setError(null); call('me').then(setMe).catch((e) => setError(e.message)) }, [settingsKey, meTry])
 
   const range = useMemo(() => {
     if (pid !== 'custom') { const [from, to] = PERIODS.find((p) => p.id === pid).range(); return { from, to } }
     return custom.from && custom.to && custom.from <= custom.to ? custom : null
   }, [pid, custom.from, custom.to])
 
-  if (error && !me) return <div className="portal"><div className="callout danger" role="alert">Portale non disponibile: {error}</div></div>
+  if (error && !me) return <div className="portal"><Failed error={error} retry={() => setMeTry((n) => n + 1)} /></div>
   if (!me) return <div className="portal"><div className="empty" style={{ padding: 60 }}><span className="spinner" aria-label="Caricamento" /></div></div>
   const p = me.portal
   const privacy = p.privacy
@@ -96,6 +104,13 @@ export default function PortalApp({ api, apiFile, preview = false, onLogout, onA
           <button key={id} type="button" className={tab === id ? 'active' : ''} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{label}</button>
         ))}
       </nav>
+      {/* phone: every section in one visible control, none hidden off-screen */}
+      <label className="portal-tabs-select">
+        <span className="label">Sezione</span>
+        <select className="select" value={tab} onChange={(e) => setTab(e.target.value)}>
+          {TABS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
 
       {showPeriod && (
         <div className="portal-period" role="group" aria-label="Periodo">
@@ -115,12 +130,12 @@ export default function PortalApp({ api, apiFile, preview = false, onLogout, onA
       )}
 
       {showPeriod && !range && <div className="callout small" role="note">Scegli un periodo valido (la data di inizio prima di quella di fine).</div>}
-      {tab === 'overview' && range && <Overview call={call} range={range} />}
+      {tab === 'overview' && range && <Overview call={call} range={range} slug={p.slug} onReports={() => setTab('reports')} />}
       {tab === 'questions' && range && <Questions call={call} range={range} />}
       {tab === 'satisfaction' && range && <Satisfaction call={call} range={range} privacy={privacy} onOpen={setOpenConv} onSuggest={ask} />}
       {tab === 'improve' && range && <Improve call={call} range={range} privacy={privacy} onOpen={setOpenConv} onSuggest={ask} />}
       {tab === 'suggestions' && <Suggestions call={call} reload={sugReload} />}
-      {tab === 'reports' && <Reports call={call} apiFile={apiFile} setToast={setToast} />}
+      {tab === 'reports' && <Reports call={call} apiFile={apiFile} setToast={setToast} slug={p.slug} />}
 
       {!p.hide_brand && <footer className="portal-foot small muted">Realizzato con Sardesk</footer>}
 
@@ -136,16 +151,23 @@ export default function PortalApp({ api, apiFile, preview = false, onLogout, onA
 
 function useData(call, mode, body, deps) {
   const [state, setState] = useState({ data: null, error: null })
+  const [tries, setTries] = useState(0)
   useEffect(() => {
     let off = false
     setState({ data: null, error: null })
     call(mode, body).then((data) => { if (!off) setState({ data, error: null }) }).catch((e) => { if (!off) setState({ data: null, error: e.message }) })
     return () => { off = true }
-  }, deps)
-  return state
+  }, [...deps, tries])
+  return { ...state, retry: () => setTries((n) => n + 1) }
 }
 const Loading = ({ text = 'Caricamento…' }) => <div className="empty" style={{ padding: 32 }}>{text}</div>
-const Failed = ({ error }) => <div className="callout danger small" role="alert">Dati non disponibili: {error}</div>
+/** A failure in plain Italian (portal.js never passes codes or platform names) and a way to try again. */
+const Failed = ({ error, retry }) => (
+  <div className="callout danger small row between wrap" role="alert" style={{ gap: 8 }}>
+    <span>{error || 'Non sono riuscito a caricare i dati.'}</span>
+    {retry && <button type="button" className="btn sm" onClick={retry}>Riprova</button>}
+  </div>
+)
 
 /** "+12% rispetto al periodo precedente" */
 function Delta({ cur, prev }) {
@@ -153,11 +175,20 @@ function Delta({ cur, prev }) {
   if (!prev) return <span className="portal-delta">{cur ? 'nessun dato nel periodo precedente' : 'come nel periodo precedente'}</span>
   const d = Math.round(((cur - prev) / prev) * 100)
   const sign = d > 0 ? '▲' : d < 0 ? '▼' : '='
-  return <span className="portal-delta" title={`Periodo precedente: ${nf(prev)}`}><span aria-hidden="true">{sign}</span> {d > 0 ? '+' : ''}{d}% <span className="sr-only">rispetto al periodo precedente</span><span aria-hidden="true">vs periodo prec.</span></span>
+  return <span className="portal-delta" title={`Periodo precedente: ${nf(prev)}`}><span aria-hidden="true">{sign}</span> {d > 0 ? '+' : ''}{d}% rispetto al periodo precedente</span>
 }
 
-function Overview({ call, range }) {
-  const { data, error } = useData(call, 'dashboard', range, [range.from, range.to])
+/** "12 domande dei visitatori, tutte con risposta." — the sentence a public body can take to its superiors. */
+function summary(s) {
+  const q = s.questions || 0
+  if (!q) return s.conversations ? `${nf(s.conversations)} ${s.conversations === 1 ? 'conversazione' : 'conversazioni'} nel periodo, senza domande sul servizio.` : 'Nessuna conversazione nel periodo.'
+  const rate = s.answered_rate
+  const answered = rate == null ? '' : rate >= 100 ? (q === 1 ? ', con risposta' : ', tutte con risposta') : rate <= 0 ? ', nessuna con risposta trovata nei contenuti' : `, il ${rate}% con risposta`
+  return `${nf(q)} ${q === 1 ? 'domanda' : 'domande'} dei visitatori in ${nf(s.conversations)} ${s.conversations === 1 ? 'conversazione' : 'conversazioni'}${answered}.`
+}
+
+function Overview({ call, range, slug, onReports }) {
+  const { data, error, retry } = useData(call, 'dashboard', range, [range.from, range.to])
   const series = useMemo(() => {
     const t = data?.stats?.timeline
     if (!t) return null
@@ -170,35 +201,42 @@ function Overview({ call, range }) {
       return { key: b.key, value: b.count, label, short }
     })
   }, [data])
-  if (error) return <Failed error={error} />
+  if (error) return <Failed error={error} retry={retry} />
   if (!data) return <Loading />
   const s = data.stats, pv = data.previous
   const channels = Object.entries(s.by_channel || {}).sort((a, b) => b[1] - a[1])
   const maxCh = Math.max(1, ...channels.map(([, n]) => n))
   const unit = s.timeline?.unit
+  // nothing to compare with: one line instead of "nessun dato nel periodo precedente" under every tile
+  const compare = [pv.conversations, pv.questions, pv.users].some((x) => Number(x) > 0)
   return (
     <div className="col" style={{ gap: 16 }}>
+      <NewReport call={call} slug={slug} onReports={onReports} />
+      <p className="portal-summary">{summary(s)}</p>
       <div className="grid4 portal-stats">
-        <StatTile k="Conversazioni" v={s.conversations} prev={pv.conversations} />
-        <StatTile k="Domande" v={s.questions} prev={pv.questions} />
-        <StatTile k="Utenti" v={s.users} prev={pv.users} hint="Visitatori diversi" />
-        <StatTile k="Messaggi" v={s.messages} prev={pv.messages} />
+        <StatTile k="Conversazioni" v={s.conversations} prev={compare ? pv.conversations : null} />
+        <StatTile k="Domande dei visitatori" v={s.questions} prev={compare ? pv.questions : null} />
+        <div className="stat">
+          <div className="k">Con risposta</div>
+          <div className="v num">{s.answered_rate == null ? '–' : `${s.answered_rate}%`}</div>
+          <div className="s">l’assistente ha trovato le informazioni nei contenuti</div>
+        </div>
+        <StatTile k="Visitatori" v={s.users} prev={compare ? pv.users : null} hint="persone diverse" />
       </div>
       <div className="small muted" style={{ marginTop: -6 }}>
-        Confronto con {day(data.previous_period.from)} – {day(data.previous_period.to)}.
-        {s.answered_rate != null && <> Domande con risposta: <b className="num">{s.answered_rate}%</b>.</>}
+        {compare ? <>Confronto con {day(data.previous_period.from)} – {day(data.previous_period.to)}.</> : 'Nessun dato nel periodo precedente: il confronto comparirà dal prossimo periodo.'}
       </div>
-      <div className="card">
+      <section className="card" aria-labelledby="pt-trend">
         <div className="row between wrap" style={{ marginBottom: 14, alignItems: 'baseline' }}>
-          <div className="card-title" style={{ margin: 0 }}>Andamento delle conversazioni</div>
+          <h2 className="card-title" id="pt-trend" style={{ margin: 0 }}>Andamento delle conversazioni</h2>
           <span className="small muted">{unit === 'day' ? 'per giorno' : unit === 'week' ? 'per settimana' : 'per mese'}</span>
         </div>
         {!series || series.every((d) => !d.value)
           ? <EmptyState icon="chart" title="Nessuna conversazione nel periodo">Quando i visitatori scrivono all’assistente, qui vedi l’andamento.</EmptyState>
           : <BarChart data={series} ariaLabel={`${s.conversations} conversazioni nel periodo`} />}
-      </div>
-      <div className="card">
-        <div className="card-title">Canali</div>
+      </section>
+      <section className="card" aria-labelledby="pt-channels">
+        <h2 className="card-title" id="pt-channels">Canali</h2>
         {!channels.length ? <div className="small muted">Nessuna conversazione nel periodo.</div> : (
           <ul className="portal-bars">
             {channels.map(([ch, n]) => (
@@ -209,24 +247,39 @@ function Overview({ call, range }) {
             ))}
           </ul>
         )}
+      </section>
+    </div>
+  )
+}
+
+/** A report published since the client last saw one announced: said on the Panoramica, with the way to it. */
+function NewReport({ call, slug, onReports }) {
+  const [latest, setLatest] = useState(null)
+  const [seen, setSeen] = useState(() => readSeen(slug))
+  useEffect(() => {
+    let off = false
+    call('reports').then((d) => { if (!off) setLatest(d?.reports?.[0] || null) }).catch(() => {})
+    return () => { off = true }
+  }, [])
+  if (!latest?.published_at || latest.published_at <= seen) return null
+  const done = () => { writeSeen(slug, latest.published_at); setSeen(latest.published_at) }
+  return (
+    <div className="portal-newreport" role="status">
+      <div style={{ minWidth: 0 }}>
+        <b>Nuovo report: {latest.label || `${day(latest.period_start)} – ${day(latest.period_end)}`}</b>
+        <div className="small secondary">Pubblicato il {day(latest.published_at)}{latest.stats?.answered_rate != null ? ` · ${latest.stats.answered_rate}% domande con risposta` : ''}</div>
+      </div>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <button type="button" className="btn sm primary" onClick={() => { done(); onReports() }}>Apri i report</button>
+        <button type="button" className="btn sm ghost" onClick={done}>Già visto</button>
       </div>
     </div>
   )
 }
 
-function StatTile({ k, v, prev, hint }) {
-  return (
-    <div className="stat">
-      <div className="k">{k}</div>
-      <div className="v num">{nf(v)}</div>
-      <div className="s">{hint ? <>{hint} · </> : null}<Delta cur={v} prev={prev} /></div>
-    </div>
-  )
-}
-
 function Questions({ call, range }) {
-  const { data, error } = useData(call, 'faq', range, [range.from, range.to])
-  if (error) return <Failed error={error} />
+  const { data, error, retry } = useData(call, 'faq', range, [range.from, range.to])
+  if (error) return <Failed error={error} retry={retry} />
   if (!data) return <Loading text="Raggruppamento delle domande…" />
   const groups = data.groups || []
   const cats = data.categories || []
@@ -284,10 +337,10 @@ function Questions({ call, range }) {
 }
 
 function Satisfaction({ call, range, privacy, onOpen, onSuggest }) {
-  const { data, error } = useData(call, 'dashboard', range, [range.from, range.to])
+  const { data, error, retry } = useData(call, 'dashboard', range, [range.from, range.to])
   const [kind, setKind] = useState(null)
   useEffect(() => { setKind(null) }, [range.from, range.to])
-  if (error) return <Failed error={error} />
+  if (error) return <Failed error={error} retry={retry} />
   if (!data) return <Loading />
   const s = data.stats
   const rated = s.thumbs_up + s.thumbs_down
@@ -295,22 +348,31 @@ function Satisfaction({ call, range, privacy, onOpen, onSuggest }) {
     <div className="col" style={{ gap: 16 }}>
       <div className="portal-thumbs">
         <button type="button" className={`portal-thumb ${kind === 'up' ? 'on' : ''}`} aria-pressed={kind === 'up'} onClick={() => setKind(kind === 'up' ? null : 'up')}>
-          <span className="portal-thumb-ico" aria-hidden="true">👍</span>
+          <span className="portal-thumb-ico" aria-hidden="true"><Thumb /></span>
           <span><span className="portal-thumb-n num">{nf(s.thumbs_up)}</span><span className="small secondary">risposte utili</span></span>
           <span className="small muted"><Delta cur={s.thumbs_up} prev={data.previous.thumbs_up} /></span>
         </button>
         <button type="button" className={`portal-thumb ${kind === 'down' ? 'on' : ''}`} aria-pressed={kind === 'down'} onClick={() => setKind(kind === 'down' ? null : 'down')}>
-          <span className="portal-thumb-ico" aria-hidden="true">👎</span>
+          <span className="portal-thumb-ico" aria-hidden="true"><Thumb down /></span>
           <span><span className="portal-thumb-n num">{nf(s.thumbs_down)}</span><span className="small secondary">risposte non utili</span></span>
           <span className="small muted"><Delta cur={s.thumbs_down} prev={data.previous.thumbs_down} /></span>
         </button>
       </div>
       <div className="small muted">
         {rated ? <>Il {Math.round((100 * s.thumbs_up) / rated)}% dei voti è positivo. </> : 'Nessun voto nel periodo. '}
-        I voti sono dati dai visitatori, facoltativamente, con i pollici sotto le risposte. Clicca su un numero per vedere le risposte.
+        I voti sono dati dai visitatori, facoltativamente, con i pollici sotto le risposte.{rated ? ' Premi su un riquadro per vedere le risposte votate.' : ''}
       </div>
       {kind && <AnswerList call={call} range={range} kind={kind} privacy={privacy} onOpen={onOpen} onSuggest={onSuggest} />}
     </div>
+  )
+}
+
+/** Line thumb in the current colour (the emoji drew in the platform's yellow, outside the client's colours). */
+function Thumb({ down }) {
+  return (
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={down ? { transform: 'rotate(180deg)' } : undefined}>
+      <path d="M7 10v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3Z" /><path d="M7 10l4-7a2.5 2.5 0 0 1 2.5 2.5V9h5.2a2 2 0 0 1 2 2.3l-1.3 8A2 2 0 0 1 17.4 21H7" />
+    </svg>
   )
 }
 
@@ -326,7 +388,7 @@ function Improve({ call, range, privacy, onOpen, onSuggest }) {
         {kind === 'unanswered'
           ? 'Domande per cui l’assistente non ha trovato informazioni nei contenuti: indicano cosa manca sul sito o nei documenti.'
           : 'Risposte date con informazioni solo in parte pertinenti: possono essere incomplete o imprecise.'}
-        {' '}Su ogni risposta puoi suggerire cosa andrebbe detto o corretto.
+        {' '}Saluti, ringraziamenti e domande fuori tema non sono in elenco. Su ogni risposta puoi suggerire cosa andrebbe detto o corretto.
       </div>
       <AnswerList call={call} range={range} kind={kind} privacy={privacy} onOpen={onOpen} onSuggest={onSuggest} />
     </div>
@@ -334,8 +396,8 @@ function Improve({ call, range, privacy, onOpen, onSuggest }) {
 }
 
 function AnswerList({ call, range, kind, privacy, onOpen, onSuggest }) {
-  const { data, error } = useData(call, 'answers', { ...range, kind }, [range.from, range.to, kind])
-  if (error) return <Failed error={error} />
+  const { data, error, retry } = useData(call, 'answers', { ...range, kind }, [range.from, range.to, kind])
+  if (error) return <Failed error={error} retry={retry} />
   if (!data) return <Loading />
   if (!data.items.length) {
     const t = { up: 'Nessuna risposta votata come utile', down: 'Nessuna risposta votata come non utile', unanswered: 'Nessuna domanda senza risposta', weak: 'Nessuna risposta debole' }[kind]
@@ -361,14 +423,20 @@ function AnswerList({ call, range, kind, privacy, onOpen, onSuggest }) {
 
 /** Overlay drawn inside .portal (the client's colour applies). */
 function Overlay({ title, onClose, children, wide }) {
+  const box = useRef(null)
+  const close = useRef(onClose)
+  close.current = onClose
   useEffect(() => {
-    const k = (e) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', k)
-    return () => window.removeEventListener('keydown', k)
-  }, [onClose])
+    const opener = document.activeElement
+    // Esc closes this window only, not the Sardesk preview around the portal (capture phase, stopped here)
+    const k = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close.current() } }
+    window.addEventListener('keydown', k, true)
+    if (!box.current?.contains(document.activeElement)) box.current?.focus()
+    return () => { window.removeEventListener('keydown', k, true); if (opener && document.contains(opener)) opener.focus?.() }
+  }, [])
   return (
     <div className="portal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className={`portal-dialog ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div ref={box} tabIndex={-1} className={`portal-dialog ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="row between" style={{ marginBottom: 12 }}>
           <h2 style={{ fontSize: 'var(--fs-h3)' }}>{title}</h2>
           <button type="button" className="btn sm ghost" onClick={onClose} aria-label="Chiudi">✕</button>
@@ -380,10 +448,10 @@ function Overlay({ title, onClose, children, wide }) {
 }
 
 function Conversation({ call, id, onClose, onSuggest }) {
-  const { data, error } = useData(call, 'conversation', { id }, [id])
+  const { data, error, retry } = useData(call, 'conversation', { id }, [id])
   return (
     <Overlay title="Conversazione" onClose={onClose} wide>
-      {error && <Failed error={error} />}
+      {error && <Failed error={error} retry={retry} />}
       {!data && !error && <Loading />}
       {data && (
         <>
@@ -394,7 +462,7 @@ function Conversation({ call, id, onClose, onSuggest }) {
                 <div dangerouslySetInnerHTML={{ __html: renderMessageHtml(m.content) }} />
                 <div className="meta">
                   {m.role === 'human' ? 'Operatore, ' : ''}{m.input_type === 'voice' ? 'Vocale trascritto, ' : ''}{new Date(m.created_at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}
-                  {m.feedback === 1 ? ', 👍 utile' : m.feedback === -1 ? ', 👎 non utile' : ''}
+                  {m.feedback === 1 ? ', votata utile' : m.feedback === -1 ? ', votata non utile' : ''}
                 </div>
                 {m.role === 'assistant' && (
                   <button type="button" className="btn sm ghost portal-suggest" onClick={() => onSuggest({ message_id: m.id, question: [...data.messages.slice(0, i)].reverse().find((x) => x.role === 'user')?.content || '', answer: m.content })}>
@@ -411,13 +479,15 @@ function Conversation({ call, id, onClose, onSuggest }) {
 }
 
 function SuggestBox({ item, preview, call, onClose, onSent }) {
-  const [text, setText] = useState('')
+  // the draft is kept for this answer until it is sent: closing the window by mistake loses nothing
+  const [text, setTextRaw] = useState(() => readDraft(item.message_id))
+  const setText = (v) => { setTextRaw(v); writeDraft(item.message_id, v.trim() ? v : '') }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const send = async (e) => {
     e.preventDefault()
     setBusy(true); setError(null)
-    try { await call('suggest', { message_id: item.message_id, text }); onSent() } catch (x) { setError(x.message) }
+    try { await call('suggest', { message_id: item.message_id, text }); writeDraft(item.message_id, ''); onSent() } catch (x) { setError(x.message) }
     setBusy(false)
   }
   return (
@@ -428,12 +498,12 @@ function SuggestBox({ item, preview, call, onClose, onSent }) {
         <div className="field" style={{ marginTop: 12 }}>
           <label className="label" htmlFor="portal-sug">Cosa andrebbe detto o corretto?</label>
           <textarea id="portal-sug" className="textarea" rows={5} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ad esempio: l’orario corretto è 8:30–12:30; aggiungere il link al modulo di iscrizione." autoFocus />
-          <div className="hint">Il suggerimento arriva al team che gestisce l’assistente. Puoi seguirne lo stato in “I tuoi suggerimenti”.</div>
+          <div className="hint">Il suggerimento arriva al team che gestisce l’assistente. Puoi seguirne lo stato in “I tuoi suggerimenti”. Se chiudi la finestra, il testo resta qui finché non lo invii.</div>
         </div>
         {preview && <div className="callout small" role="note">Anteprima: qui l’invio è disattivato.</div>}
         {error && <div className="callout danger small" role="alert">{error}</div>}
         <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
-          <button type="button" className="btn ghost" onClick={onClose}>Annulla</button>
+          <button type="button" className="btn ghost" onClick={onClose}>{text.trim() ? 'Chiudi (il testo resta)' : 'Annulla'}</button>
           <button type="submit" className="btn primary" disabled={busy || preview || text.trim().length < 3}>{busy ? 'Invio…' : 'Invia suggerimento'}</button>
         </div>
       </form>
@@ -442,8 +512,8 @@ function SuggestBox({ item, preview, call, onClose, onSent }) {
 }
 
 function Suggestions({ call, reload }) {
-  const { data, error } = useData(call, 'suggestions', {}, [reload])
-  if (error) return <Failed error={error} />
+  const { data, error, retry } = useData(call, 'suggestions', {}, [reload])
+  if (error) return <Failed error={error} retry={retry} />
   if (!data) return <Loading />
   if (!data.suggestions.length) return <div className="card"><EmptyState icon="chat" title="Nessun suggerimento ancora">Su ogni risposta (in Soddisfazione e Da migliorare) puoi premere “Suggerisci una miglioria” e scrivere cosa andrebbe detto o corretto.</EmptyState></div>
   return (
@@ -471,10 +541,12 @@ function Suggestions({ call, reload }) {
   )
 }
 
-function Reports({ call, apiFile, setToast }) {
-  const { data, error } = useData(call, 'reports', {}, [])
+function Reports({ call, apiFile, setToast, slug }) {
+  const { data, error, retry } = useData(call, 'reports', {}, [])
   const [busy, setBusy] = useState(null)
-  if (error) return <Failed error={error} />
+  // opening the list counts as having seen the latest report: the Panoramica stops announcing it
+  useEffect(() => { const t = data?.reports?.[0]?.published_at; if (t && t > readSeen(slug)) writeSeen(slug, t) }, [data])
+  if (error) return <Failed error={error} retry={retry} />
   if (!data) return <Loading />
   if (!data.reports.length) return <div className="card"><EmptyState icon="chart" title="Nessun report pubblicato">I report periodici compariranno qui quando saranno pubblicati.</EmptyState></div>
   const download = async (r) => {

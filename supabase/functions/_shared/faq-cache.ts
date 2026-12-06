@@ -13,7 +13,8 @@ export async function cachedFaq(sb: any, clientId: string, from: string, to: str
   const key = `${from}..${to}`
   const print = await fingerprint(sb, clientId, from, to)
   const { data: hit } = await sb.from('wa_faq_cache').select('result,created_at').eq('client_id', clientId).eq('period_key', key).maybeSingle()
-  if (hit && print && hit.result?.fingerprint === print) return { ...hit.result, cached_at: hit.created_at, reused: true }
+  // v2: the result also lists the ids of the questions left out (excluded_ids); older results are recalculated once
+  if (hit && print && hit.result?.fingerprint === print && hit.result?.v >= 2) return { ...hit.result, cached_at: hit.created_at, reused: true }
 
   const { data: client } = await sb.from('wa_clients').select('*').eq('id', clientId).single()
   if (!client) throw Object.assign(new Error('Cliente non trovato'), { status: 404 })
@@ -24,7 +25,7 @@ export async function cachedFaq(sb: any, clientId: string, from: string, to: str
   const result: any = await buildFaq(sb, client, msgs, { categories, conversations: convs.length, withItems: true })
   await logFaqUsage(sb, client.id, result.usage, { source, period: key, questions: result.total_questions })
   const { usage: _u, ...clean } = result
-  const out = { ...clean, conversations: convs.length, from, to, fingerprint: print }
+  const out = { ...clean, conversations: convs.length, from, to, fingerprint: print, v: 2 }
   const now = new Date().toISOString()
   await sb.from('wa_faq_cache').upsert({ client_id: client.id, period_key: key, result: out, created_at: now }, { onConflict: 'client_id,period_key' })
   return { ...out, cached_at: now, reused: false }

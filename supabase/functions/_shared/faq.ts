@@ -25,7 +25,10 @@ export const FAQ_MODEL = Deno.env.get('FAQ_MODEL') || 'anthropic/claude-haiku-5-
 export const FAQ_SIMILARITY = 0.78 // same question in other words (text-embedding-3-small, short questions)
 const MAX_QUESTIONS = 1500
 const NAMED_GROUPS = 60
-const SMALL_TALK = /^(ciao+|salve|buon(giorno|asera|a sera|a giornata|a notte)|hey|hi|hello|ok+|okay|va bene|si|sì|no|grazie( mille| tante)?|thanks?( you)?|merci|danke|perfetto|ottimo|test+|prova|prova prova|\?+|\.+|asd+|aaa+|bye|arrivederci|a presto)[\s!.,?]*$/i
+// one or more greetings / thanks in a row ("grazie mille, arrivederci!")
+const SMALL_TALK = /^(?:(?:ciao+|salve|buon(?:giorno|asera|a sera|a giornata|a notte)|buona (?:giornata|serata)|hey|hi|hello|ok+|okay|va bene|si|sì|no|grazie(?: mille| tante| di tutto| ancora)?|ti ringrazio|thanks?(?: you)?|merci|danke|perfetto|ottimo|gentilissim[oaie]|test+|prova|prova prova|\?+|\.+|asd+|aaa+|bye|arrivederci|a presto)[\s!.,?]*)+$/i
+/** Greetings, thanks, tests and empty messages: never a question (frequent questions, portal lists). */
+export const isSmallTalk = (t: string) => { const c = clean(t); if (c.length > 80) return false; return SMALL_TALK.test(c) || c.replace(/[^\p{L}\p{N}]/gu, '').length < 3 }
 const REFERRAL = /\b(contatt\w*|rivolg\w*|uffic\w*|sportell\w*|telefon\w*|chiam\w*|recarsi|recati)\b/i
 const LINK = /\[([^\]]{1,160})\]\((https?:\/\/[^\s)]+)\)/g
 
@@ -152,10 +155,12 @@ export async function buildFaq(sb: any, client: any, msgs: any[], opts: { prevMs
   // merge the groups the model named the same way; drop small talk / off topic
   const byTitle = new Map<string, { title: string; category: string | null; members: any[]; c: number[][] }>()
   let offTopic = 0, talk = 0
+  // ids of the questions left out (greetings, thanks, off topic): the portal's lists leave them out too
+  const excludedIds: string[] = smallTalk.map((q) => q.id)
   for (const n of named) {
     const nm = names[n.id] || { title: n.samples.sort((a, b) => a.length - b.length)[0] || 'Domanda', category: null, kind: 'question' }
-    if (nm.kind === 'off_topic') { offTopic += n.size; continue }
-    if (nm.kind === 'small_talk') { talk += n.size; continue }
+    if (nm.kind === 'off_topic') { offTopic += n.size; excludedIds.push(...n.g.members.map((m: any) => m.id)); continue }
+    if (nm.kind === 'small_talk') { talk += n.size; excludedIds.push(...n.g.members.map((m: any) => m.id)); continue }
     const key = nm.title.toLowerCase()
     const cur = byTitle.get(key) || { title: nm.title, category: nm.category, members: [], c: [] }
     cur.members.push(...n.g.members); cur.c.push(n.g.c)
@@ -211,7 +216,7 @@ export async function buildFaq(sb: any, client: any, msgs: any[], opts: { prevMs
   for (const g of out) if (g.category) cats[g.category] = (cats[g.category] || 0) + g.count
   const conversations = opts.conversations ?? new Set(msgs.map((m) => m.conversation_id)).size
   return {
-    ...base, considered, excluded: { small_talk: smallTalk.length + talk, off_topic: offTopic }, groups: out,
+    ...base, considered, excluded: { small_talk: smallTalk.length + talk, off_topic: offTopic }, excluded_ids: excludedIds.slice(0, 3000), groups: out,
     categories: Object.entries(cats).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
     compare, low: conversations < 20 || !out.some((g) => g.count > 1),
     usage: { ...usage, embedding_tokens: emb.tokens },

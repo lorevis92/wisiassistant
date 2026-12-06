@@ -23,6 +23,7 @@ import { aggregate, periodData, realConversations } from '../_shared/report-data
 import { previousPeriod } from '../_shared/periods.ts'
 import { applyReplacements, detectPersonal } from '../_shared/anonymize.ts'
 import { cachedFaq } from '../_shared/faq-cache.ts'
+import { isSmallTalk } from '../_shared/faq.ts'
 
 const SESSION_HOURS = 12
 const PBKDF2_ITER = 120_000
@@ -80,6 +81,8 @@ function cleanSettings(s: any) {
     color: /^#[0-9a-f]{6}$/i.test(s.color || '') ? s.color : '',
     welcome: str(s.welcome, 1200),
     hide_brand: s.hide_brand === true,
+    // "Contatto per assistenza": free text (email or phone) shown on the login page
+    support: str(s.support, 160),
     privacy: PRIVACY.includes(s.privacy) ? s.privacy : 'anonymized',
   }
 }
@@ -127,7 +130,7 @@ type Ctx = { portal: any; client: any; preview: boolean; privacy: string }
 /** Only what the portal shows of the client: never instructions, pages, model or other settings. */
 function publicView(portal: any, client: any) {
   const s = cleanSettings(portal?.settings)
-  return { slug: portal?.slug || null, name: s.name || client?.name || 'Portale', logo_url: s.logo_url, color: s.color, welcome: s.welcome, hide_brand: s.hide_brand, privacy: s.privacy }
+  return { slug: portal?.slug || null, name: s.name || client?.name || 'Portale', logo_url: s.logo_url, color: s.color, welcome: s.welcome, hide_brand: s.hide_brand, privacy: s.privacy, support: s.support }
 }
 
 async function clientOf(sb: any, id: string) {
@@ -148,7 +151,7 @@ async function modeInfo(sb: any, b: any) {
   const client = await clientOf(sb, portal.client_id)
   if (!client) return err('Portale non disponibile', 404)
   const v = publicView(portal, client)
-  return json({ name: v.name, logo_url: v.logo_url, color: v.color, welcome: v.welcome, hide_brand: v.hide_brand })
+  return json({ name: v.name, logo_url: v.logo_url, color: v.color, welcome: v.welcome, hide_brand: v.hide_brand, support: v.support })
 }
 
 /** Data requests: a portal session, or the Sardesk preview (a member with access to the client). */
@@ -371,7 +374,13 @@ async function modeAnswers(sb: any, ctx: Ctx, b: any) {
       }
     }
   }
-  const total = picks.length
+  // "Da migliorare": greetings, thanks and off-topic questions are never listed (same rule as the frequent questions)
+  const filtered = kind === 'unanswered' || kind === 'weak'
+  let excluded = new Set<string>()
+  if (filtered) {
+    try { excluded = new Set(((await cachedFaq(sb, ctx.client.id, from, to, ctx.preview ? 'portal-preview' : 'portal')) as any).excluded_ids || []) } catch (e) { console.warn('portal answers: faq exclusions', (e as Error).message) }
+  }
+  let total = picks.length
   const convIds = [...new Set(picks.map((p) => p.conv))]
   const meta = await convMeta(sb, convIds.slice(0, 400))
   const msgs = await convMessages(sb, Object.keys(meta).slice(0, 120))
@@ -383,6 +392,7 @@ async function modeAnswers(sb: any, ctx: Ctx, b: any) {
     if (i < 0) continue
     const q = p.role === 'user' ? list[i] : [...list.slice(0, i)].reverse().find((m) => m.role === 'user')
     const a = p.role === 'assistant' ? list[i] : list.slice(i + 1).find((m) => m.role === 'assistant')
+    if (filtered && (!q || isSmallTalk(q.content) || excluded.has(q.id))) { total--; continue }
     const masks = ctx.privacy === 'full' ? [] : masksFor(meta[p.conv], list)
     items.push({
       message_id: a?.id || q?.id, conversation_id: ctx.privacy === 'none' ? null : p.conv,

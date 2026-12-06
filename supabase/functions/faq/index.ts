@@ -16,7 +16,8 @@ Deno.serve(async (req) => {
   const day = /^\d{4}-\d{2}-\d{2}$/
   if (!day.test(b.from || '') || !day.test(b.to || '') || b.from > b.to) return err('Periodo non valido')
   try {
-    return json(await cachedFaq(admin(), b.client_id, b.from, b.to, 'home'))
+    const { excluded_ids: _x, ...r } = await cachedFaq(admin(), b.client_id, b.from, b.to, 'home') as any
+    return json(r)
   } catch (e) {
     console.error('faq', e)
     return err((e as Error).message, (e as any).status || 500)

@@ -15,14 +15,21 @@ async function post(body, sardesk = false) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${auth}` },
     body: JSON.stringify(body),
-  })
+  }).catch(() => { throw new Error('Connessione non riuscita: controlla la rete e riprova.') })
 }
 async function asJson(res) {
   const text = await res.text()
   let j
   try { j = JSON.parse(text) } catch { j = {} }
   if (res.status === 401) throw new PortalAuthError(j.error || 'Accesso richiesto')
-  if (!res.ok) throw new Error(j.error || (res.status === 404 && !j.error ? 'Funzione portal non ancora pubblicata su Supabase' : `Errore ${res.status}`))
+  if (!res.ok) {
+    // the client reads plain Italian: never a status code or the name of the platform's machinery
+    if (res.status >= 500 || (res.status === 404 && !j.error)) {
+      console.warn('portal', res.status, j.error || text.slice(0, 200))
+      throw new Error('Non sono riuscito a caricare i dati. Riprova tra qualche minuto.')
+    }
+    throw new Error(j.error || 'Operazione non riuscita. Riprova tra qualche minuto.')
+  }
   return j
 }
 async function asFile(res) {

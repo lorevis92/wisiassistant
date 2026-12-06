@@ -151,7 +151,7 @@ h3 { font-family: var(--font-ui); font-weight: 600; font-size: var(--fs-h3); let
 }
 .input::placeholder, .textarea::placeholder { color: var(--textMuted); }
 .input:hover, .select:hover, .textarea:hover { border-color: var(--primaryBorder); }
-.input:focus, .select:focus, .textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primaryLight), 0 0 20px -6px rgba(34, 230, 214, 0.5); background: var(--surface); }
+.input:focus, .select:focus, .textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primaryLight), 0 0 20px -6px color-mix(in srgb, var(--primary) 50%, transparent); background: var(--surface); }
 .input:disabled, .textarea:disabled { opacity: 0.6; }
 .select {
   appearance: none; -webkit-appearance: none; padding-right: 34px; cursor: pointer;
@@ -326,7 +326,7 @@ label.chip:has(input:checked) { border-color: var(--primaryBorder); background: 
 .msg.human { align-self: flex-start; background: linear-gradient(var(--accentSoft), var(--accentSoft)), var(--surfaceRaised); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-bottom-left-radius: 5px; }
 .msg-who { font-size: var(--fs-xs); font-weight: 600; color: var(--accent); margin-bottom: 2px; white-space: normal; }
 .msg .meta { font-size: 11px; color: var(--textMuted); margin-top: 6px; font-variant-numeric: tabular-nums; }
-.msg.user .meta { color: rgba(4, 7, 12, 0.65); }
+.msg.user .meta { color: color-mix(in srgb, var(--onGrad) 78%, transparent); }
 .msg a { text-decoration: underline; text-underline-offset: 2px; }
 .msg.user a { color: var(--onGrad); }
 
@@ -643,6 +643,8 @@ button.chip.on, .chip.on { border-color: var(--primaryBorder); background: var(-
 
 /* ------------------------------------------------------------------ client portal (/p/<slug> and the preview) */
 .portal-page { min-height: 100%; }
+/* client portal while loading and with "Nascondi Sardesk": no teal/violet glow behind the page */
+html.portal-plain body { background: var(--bg); }
 .portal-center { display: flex; align-items: center; justify-content: center; padding: 40px 16px; min-height: 100vh; min-height: 100dvh; }
 .portal-wrap { width: 100%; max-width: 1180px; margin: 0 auto; padding: 28px 24px 48px; position: relative; }
 .portal-topright { position: absolute; top: 14px; right: 16px; z-index: 2; }
@@ -658,6 +660,14 @@ button.chip.on, .chip.on { border-color: var(--primaryBorder); background: var(-
 .portal-welcome { color: var(--textSecondary); white-space: pre-wrap; max-width: 820px; }
 .portal-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .portal-tabs::-webkit-scrollbar { display: none; }
+.portal-tabs-select { display: none; }
+.portal-summary { margin: 0; font-family: var(--font-display); font-size: clamp(18px, 2vw, 22px); font-weight: 600; color: var(--heading); line-height: 1.3; max-width: 60ch; text-wrap: balance; }
+.portal-newreport { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--primaryBorder); border-radius: var(--r-card); background: var(--grad-soft); }
+.portal-newreport b { color: var(--heading); }
+.portal-support { margin: 14px 0 0; text-align: center; }
+.portal-support a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.portal-theme { min-width: 40px; min-height: 40px; justify-content: center; }
+.portal-dialog:focus { outline: none; }
 .portal-tabs button { position: relative; background: none; border: 0; padding: 10px 14px 13px; font-size: var(--fs-md); font-weight: 500; color: var(--textSecondary); white-space: nowrap; }
 .portal-tabs button:hover { color: var(--heading); }
 .portal-tabs button::after { content: ''; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--grad); transform: scaleX(0); transition: transform var(--t-med) var(--ease); }
@@ -675,7 +685,7 @@ button.chip.on, .chip.on { border-color: var(--primaryBorder); background: var(-
 .portal-thumb:hover { border-color: var(--primaryBorder); }
 .portal-thumb.on { border-color: var(--primaryBorder); background: var(--grad-soft); box-shadow: var(--glow-soft); }
 .portal-thumb > span:nth-child(2) { display: flex; flex-direction: column; }
-.portal-thumb-ico { font-size: 28px; line-height: 1; }
+.portal-thumb-ico { line-height: 0; color: var(--primary); }
 .portal-thumb-n { font-family: var(--font-display); font-size: var(--fs-stat); font-weight: 600; color: var(--heading); line-height: 1.05; }
 .portal-qa { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .portal-q { font-weight: 600; color: var(--heading); overflow-wrap: anywhere; white-space: pre-wrap; margin-top: 4px; }
@@ -691,6 +701,13 @@ button.chip.on, .chip.on { border-color: var(--primaryBorder); background: var(-
 @media (max-width: 900px) { .portal-two { grid-template-columns: 1fr; } }
 @media (max-width: 640px) {
   .portal-wrap { padding: 18px 16px 40px; }
+  /* phone: one visible menu for the six sections instead of tabs scrolling off-screen */
+  .portal-tabs { display: none; }
+  .portal-tabs-select { display: flex; flex-direction: column; gap: 4px; }
+  .portal-tabs-select .select { min-height: 44px; font-size: 16px; }
+  /* 16px: iOS does not zoom into the field */
+  .portal-login .input, .portal .input, .portal .textarea { font-size: 16px; }
+  .portal .chip { min-height: 40px; }
   .portal-thumbs { grid-template-columns: 1fr; }
   .portal-logo { max-height: 36px; max-width: 110px; }
   .portal-dialog { padding: 16px; }
