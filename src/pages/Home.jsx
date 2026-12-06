@@ -6,7 +6,7 @@ import { BRAND } from '../lib/brand'
 import { Modal } from '../components/ui'
 import { OrgMark } from '../components/Account'
 import ReceivedInvites from '../components/ReceivedInvites'
-import { attentionByClient, attentionSummary, loadAttentionItems, ATTENTION_DAYS } from '../lib/attention'
+import { ATTENTION, attentionByClient, attentionSummary, loadAttentionItems, ATTENTION_DAYS } from '../lib/attention'
 import AttentionTags from '../components/AttentionTags'
 
 
@@ -162,7 +162,7 @@ export default function Home() {
 
   // ------------------------------------------------------------------ organizations
   const hello = `${greeting()}${name ? `, ${name}` : ''}.`
-  const summary = items ? ` ${attentionSummary(items.length)}` : ''
+  const summary = items ? ` ${attentionSummary(items.length, new Set(items.map((x) => x.client_id)).size)}` : ''
   const failed = !legacy && (counts === false || items === false)
   const MAX = 4 // clients per card before "Mostra tutti"
   return (
@@ -172,9 +172,7 @@ export default function Home() {
           <h1>Le tue organizzazioni</h1>
           <p className="lead" style={{ margin: '8px 0 0' }}>{hello}{summary}</p>
           {items && items.length > 0 && (
-            <p className="small secondary home-hint" style={{ margin: '6px 0 0' }}>
-              In ogni organizzazione, i clienti con qualcosa che aspetta te: installazione, aggiornamenti, report, suggerimenti e domande degli ultimi {ATTENTION_DAYS} giorni. Il pallino colorato indica cosa è urgente.
-            </p>
+            <p className="small secondary home-hint" style={{ margin: '6px 0 0' }}>Ogni voce porta dove si gestisce; le domande contano negli ultimi {ATTENTION_DAYS} giorni.</p>
           )}
         </div>
       </div>
@@ -185,7 +183,7 @@ export default function Home() {
           <button type="button" className="btn sm" onClick={() => setTries((t) => t + 1)}>Riprova</button>
         </div>
       )}
-      <div className="org-grid">
+      <div className={`org-grid${memberships.length === 1 ? ' single' : ''}`}>
         {memberships.map((m, i) => {
           const n = counts ? counts[m.org_id] || 0 : 0
           const mine = items ? items.filter((x) => x.org_id === m.org_id) : []
@@ -193,6 +191,7 @@ export default function Home() {
           const all = !!expanded[m.org_id]
           const shown = all ? groups : groups.slice(0, MAX)
           const go = () => { if (m.org_id) selectOrg(m.org_id) }
+          const urgent = mine.filter((x) => ATTENTION[x.kind]?.urgent).length
           const howMany = counts === null ? '' : counts === false ? 'clienti non disponibili' : n === 1 ? '1 cliente' : `${n} clienti`
           return (
             <div key={m.org_id || 'legacy'} className={`org-card${mine.length ? ' has-items' : ''}`} style={{ animationDelay: `${i * 40}ms` }}>
@@ -213,6 +212,7 @@ export default function Home() {
                   ) : (
                     <span className="org-card-signals-title">
                       {groups.length ? `Da vedere in ${groups.length === 1 ? '1 cliente' : `${groups.length} clienti`}` : 'Niente da vedere'}
+                      {urgent > 0 && <span className="org-card-urgent">{urgent === 1 ? '1 urgente' : `${urgent} urgenti`}</span>}
                     </span>
                   )}
                   {groups.length > 0 && (

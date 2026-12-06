@@ -109,7 +109,7 @@ export default function Clients() {
                       : todo[c.id] ? <AttentionTags items={todo[c.id]} /> : <span className="small muted">niente</span>}
                   </td>
                   <td className="mono" data-label="Dominio"><span className="truncate" style={{ maxWidth: 220 }}>{c.domain?.replace(/^https?:\/\//, '')}</span></td>
-                  <td data-label="Stato"><StatusBadge status={c.status} /></td>
+                  <td data-label="Stato"><StatusBadge status={c.status === 'ready' && todo && todo[c.id]?.some((x) => x.kind === 'install') ? 'unused' : c.status} /></td>
                   <td className="mono" data-label="Pagine">{s.pages_indexed || 0}</td>
                   <td data-label="Modello">{modelLabel(c.model)}</td>
                   <td className="mono" data-label="Conversazioni (30 giorni)">{s.conversations_30d || 0}</td>

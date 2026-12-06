@@ -15,8 +15,9 @@ const n_ = (n, one, many) => (n === 1 ? one : many.replace('{n}', n))
 export const ATTENTION = {
   install: {
     tone: 'yellow', urgent: true,
-    text: () => 'L’assistente non è ancora sul sito: nessuna conversazione finora',
-    short: () => 'da installare sul sito',
+    // inferred from silence: no real conversation yet. Said as what we know, with the likely cause as a doubt.
+    text: () => 'Nessuna conversazione finora: forse l’assistente non è ancora sul sito',
+    short: () => 'nessuna conversazione: forse non è sul sito',
     action: 'Copia il codice',
     to: (id) => `/clients/${id}/settings#installazione`,
   },
@@ -37,14 +38,14 @@ export const ATTENTION = {
   draft_reports: {
     tone: 'muted',
     text: (n) => n_(n, '1 report in bozza da approvare', '{n} report in bozza da approvare'),
-    short: (n) => n_(n, '1 report in bozza', '{n} report in bozza'),
+    short: (n) => n_(n, '1 report da approvare', '{n} report da approvare'),
     action: 'Apri i report',
     to: (id) => `/clients/${id}/reports`,
   },
   new_suggestions: {
     tone: 'muted',
     text: (n) => n_(n, '1 suggerimento nuovo dal portale cliente', '{n} suggerimenti nuovi dal portale cliente'),
-    short: (n) => n_(n, '1 suggerimento', '{n} suggerimenti'),
+    short: (n) => n_(n, '1 suggerimento dal portale', '{n} suggerimenti dal portale'),
     action: 'Leggi',
     to: (id) => `/clients/${id}/settings/portal`,
   },
@@ -59,7 +60,7 @@ export const ATTENTION = {
   new_pages: {
     tone: 'muted',
     text: (n) => n_(n, '1 pagina nuova aggiunta dall’aggiornamento automatico', '{n} pagine nuove aggiunte dall’aggiornamento automatico'),
-    short: (n) => n_(n, '1 pagina nuova', '{n} pagine nuove'),
+    short: (n) => n_(n, '1 pagina nuova da rivedere', '{n} pagine nuove da rivedere'),
     action: 'Rivedile',
     to: (id) => `/clients/${id}/crawling`,
   },
@@ -89,8 +90,15 @@ export function attentionByClient(items) {
   return [...map.values()]
 }
 
-/** "Nessuna cosa da vedere." / "1 cosa da vedere." / "3 cose da vedere." */
-export const attentionSummary = (count) => (count === 0 ? 'Niente da vedere.' : count === 1 ? '1 cosa da vedere.' : `${count} cose da vedere.`)
+/**
+ * "Niente da vedere." / "1 cosa da vedere." / "3 cose da vedere." With `clients` (the home): always both units, so
+ * the count never changes meaning: "4 cose da vedere in 2 clienti."
+ */
+export const attentionSummary = (count, clients) => {
+  if (count === 0) return 'Niente da vedere.'
+  const things = count === 1 ? '1 cosa da vedere' : `${count} cose da vedere`
+  return clients == null ? `${things}.` : `${things} in ${clients === 1 ? '1 cliente' : `${clients} clienti`}.`
+}
 
 /**
  * Items for every client the user can see (clientId omitted) or for one client. Resolves to null when the list could

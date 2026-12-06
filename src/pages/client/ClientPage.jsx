@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { standaloneUrl, BRAND } from '../../lib/brand'
-import { supabase } from '../../lib/supabase'
+import { supabase, realOnly } from '../../lib/supabase'
 import { useRecrawlRun, RecrawlRunButton, RecrawlRunStatus, recrawlMeaning } from '../../components/RecrawlRun'
 import { fmtDateTime } from '../../lib/utils'
 import { StatusBadge, Spinner, EmptyState } from '../../components/ui'
@@ -50,6 +50,14 @@ export default function ClientPage() {
   }
 
   useEffect(() => { reload() }, [id])
+  // a ready assistant that never had a real conversation (the Prova tab's tests do not count)
+  const [unused, setUnused] = useState(false)
+  useEffect(() => {
+    let live = true
+    realOnly((real) => { const q = supabase.from('wa_conversations').select('id', { count: 'exact', head: true }).eq('client_id', id); return real ? q.eq('is_test', false) : q })
+      .then(({ count, error }) => { if (live) setUnused(!error && count === 0) })
+    return () => { live = false }
+  }, [id])
   useEffect(() => { if (client?.name) document.title = `${client.name} · ${BRAND}`; return () => { document.title = BRAND } }, [client?.name])
 
   useEffect(() => {
@@ -103,7 +111,7 @@ export default function ClientPage() {
           </nav>
           <div className="row wrap" style={{ gap: 12 }}>
             <h1>{client.name}</h1>
-            <StatusBadge status={client.status} />
+            <StatusBadge status={client.status === 'ready' && unused ? 'unused' : client.status} />
           </div>
           {client.domain && <a className="mono small" href={client.domain} target="_blank" rel="noopener" style={{ color: 'var(--textSecondary)', display: 'inline-block', marginTop: 6 }}>{client.domain.replace(/^https?:\/\//, '')}</a>}
         </div>

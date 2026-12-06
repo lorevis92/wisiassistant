@@ -30,6 +30,8 @@ export function Stat({ k, v, s, featured = false }) {
 export function StatusBadge({ status }) {
   const map = {
     ready: ['green', 'Pronto'],
+    // ready, but no real conversation yet: not "Pronto" in green next to "forse non è sul sito"
+    unused: ['yellow', 'Pronto, nessuna conversazione'],
     crawling: ['yellow', 'Lettura in corso'],
     mapping: ['yellow', 'Mappatura'],
     indexing: ['yellow', 'Indicizzazione'],

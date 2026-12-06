@@ -151,17 +151,22 @@ export default function Overview({ client }) {
       })
     }
     const total = out.reduce((a, d) => a + d.value, 0)
+    // the average counts only the days the assistant has been live: 3 conversations in 2 days are 1,5 a day, not 0,4
+    const liveDays = live != null ? Math.min(span, live) : span
     // the caption says exactly what the axis shows
     const caption = span === DAYS ? `Ultimi ${DAYS} giorni`
       : live != null && live < 7 ? `Ultimi 7 giorni · prima conversazione il ${fmtDate(att.first_conversation_at)}`
       : `Dal ${fmtDate(att.first_conversation_at)}, giorno della prima conversazione`
-    return { data: out, span, total, avg: total / span, caption }
+    return { data: out, span, total, avg: total / liveDays, liveDays, caption }
   }, [convDays, att?.first_conversation_at])
 
   const loading = !att || !s
   const gaps = att ? groupQuestions(att.recent_no_answer || []) : []
   const referrals = att ? groupQuestions(att.recent_referrals || []) : []
-  const neverUsed = att && s ? (att.first_conversation_at === undefined ? (s.conversations_30d ?? 0) === 0 : !att.first_conversation_at) : false
+  // known early from "Da vedere" (install item) so a never-used client does not flash empty tiles first
+  const installItem = !!items && items.some((x) => x.kind === 'install')
+  const neverUsed = installItem || (att && s ? (att.first_conversation_at === undefined ? (s.conversations_30d ?? 0) === 0 : !att.first_conversation_at) : false)
+  const waiting = loading && items === null // nothing known yet: a quiet line instead of empty tiles
   const first = att?.first_conversation_at
   const tokens = [s?.tokens_30d, s?.test_tokens_30d, s?.faq_tokens_30d].some((x) => Number(x) > 0)
 
@@ -184,8 +189,12 @@ export default function Overview({ client }) {
           <span>Non riesco a caricare numeri e domande dei visitatori. Controlla la connessione e riprova.</span>
           <button type="button" className="btn sm" onClick={load}>Riprova</button>
         </div>
+      ) : waiting ? (
+        <p className="overview-note small muted" role="status">Carico numeri e domande dei visitatori…</p>
       ) : neverUsed ? (
-        <p className="overview-note small secondary">Numeri, andamento e domande dei visitatori compaiono qui dopo le prime conversazioni.</p>
+        <p className="overview-note small secondary">
+          Numeri, andamento e domande dei visitatori compaiono qui dopo le prime conversazioni. Intanto puoi provare le risposte nella scheda <Link to={`/clients/${client.id}/tests`}>Prova</Link>.
+        </p>
       ) : (
         <>
           <div className="grid4 overview-stats">
@@ -206,7 +215,7 @@ export default function Overview({ client }) {
               <h2 className="card-title" style={{ margin: 0 }}>Conversazioni al giorno</h2>
               {chart && <span className="small muted">
                 {chart.caption}
-                {chart.total > 0 && <> · media <span className="num">{chart.avg.toLocaleString('it-IT', { maximumFractionDigits: 1 })}</span> al giorno</>}
+                {chart.total > 0 && <> · media <span className="num">{chart.avg.toLocaleString('it-IT', { maximumFractionDigits: 1 })}</span> al giorno{chart.liveDays < chart.span ? ' da quando è online' : ''}</>}
               </span>}
             </div>
             {chart === null ? <div style={{ height: 200 }} aria-hidden="true" /> : chart.total === 0 ? (

@@ -468,20 +468,27 @@ label.chip:has(input:checked) { border-color: var(--primaryBorder); background: 
 .org-card-name { font-family: var(--font-display); font-size: 19px; font-weight: 600; letter-spacing: -0.02em; color: var(--heading); line-height: 1.2; overflow-wrap: anywhere; transition: color var(--t-fast) var(--ease); }
 .org-card-meta { color: var(--textSecondary); font-size: var(--fs-sm); }
 .org-card-signals { width: 100%; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
-.org-card-signals-title { font-size: var(--fs-xs); font-weight: 600; color: var(--textSecondary); }
+.org-card-signals-title { font-size: var(--fs-sm); font-weight: 600; color: var(--textSecondary); }
 .org-signals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .org-signals li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 7px 0; border-top: 1px solid var(--border); }
 .org-signals li:first-child { border-top: 0; padding-top: 2px; }
-.org-signal-client { font-size: var(--fs-sm); font-weight: 600; color: var(--heading); }
+.org-signal-client { font-size: var(--fs-md); font-weight: 600; color: var(--heading); }
+.org-card-urgent { margin-left: 8px; padding: 1px 8px; border-radius: var(--r-pill); background: var(--yellowSoft); color: var(--heading); font-weight: 600; }
+/* one organization: the card can be wider, so the clients' rows are not cramped */
+.org-grid.single { grid-template-columns: minmax(0, 640px); }
 .org-signal-client:hover { color: var(--primary); }
 .cell-todo { min-width: 190px; max-width: 340px; }
 .skeleton-line { display: inline-block; width: 72px; height: 10px; border-radius: 5px; background: var(--surfaceAlt); vertical-align: middle; }
 /* one client's "Da vedere" items in a few words (home cards, Clienti table) */
 .att-tags { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; }
-.att-tag { display: inline-flex; align-items: baseline; gap: 7px; font-size: var(--fs-sm); color: var(--textSecondary); line-height: 1.45; }
-.att-tag:hover { color: var(--heading); }
+.att-tag { display: inline-flex; align-items: baseline; gap: 7px; font-size: var(--fs-md); color: var(--primary); line-height: 1.45; }
+/* links that look like links: link colour and a quiet underline that firms up on hover */
+.att-tag-text { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
+.att-tag:hover { text-decoration: none; }
+.att-tag:hover .att-tag-text { text-decoration-color: currentColor; }
+.att-urgent { font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--heading); }
 .att-tag::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--textMuted); opacity: .7; transform: translateY(-1px); }
-.att-tag.yellow, .att-tag.red { color: var(--text); font-weight: 500; }
+.att-tag.yellow, .att-tag.red { font-weight: 500; }
 .att-tag.yellow::before { background: var(--yellow); opacity: 1; box-shadow: 0 0 8px var(--yellow); }
 .att-tag.red::before { background: var(--danger); opacity: 1; box-shadow: 0 0 8px var(--danger); }
 .org-signal-more { all: unset; cursor: pointer; font-size: var(--fs-sm); color: var(--primary); padding: 4px 0; }
@@ -766,7 +773,8 @@ button.chip.on, .chip.on { border-color: var(--primaryBorder); background: var(-
   .btn, .btn.sm, .select.sm, button.chip, .qtab { min-height: 40px; }
   /* inline links stay inline, with a taller hit area that does not move the layout */
   .crumbs a, .overview-foot a, .page-head a.mono { display: inline-block; padding-block: 11px; margin-block: -11px; }
-  .att-tag, .org-signal-client { padding-block: 10px; margin-block: -10px; }
+  .att-tag, .org-signal-client { padding-block: 11px; margin-block: -11px; }
+  .org-signal-client { display: inline-block; min-width: 44px; }
   .org-signals li { padding: 10px 0; row-gap: 6px; }
   details > summary.small { padding-block: 10px; margin-block: -10px; }
   .mobilenav a { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
