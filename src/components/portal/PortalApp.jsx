@@ -23,9 +23,10 @@ const PERIODS = [
   { id: 'prev', label: 'Mese scorso', range: () => { const d = new Date(); return [isoLocal(new Date(d.getFullYear(), d.getMonth() - 1, 1)), isoLocal(new Date(d.getFullYear(), d.getMonth(), 0))] } },
   { id: 'custom', label: 'Personalizzato' },
 ]
-// Report second: it is what the client takes to its superiors
+// Conversazioni second (the heart of the portal), then Report: what the client takes to its superiors
 const TABS = [
   ['overview', 'Panoramica'],
+  ['conversations', 'Conversazioni'],
   ['reports', 'Report'],
   ['questions', 'Argomenti e domande'],
   ['satisfaction', 'Soddisfazione'],
@@ -81,7 +82,7 @@ export default function PortalApp({ api, apiFile, preview = false, onLogout, onA
   const p = me.portal
   const privacy = p.privacy
   const css = portalColorCss(p.color, '.portal')
-  const showPeriod = ['overview', 'questions', 'satisfaction', 'improve'].includes(tab)
+  const showPeriod = ['overview', 'conversations', 'questions', 'satisfaction', 'improve'].includes(tab)
   const ask = (item) => setSuggestFor(item)
 
   return (
@@ -131,6 +132,7 @@ export default function PortalApp({ api, apiFile, preview = false, onLogout, onA
 
       {showPeriod && !range && <div className="callout small" role="note">Scegli un periodo valido (la data di inizio prima di quella di fine).</div>}
       {tab === 'overview' && range && <Overview call={call} range={range} slug={p.slug} onReports={() => setTab('reports')} />}
+      {tab === 'conversations' && range && <Conversations call={call} range={range} privacy={privacy} onOpen={setOpenConv} reload={sugReload} />}
       {tab === 'questions' && range && <Questions call={call} range={range} />}
       {tab === 'satisfaction' && range && <Satisfaction call={call} range={range} privacy={privacy} onOpen={setOpenConv} onSuggest={ask} />}
       {tab === 'improve' && range && <Improve call={call} range={range} privacy={privacy} onOpen={setOpenConv} onSuggest={ask} />}
@@ -287,6 +289,118 @@ function StatTile({ k, v, prev, hint }) {
   )
 }
 
+const CONV_FILTERS = [
+  ['all', 'Tutte'],
+  ['up', 'Con pollice su'],
+  ['down', 'Con pollice giù'],
+  ['unanswered', 'Senza risposta'],
+  ['suggested', 'Con suggerimento inviato'],
+]
+
+/**
+ * Every conversation of the period, newest first, 30 at a time ("Mostra altre"). Quick filters with their counts,
+ * search in the text as the privacy shows it; with "nascoste" only date, channel, messages and thumbs, nothing opens.
+ */
+function Conversations({ call, range, privacy, onOpen, reload }) {
+  const texts = privacy !== 'none'
+  const [filter, setFilter] = useState('all')
+  const [typed, setTyped] = useState('')
+  const [q, setQ] = useState('')
+  const [state, setState] = useState({ items: null, error: null, more: false })
+  const [meta, setMeta] = useState(null) // { total, next_offset, counts, search_capped }
+  const [tries, setTries] = useState(0)
+  const live = useRef(0)
+
+  // the search starts when typing stops (or at once with Invio)
+  useEffect(() => { const t = setTimeout(() => setQ(typed.trim()), 400); return () => clearTimeout(t) }, [typed])
+
+  const fetchPage = async (offset) => {
+    const id = ++live.current
+    if (!offset) { setState({ items: null, error: null, more: false }) } else setState((x) => ({ ...x, more: true, error: null }))
+    try {
+      const r = await call('conversations', { ...range, filter, q: q.length >= 2 ? q : '', offset })
+      if (id !== live.current) return
+      setMeta(r)
+      setState((x) => ({ items: offset ? [...(x.items || []), ...r.items] : r.items, error: null, more: false }))
+    } catch (e) {
+      if (id !== live.current) return
+      setState((x) => ({ ...x, error: e.message, more: false }))
+    }
+  }
+  useEffect(() => { fetchPage(0) }, [range.from, range.to, filter, q, reload, tries])
+
+  const counts = meta?.counts
+  const searching = q.length >= 2
+  return (
+    <div className="col" style={{ gap: 12 }}>
+      <div className="portal-conv-tools">
+        <div className="portal-chips portal-filters" role="radiogroup" aria-label="Quali conversazioni">
+          {CONV_FILTERS.map(([id, label]) => (
+            <button key={id} type="button" role="radio" aria-checked={filter === id} className={`chip ${filter === id ? 'on' : ''}`} onClick={() => setFilter(id)}>
+              {label}{counts ? <span className="num"> {nf(counts[id])}</span> : null}
+            </button>
+          ))}
+        </div>
+        {texts && (
+          <form role="search" className="portal-search" onSubmit={(e) => { e.preventDefault(); setQ(typed.trim()) }}>
+            <label className="sr-only" htmlFor="pt-conv-q">Cerca nelle conversazioni</label>
+            <input id="pt-conv-q" className="input" type="search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Cerca una parola nelle conversazioni" maxLength={80} />
+          </form>
+        )}
+      </div>
+      <div className="small muted" aria-live="polite">
+        {state.items && meta && (searching
+          ? `${nf(meta.total)} ${meta.total === 1 ? 'conversazione contiene' : 'conversazioni contengono'} “${q}”${meta.search_capped ? ' (cercato nelle prime 400 trovate: restringi il periodo per cercare in tutte)' : ''}.`
+          : `${nf(meta.total)} ${meta.total === 1 ? 'conversazione' : 'conversazioni'} nel periodo, dalla più recente.`)}
+        {!texts && ' I testi non sono visibili in questo portale.'}
+        {privacy === 'anonymized' && searching && ' La ricerca guarda il testo come lo vedi, con i dati personali nascosti.'}
+      </div>
+      {state.error && !state.items && <Failed error={state.error} retry={() => setTries((n) => n + 1)} />}
+      {!state.items && !state.error && <Loading />}
+      {state.items && !state.items.length && (
+        <div className="card"><EmptyState icon="chat" title={searching ? 'Nessuna conversazione con questa parola' : 'Nessuna conversazione'}>
+          {searching ? 'Prova con un’altra parola o un periodo più lungo.' : filter === 'all' ? 'Nel periodo scelto nessun visitatore ha scritto all’assistente.' : 'Nessuna conversazione di questo tipo nel periodo scelto.'}
+        </EmptyState></div>
+      )}
+      {state.items?.length > 0 && (
+        <ul className="portal-convs">
+          {state.items.map((c, i) => {
+            const body = (
+              <>
+                <span className="portal-conv-top">
+                  <span className="num">{dayTime(c.created_at)}</span>
+                  {c.channel && <span>{CHANNEL[c.channel] || c.channel}</span>}
+                </span>
+                {texts && <span className="portal-conv-preview">{c.preview || <span className="muted">Nessuna domanda scritta</span>}</span>}
+                <span className="portal-conv-meta">
+                  <span className="num">{c.messages} {c.messages === 1 ? 'messaggio' : 'messaggi'}</span>
+                  {c.up > 0 && <span className="portal-conv-thumb"><Thumb small /> <span className="num">{c.up}</span><span className="sr-only"> {c.up === 1 ? 'risposta votata utile' : 'risposte votate utili'}</span></span>}
+                  {c.down > 0 && <span className="portal-conv-thumb down"><Thumb small down /> <span className="num">{c.down}</span><span className="sr-only"> {c.down === 1 ? 'risposta votata non utile' : 'risposte votate non utili'}</span></span>}
+                  {c.unanswered && <span className="badge yellow">senza risposta</span>}
+                  {c.suggested && <span className="badge">suggerimento inviato</span>}
+                </span>
+              </>
+            )
+            return (
+              <li key={`${c.id || 'x'}-${c.created_at}-${i}`}>
+                {c.id
+                  ? <button type="button" className="portal-conv" onClick={() => onOpen(c.id)}><span className="sr-only">Apri la conversazione: </span>{body}</button>
+                  : <div className="portal-conv static">{body}</div>}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {state.error && state.items && <Failed error={state.error} retry={() => fetchPage(state.items.length)} />}
+      {meta?.next_offset != null && state.items && (
+        <button type="button" className="btn portal-more" disabled={state.more} onClick={() => fetchPage(meta.next_offset)}>
+          {state.more ? 'Carico…' : `Mostra altre (${nf(meta.total - state.items.length)} ancora)`}
+        </button>
+      )}
+    </div>
+  )
+}
+
 function Questions({ call, range }) {
   const { data, error, retry } = useData(call, 'faq', range, [range.from, range.to])
   if (error) return <Failed error={error} retry={retry} />
@@ -378,9 +492,9 @@ function Satisfaction({ call, range, privacy, onOpen, onSuggest }) {
 }
 
 /** Line thumb in the current colour (the emoji drew in the platform's yellow, outside the client's colours). */
-function Thumb({ down }) {
+function Thumb({ down, small }) {
   return (
-    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={down ? { transform: 'rotate(180deg)' } : undefined}>
+    <svg width={small ? 15 : 26} height={small ? 15 : 26} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={down ? { transform: 'rotate(180deg)' } : undefined}>
       <path d="M7 10v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3Z" /><path d="M7 10l4-7a2.5 2.5 0 0 1 2.5 2.5V9h5.2a2 2 0 0 1 2 2.3l-1.3 8A2 2 0 0 1 17.4 21H7" />
     </svg>
   )
@@ -431,6 +545,8 @@ function AnswerList({ call, range, kind, privacy, onOpen, onSuggest }) {
   )
 }
 
+/** Open overlays, newest last: Esc closes only the one on top (the suggestion over its conversation). */
+const overlays = []
 /** Overlay drawn inside .portal (the client's colour applies). */
 function Overlay({ title, onClose, children, wide }) {
   const box = useRef(null)
@@ -438,11 +554,21 @@ function Overlay({ title, onClose, children, wide }) {
   close.current = onClose
   useEffect(() => {
     const opener = document.activeElement
-    // Esc closes this window only, not the Sardesk preview around the portal (capture phase, stopped here)
-    const k = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close.current() } }
+    const me = {}
+    overlays.push(me)
+    // Esc closes the top window only, never the Sardesk preview around the portal (capture phase, stopped here)
+    const k = (e) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation(); e.preventDefault()
+      if (overlays[overlays.length - 1] === me) close.current()
+    }
     window.addEventListener('keydown', k, true)
     if (!box.current?.contains(document.activeElement)) box.current?.focus()
-    return () => { window.removeEventListener('keydown', k, true); if (opener && document.contains(opener)) opener.focus?.() }
+    return () => {
+      window.removeEventListener('keydown', k, true)
+      overlays.splice(overlays.indexOf(me), 1)
+      if (opener && document.contains(opener)) opener.focus?.()
+    }
   }, [])
   return (
     <div className="portal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
@@ -525,7 +651,7 @@ function Suggestions({ call, reload }) {
   const { data, error, retry } = useData(call, 'suggestions', {}, [reload])
   if (error) return <Failed error={error} retry={retry} />
   if (!data) return <Loading />
-  if (!data.suggestions.length) return <div className="card"><EmptyState icon="chat" title="Nessun suggerimento ancora">Su ogni risposta (in Soddisfazione e Da migliorare) puoi premere “Suggerisci una miglioria” e scrivere cosa andrebbe detto o corretto.</EmptyState></div>
+  if (!data.suggestions.length) return <div className="card"><EmptyState icon="chat" title="Nessun suggerimento ancora">Su ogni risposta (in Conversazioni, Soddisfazione e Da migliorare) puoi premere “Suggerisci una miglioria” e scrivere cosa andrebbe detto o corretto.</EmptyState></div>
   return (
     <div className="col" style={{ gap: 10 }}>
       {data.suggestions.map((s) => {

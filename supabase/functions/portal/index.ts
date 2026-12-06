@@ -111,6 +111,7 @@ Deno.serve(async (req) => {
       case 'faq': return await modeFaq(sb, ctx, b)
       case 'answers': return await modeAnswers(sb, ctx, b)
       case 'conversation': return await modeConversation(sb, ctx, b)
+      case 'conversations': return await modeConversations(sb, ctx, b)
       case 'reports': return await modeReports(sb, ctx)
       case 'report_pdf': return await modeReportPdf(sb, ctx, b)
       case 'suggestions': return await modeSuggestions(sb, ctx)
@@ -423,6 +424,92 @@ async function modeAnswers(sb: any, ctx: Ctx, b: any) {
   }
   items.sort((x, y) => (x.created_at < y.created_at ? 1 : -1))
   return json({ kind, items: items.slice(0, 100), total })
+}
+
+/**
+ * "Conversazioni": every real conversation of the period (tests never), newest first, a page at a time.
+ * Filters: all, up / down (a visitor's 👍 / 👎 on an answer), unanswered (a question without content found),
+ * suggested (the client sent a suggestion on it). Search: words in the text as the privacy shows it (masked text
+ * with "anonimizzate": a hidden name or email never makes a conversation match); none with "nascoste".
+ * Each item: date, channel, messages, thumbs; the first question only when the privacy shows texts.
+ */
+const CONV_PAGE = 30
+const SEARCH_MAX = 400 // conversations whose raw text matches, checked against the text the client sees
+
+async function modeConversations(sb: any, ctx: Ctx, b: any) {
+  const { from, to } = period(b)
+  const filter = ['all', 'up', 'down', 'unanswered', 'suggested'].includes(b.filter) ? b.filter : 'all'
+  const offset = Math.max(0, Math.min(100_000, Number(b.offset) || 0))
+  const q = ctx.privacy === 'none' ? '' : str(b.q, 80)
+  const start = `${from}T00:00:00Z`, end = `${to}T23:59:59.999Z`
+  const convs = await realConversations(sb, ctx.client.id, start, end, ['id,created_at,channel', 'id,created_at'])
+  convs.sort((x: any, y: any) => (x.created_at < y.created_at ? 1 : -1))
+  const real = new Set(convs.map((c: any) => c.id))
+
+  // conversations of the period with a message of a kind (one request, joined on the conversation; tests dropped)
+  const withMessages = async (where: (x: any) => any) => {
+    const out = new Set<string>()
+    for (let a = 0; a < 20_000; a += 1000) {
+      const { data, error } = await where(sb.from('wa_messages').select('conversation_id, conversation:wa_conversations!inner(client_id, created_at)')
+        .eq('conversation.client_id', ctx.client.id).gte('conversation.created_at', start).lte('conversation.created_at', end)).range(a, a + 999)
+      if (error) { console.warn('portal conversations', error.message); break }
+      for (const m of data || []) if (real.has(m.conversation_id)) out.add(m.conversation_id)
+      if (!data || data.length < 1000) break
+    }
+    return out
+  }
+  const [up, down, unanswered, suggested] = await Promise.all([
+    withMessages((x) => x.eq('role', 'assistant').eq('feedback', 1)),
+    withMessages((x) => x.eq('role', 'assistant').eq('feedback', -1)),
+    withMessages((x) => x.eq('role', 'user').eq('no_answer', true)),
+    sb.from('wa_portal_suggestions').select('conversation_id').eq('client_id', ctx.client.id).not('conversation_id', 'is', null).limit(5000)
+      .then(({ data }: any) => new Set<string>((data || []).map((r: any) => r.conversation_id).filter((id: string) => real.has(id)))),
+  ])
+  const sets: Record<string, Set<string>> = { up, down, unanswered, suggested }
+  let list = filter === 'all' ? convs : convs.filter((c: any) => sets[filter].has(c.id))
+
+  let searchCapped = false
+  if (q.length >= 2) {
+    const pat = `%${q.replace(/%/g, '_')}%` // a typed % is not "anything": it matches one character, like _
+    const hit = await withMessages((x) => x.in('role', ['user', 'assistant']).ilike('content', pat))
+    let cand = list.filter((c: any) => hit.has(c.id))
+    if (cand.length > SEARCH_MAX) { cand = cand.slice(0, SEARCH_MAX); searchCapped = true }
+    if (ctx.privacy !== 'full' && cand.length) {
+      // the match must be in the text the client sees: masked names, emails, phones do not count
+      const ids = cand.map((c: any) => c.id)
+      const [meta, msgs] = await Promise.all([convMeta(sb, ids), convMessages(sb, ids)])
+      const needle = q.toLocaleLowerCase('it')
+      cand = cand.filter((c: any) => {
+        const ms = msgs[c.id] || []
+        const masks = masksFor(meta[c.id], ms)
+        return ms.some((m) => (m.role === 'user' || m.role === 'assistant') && shown(ctx.privacy, m.content, masks).toLocaleLowerCase('it').includes(needle))
+      })
+    }
+    list = cand
+  }
+
+  const page = list.slice(offset, offset + CONV_PAGE)
+  const ids = page.map((c: any) => c.id)
+  const [meta, msgs] = ids.length ? await Promise.all([convMeta(sb, ids), convMessages(sb, ids)]) : [{}, {}] as any
+  const items = page.map((c: any) => {
+    const ms: any[] = (msgs[c.id] || []).filter((m: any) => m.role !== 'system')
+    const first = ms.find((m) => m.role === 'user')
+    const masks = ctx.privacy === 'full' || ctx.privacy === 'none' ? [] : masksFor(meta[c.id], ms)
+    return {
+      id: ctx.privacy === 'none' ? null : c.id, // "nascoste": the conversation does not open
+      created_at: c.created_at, channel: c.channel || meta[c.id]?.channel || null,
+      messages: ms.length,
+      up: ms.filter((m) => m.role === 'assistant' && m.feedback === 1).length,
+      down: ms.filter((m) => m.role === 'assistant' && m.feedback === -1).length,
+      unanswered: unanswered.has(c.id), suggested: suggested.has(c.id),
+      preview: ctx.privacy === 'none' || !first ? '' : shown(ctx.privacy, first.content, masks).replace(/\s+/g, ' ').trim().slice(0, 220),
+    }
+  })
+  return json({
+    items, total: list.length, next_offset: offset + CONV_PAGE < list.length ? offset + CONV_PAGE : null,
+    counts: { all: convs.length, up: up.size, down: down.size, unanswered: unanswered.size, suggested: suggested.size },
+    search: q, search_capped: searchCapped, texts: ctx.privacy !== 'none',
+  })
 }
 
 async function modeConversation(sb: any, ctx: Ctx, b: any) {
