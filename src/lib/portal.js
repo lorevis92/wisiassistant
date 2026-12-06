@@ -28,7 +28,8 @@ async function asJson(res) {
       console.warn('portal', res.status, j.error || text.slice(0, 200))
       throw new Error('Non sono riuscito a caricare i dati. Riprova tra qualche minuto.')
     }
-    throw new Error(j.error || 'Operazione non riuscita. Riprova tra qualche minuto.')
+    // login blocked after wrong attempts: the page stops the form and shows the support contact
+    throw Object.assign(new Error(j.error || 'Operazione non riuscita. Riprova tra qualche minuto.'), { locked: !!j.locked, support: j.support || '' })
   }
   return j
 }

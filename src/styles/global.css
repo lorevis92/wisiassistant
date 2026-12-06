@@ -665,6 +665,7 @@ html.portal-plain body { background: var(--bg); }
 .portal-newreport { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--primaryBorder); border-radius: var(--r-card); background: var(--grad-soft); }
 .portal-newreport b { color: var(--heading); }
 .portal-support { margin: 14px 0 0; text-align: center; }
+.portal-support.inline { margin: 6px 0 0; text-align: left; font-weight: 600; }
 .portal-support a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .portal-theme { min-width: 40px; min-height: 40px; justify-content: center; }
 .portal-dialog:focus { outline: none; }

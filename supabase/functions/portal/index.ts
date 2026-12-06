@@ -203,16 +203,24 @@ async function modeLogin(sb: any, req: Request, b: any) {
   const portal = await portalBySlug(sb, b.slug)
   if (!portal) { await verifyPassword(password, null); return err('Portale non disponibile', 404) }
   const ipKey = `ip:${portal.client_id}:${await sha256(clientIp(req))}`, portalKey = `portal:${portal.client_id}`
-  const until = await lockedUntil(sb, [ipKey, portalKey])
-  if (until) {
+  // after 5 wrong attempts the page stops accepting new ones and sends the client to us (the support contact)
+  const blocked = (until: number) => {
     const min = Math.max(1, Math.ceil((until - Date.now()) / 60_000))
-    return err(`Troppi tentativi non riusciti: riprova tra ${min} ${min === 1 ? 'minuto' : 'minuti'}.`, 429)
+    const support = cleanSettings(portal.settings).support
+    return json({
+      error: `Troppi tentativi sbagliati: l’accesso è sospeso per ${min} ${min === 1 ? 'minuto' : 'minuti'}. ${support ? 'Per entrare rivolgiti all’assistenza.' : 'Per entrare rivolgiti a chi ti ha dato l’accesso.'}`,
+      locked: true, support,
+    }, 429)
   }
+  const until = await lockedUntil(sb, [ipKey, portalKey])
+  if (until) return blocked(until)
   const userOk = !!portal.username && await sameText(username.toLowerCase(), String(portal.username).toLowerCase())
   const passOk = await verifyPassword(password, portal.password_hash)
   if (!userOk || !passOk || !portal.password_hash) {
     await recordFailure(sb, ipKey, MAX_FAIL_IP)
     await recordFailure(sb, portalKey, MAX_FAIL_PORTAL)
+    const now = await lockedUntil(sb, [ipKey, portalKey])
+    if (now) return blocked(now)
     return err('Nome utente o password non corretti', 401)
   }
   await sb.from('wa_portal_login_attempts').delete().eq('key', ipKey)
@@ -236,7 +244,8 @@ async function adminGet(sb: any, req: Request, b: any) {
   if (error) return err('Esegui la migrazione 0026_client_portal.sql per usare il portale cliente.', 503)
   const { count: sessions } = p ? await sb.from('wa_portal_sessions').select('token_hash', { count: 'exact', head: true }).eq('client_id', c.id).gt('expires_at', new Date().toISOString()) : { count: 0 }
   return json({
-    portal: p ? { enabled: p.enabled, slug: p.slug, username: p.username || '', has_password: !!p.password_hash, password_set_at: p.password_set_at, settings: cleanSettings(p.settings), updated_at: p.updated_at, active_sessions: sessions || 0 } : null,
+    // the password is shown in clear to whoever manages the client (0029); one set before 0029 must be written again
+    portal: p ? { enabled: p.enabled, slug: p.slug, username: p.username || '', has_password: !!p.password_hash, password: p.password_plain || '', password_reset: !!p.password_hash && !p.password_plain, password_set_at: p.password_set_at, settings: cleanSettings(p.settings), updated_at: p.updated_at, active_sessions: sessions || 0 } : null,
     defaults: { slug: String(c.slug || '').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 60), name: c.name, color: c.report_brand?.color || c.widget?.color || '' },
   })
 }
@@ -259,12 +268,16 @@ async function adminSave(sb: any, req: Request, b: any) {
   if (enabled && (!username || !(password || cur?.password_hash))) return err('Per attivare il portale servono nome utente e password.')
   const now = new Date().toISOString()
   const row: any = { client_id: b.client_id, enabled, slug, username: username || null, settings: cleanSettings(b.settings), updated_at: now }
-  if (password) { row.password_hash = await hashPassword(password); row.password_set_at = now }
+  const newPassword = !!password && password !== (cur?.password_plain || '')
+  if (newPassword) { row.password_hash = await hashPassword(password); row.password_plain = password; row.password_set_at = now }
   const { error } = await sb.from('wa_portals').upsert(row, { onConflict: 'client_id' })
+  if (error && /password_plain/.test(error.message)) return err('Esegui la migrazione 0029_portal_password_visible.sql per salvare la password del portale.', 503)
   if (error) return err(/duplicate|unique/i.test(error.message) ? 'Questo link è già usato da un altro portale.' : error.message)
+  // a new password also lifts the block after wrong attempts: the client can enter right away
+  if (newPassword) await sb.from('wa_portal_login_attempts').delete().or(`key.eq.portal:${b.client_id},key.like.ip:${b.client_id}:*`)
   // a new password or a different username logs out whoever is inside
   const changedUser = cur && (cur.username || '') !== (username || '')
-  if (password || changedUser) await sb.from('wa_portal_sessions').delete().eq('client_id', b.client_id)
+  if (newPassword || changedUser) await sb.from('wa_portal_sessions').delete().eq('client_id', b.client_id)
   return await adminGet(sb, req, b)
 }
 

@@ -7,10 +7,10 @@ import PortalApp from '../../components/portal/PortalApp'
 import { fmtDateTime } from '../../lib/utils'
 
 /**
- * "Portale cliente" (Impostazioni dell'assistente): link, single access (username + password, stored as a hash by the
+ * "Portale cliente" (Impostazioni dell'assistente): link, single access (username + password: hash for the login, and in clear for Sardesk since 0029, via the
  * portal function), branding, privacy of the conversations, preview "come lo vede il cliente", and the clients'
  * suggestions with their status. Settings are read and written only through the portal function (the table holds the
- * password hash and is closed to the browser); suggestions are read here directly (RLS: access to the client).
+ * password and is closed to the browser); suggestions are read here directly (RLS: access to the client).
  */
 const ORIGIN = typeof window !== 'undefined' ? window.location.origin : ''
 const PRIVACY = [
@@ -31,8 +31,7 @@ export default function PortalSettings({ client }) {
   const [state, setState] = useState(null) // { portal, defaults } from the function
   const [loadError, setLoadError] = useState(null)
   const [f, setF] = useState(null)
-  const [password, setPassword] = useState('') // new password, sent once and never shown again
-  const [changing, setChanging] = useState(false)
+  const [password, setPassword] = useState('') // the portal password, in clear (0029): always visible and editable
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [preview, setPreview] = useState(false)
@@ -46,26 +45,30 @@ export default function PortalSettings({ client }) {
       settings: { name: '', logo_url: '', color: r.defaults.color || '', welcome: '', hide_brand: false, privacy: 'anonymized', support: '', ...(p?.settings || {}) },
     })
   }
+  useEffect(() => { if (state) setPassword(state.portal?.password || '') }, [state])
   useEffect(() => { portalAdmin('admin_get', { client_id: client.id }).then(fill).catch((e) => setLoadError(e.message)) }, [client.id])
 
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }))
   const setS = (k, v) => setF((x) => ({ ...x, settings: { ...x.settings, [k]: v } }))
   const link = f ? `${ORIGIN}/p/${f.slug || '…'}` : ''
   const hasPassword = state?.portal?.has_password
+  const savedPassword = state?.portal?.password || ''
+  const resetNeeded = !!state?.portal?.password_reset && !password
+  const changedPassword = password !== savedPassword
   const dirty = useMemo(() => {
     if (!state || !f) return false
     const p = state.portal
-    return !p || p.enabled !== f.enabled || p.slug !== f.slug || (p.username || '') !== f.username || JSON.stringify(p.settings) !== JSON.stringify(f.settings) || !!password
-  }, [state, f, password])
+    return !p || p.enabled !== f.enabled || p.slug !== f.slug || (p.username || '') !== f.username || JSON.stringify(p.settings) !== JSON.stringify(f.settings) || changedPassword
+  }, [state, f, changedPassword])
 
   const save = async (patch = {}) => {
     setBusy(true)
     try {
-      const body = { client_id: client.id, ...f, ...patch, ...(password ? { password } : {}) }
+      if (changedPassword && password.length < 10) throw new Error('La password deve avere almeno 10 caratteri.')
+      const body = { client_id: client.id, ...f, ...patch, ...(changedPassword ? { password } : {}) }
       const r = await portalAdmin('admin_save', body)
       fill(r)
-      setToast(password ? 'Salvato. La nuova password vale da subito: chi era dentro deve accedere di nuovo' : 'Portale salvato')
-      setPassword(''); setChanging(false)
+      setToast(changedPassword ? 'Salvato. La nuova password vale da subito: chi era dentro deve accedere di nuovo' : 'Portale salvato')
     } catch (e) { setToast(e.message) }
     setBusy(false)
   }
@@ -90,7 +93,7 @@ export default function PortalSettings({ client }) {
   }
   if (!f) return <div className="empty">Caricamento…</div>
   const color = /^#[0-9a-f]{6}$/i.test(f.settings.color || '') ? f.settings.color : ''
-  const canEnable = !!f.username && (hasPassword || !!password)
+  const canEnable = !!f.username && (password.length >= 10 || (hasPassword && !changedPassword))
 
   return (
     <div className="col" style={{ gap: 16 }}>
@@ -133,34 +136,32 @@ export default function PortalSettings({ client }) {
 
           <div className="field" style={{ marginTop: 16 }}>
             <label className="label" htmlFor="pt-user">Nome utente</label>
-            <input id="pt-user" className="input mono" autoComplete="off" value={f.username} onChange={(e) => set('username', e.target.value.replace(/\s/g, '').slice(0, 60))} placeholder="es. comune-esempio" />
+            <div className="row wrap" style={{ gap: 8 }}>
+              <input id="pt-user" className="input mono" style={{ flex: '1 1 200px' }} autoComplete="off" value={f.username} onChange={(e) => set('username', e.target.value.replace(/\s/g, '').slice(0, 60))} placeholder="es. comune-esempio" />
+              <button type="button" className="btn sm" disabled={!f.username} onClick={() => copy(f.username, 'Nome utente')}>Copia</button>
+            </div>
             <div className="hint">Un solo accesso per portale: chi ha link, nome utente e password entra.</div>
           </div>
           <div className="field">
-            <span className="label">Password</span>
-            {hasPassword && !changing && !password ? (
-              <div className="row wrap" style={{ gap: 8 }}>
-                <span className="small secondary">Impostata{state.portal.password_set_at ? ` il ${fmtDateTime(state.portal.password_set_at)}` : ''}. Non si può rileggere.</span>
-                <button type="button" className="btn sm" onClick={() => setChanging(true)}>Cambia password</button>
-              </div>
-            ) : (
-              <>
-                <div className="row wrap" style={{ gap: 8 }}>
-                  <input className="input mono" style={{ flex: '1 1 200px' }} autoComplete="new-password" aria-label="Nuova password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Almeno 10 caratteri" />
-                  <button type="button" className="btn sm" onClick={() => setPassword(newPassword())}>Genera</button>
-                  {password && <button type="button" className="btn sm ghost" onClick={() => copy(password, 'Password')}>Copia</button>}
-                  {hasPassword && <button type="button" className="btn sm ghost" onClick={() => { setChanging(false); setPassword('') }}>Annulla</button>}
-                </div>
-                <div className="hint">
-                  {password && password.length < 10 ? 'Troppo corta: almeno 10 caratteri. ' : ''}
-                  Copiala ora e comunicala al cliente: dopo il salvataggio è conservata solo in forma cifrata (hash) e non si può più leggere.
-                  {hasPassword ? ' Salvando, chi è dentro al portale deve accedere di nuovo.' : ''}
-                </div>
-              </>
-            )}
+            <label className="label" htmlFor="pt-pass">
+              Password {resetNeeded && <span className="badge yellow" style={{ marginLeft: 6 }}>Da reimpostare</span>}
+            </label>
+            <div className="row wrap" style={{ gap: 8 }}>
+              {/* in clear on purpose: whoever manages the client reads it and passes it on (0029) */}
+              <input id="pt-pass" className="input mono" style={{ flex: '1 1 200px' }} type="text" autoComplete="off" spellCheck={false} value={password} onChange={(e) => setPassword(e.target.value.slice(0, 200))} placeholder={resetNeeded ? 'Scrivi una nuova password' : 'Almeno 10 caratteri'} />
+              <button type="button" className="btn sm" disabled={!password} onClick={() => copy(password, 'Password')}>Copia</button>
+              <button type="button" className="btn sm ghost" onClick={() => setPassword(newPassword())}>Genera</button>
+            </div>
+            <div className="hint">
+              {password && password.length < 10 ? 'Troppo corta: almeno 10 caratteri. ' : ''}
+              {resetNeeded
+                ? 'La password attuale è stata salvata prima che fosse leggibile qui: funziona ancora, ma per vederla scrivine una nuova e salva.'
+                : `Sempre visibile qui, a chi gestisce questo cliente. Per cambiarla scrivi la nuova e salva.${hasPassword ? ' Salvando una password nuova, chi è dentro al portale deve accedere di nuovo.' : ''}`}
+              {state.portal?.password_set_at && !resetNeeded && !changedPassword ? ` Impostata il ${fmtDateTime(state.portal.password_set_at)}.` : ''}
+            </div>
           </div>
           {state.portal?.active_sessions > 0 && <div className="small muted">Sessioni aperte ora: {state.portal.active_sessions} (scadono dopo 12 ore).</div>}
-          <div className="hint">Dopo 5 tentativi sbagliati dallo stesso indirizzo (25 in tutto) l’accesso si blocca per 15 minuti.</div>
+          <div className="hint">Dopo 5 tentativi sbagliati dallo stesso indirizzo (25 in tutto) la pagina di accesso non accetta altri tentativi per 15 minuti e invita a rivolgersi al “Contatto per assistenza”. Salvando una password nuova il blocco si toglie subito.</div>
         </div>
 
         <div className="card">

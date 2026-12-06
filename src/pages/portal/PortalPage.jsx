@@ -77,15 +77,15 @@ export default function PortalPage() {
 }
 
 /** "assistenza@ente.it" → mailto link, "070 123 4567" → tel link, anything else as written. */
-function Support({ text }) {
+function Support({ text, inline }) {
   const t = String(text || '').trim()
   if (!t) return null
   const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)
   const phone = !email && /^\+?[\d\s./()-]{6,}$/.test(t)
   const href = email ? `mailto:${t}` : phone ? `tel:${t.replace(/[^\d+]/g, '')}` : null
   return (
-    <p className="small secondary portal-support">
-      Problemi di accesso? {email ? 'Scrivi a ' : phone ? 'Chiama il ' : 'Contatta: '}
+    <p className={`small ${inline ? 'portal-support inline' : 'secondary portal-support'}`}>
+      {inline ? '' : 'Problemi di accesso? '}{email ? 'Scrivi a ' : phone ? 'Chiama il ' : 'Contatta: '}
       {href ? <a href={href}>{t}</a> : t}
     </p>
   )
@@ -96,11 +96,13 @@ function Login({ slug, info, theme, ended, onDone }) {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const [locked, setLocked] = useState(false) // too many wrong attempts: no more attempts from this page
   const css = portalColorCss(info.color, '.portal-login')
   const submit = async (e) => {
     e.preventDefault()
+    if (locked) return
     setBusy(true); setError(null)
-    try { onDone(await portalLogin(slug, username.trim(), password)) } catch (x) { setError(x.message); setPassword('') }
+    try { onDone(await portalLogin(slug, username.trim(), password)) } catch (x) { setError(x.message); setPassword(''); if (x.locked) setLocked(true) }
     setBusy(false)
   }
   return (
@@ -113,16 +115,21 @@ function Login({ slug, info, theme, ended, onDone }) {
         {info.welcome ? <div className="secondary small portal-login-welcome" dangerouslySetInnerHTML={{ __html: renderMessageHtml(info.welcome) }} /> : <p className="secondary small">Accedi per vedere l’andamento dell’assistente virtuale.</p>}
         <div className="field">
           <label className="label" htmlFor="pl-user">Nome utente</label>
-          <input id="pl-user" className="input" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
+          <input id="pl-user" className="input" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus disabled={locked} />
         </div>
         <div className="field">
           <label className="label" htmlFor="pl-pass">Password</label>
-          <input id="pl-pass" className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          <input id="pl-pass" className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required disabled={locked} />
         </div>
         {ended && !error && <div className="callout small" role="status">La sessione è scaduta: accedi di nuovo per continuare.</div>}
-        {error && <div className="callout danger small" role="alert">{error}</div>}
-        <button className="btn primary" style={{ width: '100%', marginTop: 8 }} disabled={busy || !username || !password}>{busy ? 'Accesso…' : 'Accedi'}</button>
-        <Support text={info.support} />
+        {error && (
+          <div className="callout danger small" role="alert">
+            {error}
+            {locked && info.support && <Support text={info.support} inline />}
+          </div>
+        )}
+        <button className="btn primary" style={{ width: '100%', marginTop: 8 }} disabled={busy || locked || !username || !password}>{busy ? 'Accesso…' : 'Accedi'}</button>
+        {!locked && <Support text={info.support} />}
         {!info.hide_brand && <div className="small muted" style={{ textAlign: 'center', marginTop: 14 }}>Realizzato con Sardesk</div>}
       </form>
     </div>
