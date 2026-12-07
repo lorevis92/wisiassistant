@@ -347,6 +347,27 @@ Un portale white label in sola lettura per ogni assistente, da condividere con i
 - **Tabelle nuove:** `wa_portals`, `wa_portal_sessions`, `wa_portal_login_attempts` (solo service role); `wa_portal_reports`, `wa_portal_suggestions` (membri con accesso al cliente). Nessuna tabella esistente modificata.
 - **Deploy:** migrazione `0026_client_portal.sql`; `supabase functions deploy portal` e `supabase functions deploy faq` (la cache delle domande frequenti ora è in `_shared/faq-cache.ts`, stesso comportamento); redeploy di Vercel.
 
+## Più siti per cliente: le fonti (migrazione 0033)
+
+- **Fonti**: un cliente può avere più siti, sottodomini o sezioni (es. `https://www.esempio.ch/blog`), ognuno con il
+  proprio indirizzo e le proprie regole di esclusione. Il sito principale (Impostazioni, `wa_clients.domain`, con le regole
+  include/exclude del cliente) è sempre la prima fonte; le altre sono in `wa_clients.crawl_sources`.
+- **Appartenenza**: una pagina appartiene alla fonte con lo stesso host e il percorso più lungo che la contiene; quelle che
+  non corrispondono a nessuna fonte aggiunta sono del sito principale, quindi le pagine esistenti ne fanno parte da sole.
+  La stessa regola è in `src/lib/sources.js` e in `crawler/main.py` (`client_sources`, `source_of`).
+- **Pagina Crawling**: "+ Aggiungi un sito" (indirizzo, nome, esclusioni) salva la fonte e ne cerca le pagine; nel passo 1
+  si sceglie quale fonte cercare. La ricerca restituisce solo le pagine di quella fonte e preseleziona solo quelle nuove o
+  modificate. La scheda "Fonti" mostra quante pagine ha ogni sito e permette di togliere una fonte aggiunta con tutte le sue
+  pagine, dopo una conferma con il numero. "Pagine indicizzate" mostra il sito di ogni pagina con un filtro per sito;
+  "Novità dall'ultimo aggiornamento" dice da quale sito viene ogni pagina nuova.
+- **"Cerca di nuovo"** non cancella nulla: la ricerca non scrive nel database, sostituisce solo l'elenco mostrato. Le pagine
+  già indicizzate restano (anche quelle che la nuova ricerca non trova), si aggiungono solo quelle che si avviano, senza
+  duplicati (una riga per indirizzo normalizzato), e le pagine escluse a mano restano escluse (né selezionabili né indicizzate).
+- **Aggiornamento automatico**: controlla tutte le fonti, una dopo l'altra, ognuna come esecuzione propria
+  (`wa_crawl_jobs.source_url`, mostrato nello storico) con le sue regole e le stesse protezioni: un sito che non risponde
+  è "da verificare" e nulla delle sue pagine viene toccato, gli altri siti vanno avanti. L'esito del cliente è il peggiore
+  delle fonti, con il motivo per sito.
+
 ## Ricrawl periodico robusto (migrazione 0025)
 
 - **Frequenza per cliente:** spenta, giornaliera, settimanale o mensile (Impostazioni → Crawling). I clienti nuovi

@@ -6,6 +6,7 @@ import { excludeForever, restoreExcluded, loadExclusions } from '../../lib/crawl
 import { fmtDateTime, matchesPattern, staleYear, urlPathPrefixes, batched } from '../../lib/utils'
 import LastCrawl, { jobDuration } from '../../components/LastCrawl'
 import { AUTO_RULES, AUTO_RULE_LABEL } from '../../lib/crawlRules'
+import { clientSources, sourceOf, sourceName, shortUrl, sameSource, newSourceId } from '../../lib/sources'
 
 const StaleBadge = ({ year }) => (year ? <span className="badge yellow" title={`Anno ${year} nel titolo o nell’URL: la pagina potrebbe essere obsoleta`}>⚠ {year}</span> : null)
 
@@ -98,14 +99,154 @@ export default function Crawling({ client, reload }) {
         <button type="button" role="tab" aria-selected={tab === 'pages'} className={`tab ${tab === 'pages' ? 'active' : ''}`} onClick={() => setTab('pages')}>Pagine indicizzate</button>
       </div>
       {tab === 'crawl'
-        ? <CrawlFlow client={client} reload={reload} setToast={setToast} job={job} active={active} live={live} lastDone={lastDone} finished={!!summaryFor} />
+        ? <><SourcesCard client={client} reload={reload} setToast={setToast} active={active} /><CrawlFlow client={client} reload={reload} setToast={setToast} job={job} active={active} live={live} lastDone={lastDone} finished={!!summaryFor} /></>
         : <IndexedPages client={client} setToast={setToast} />}
       <CrawlHistory client={client} />
       <ExcludedPages client={client} setToast={setToast} />
       <div className="card tight row between wrap" style={{ gap: 8 }}>
-        <span className="small"><b style={{ color: 'var(--heading)' }}>Regole include/exclude</b> <span className="secondary">· valgono per il mapping, il crawling e i re-crawl automatici</span></span>
+        <span className="small"><b style={{ color: 'var(--heading)' }}>Regole include/exclude{(client.crawl_sources || []).length ? ' del sito principale' : ''}</b> <span className="secondary">· valgono per il mapping, il crawling e i re-crawl automatici</span></span>
         <RulesEditor client={client} reload={reload} setToast={setToast} />
       </div>
+    </div>
+  )
+}
+
+/* --------------------------------- SOURCES --------------------------------- */
+/** The client's sources (migration 0033): the main site first, then the other sites, subdomains or sections. Each one
+ *  lists its pages; a source added here can be removed with all its pages (after a confirmation with the count). */
+function SourcesCard({ client, reload, setToast, active }) {
+  const sources = useMemo(() => clientSources(client), [client.domain, client.crawl_sources])
+  const [counts, setCounts] = useState(null) // source id → [page ids]
+  const [ask, setAsk] = useState(null)       // source waiting for the removal confirmation
+  const [busy, setBusy] = useState(false)
+  const load = () => fetchAll(() => supabase.from('wa_pages').select('id,url').eq('client_id', client.id).eq('kind', 'page').order('id'))
+    .then(({ data }) => {
+      const m = {}
+      for (const p of data || []) { const x = p.url.startsWith('http') ? sourceOf(p.url, sources) : sources[0]; (m[x.id] = m[x.id] || []).push(p.id) }
+      setCounts(m)
+    })
+  useEffect(() => { load() }, [client.id, sources, active])
+  if (sources.length < 2) return null
+
+  const remove = async (x) => {
+    setBusy(true)
+    const ids = counts?.[x.id] || []
+    for (let i = 0; i < ids.length; i += 200) {
+      const { error } = await supabase.from('wa_pages').delete().in('id', ids.slice(i, i + 200))
+      if (error) { setBusy(false); setAsk(null); return setToast(`Non sono riuscito a togliere tutte le pagine: ${error.message}. La fonte resta, riprova.`) }
+    }
+    const { error } = await supabase.from('wa_clients').update({ crawl_sources: (client.crawl_sources || []).filter((y) => y.id !== x.id) }).eq('id', client.id)
+    setBusy(false); setAsk(null)
+    if (error) return setToast(error.message)
+    setToast(`${sourceName(x)} tolta${ids.length ? ` con ${ids.length} ${ids.length === 1 ? 'pagina' : 'pagine'}` : ''}`)
+    reload()
+  }
+
+  return (
+    <section className="card" aria-labelledby="sources-title">
+      <div className="card-title" id="sources-title">Fonti</div>
+      <p className="small secondary" style={{ margin: '0 0 10px' }}>I siti da cui l’assistente impara. Ognuno ha il proprio indirizzo e le proprie regole di esclusione; l’aggiornamento automatico li controlla tutti.</p>
+      <ul className="sources-list">
+        {sources.map((x) => (
+          <li key={x.id}>
+            <div className="sources-main">
+              <b style={{ color: 'var(--heading)' }}>{sourceName(x)}</b>
+              <span className="mono small secondary truncate" title={x.url}>{shortUrl(x.url) || 'nessun indirizzo'}</span>
+            </div>
+            <span className="small secondary nowrap">{counts ? `${(counts[x.id] || []).length} pagine` : '…'}</span>
+            {x.main ? <span className="badge muted">Dalle impostazioni</span> : (
+              <button type="button" className="btn sm danger" disabled={active || !counts || busy} title={active ? 'Aspetta la fine del crawling' : undefined} onClick={() => setAsk(x)}>Togli la fonte</button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <ConfirmModal open={!!ask} title={`Togliere ${ask ? sourceName(ask) : ''}?`} confirmLabel={busy ? 'Tolgo…' : (counts?.[ask?.id] || []).length ? `Togli la fonte e ${(counts?.[ask?.id] || []).length} pagine` : 'Togli la fonte'} onClose={() => !busy && setAsk(null)} onConfirm={() => remove(ask)}>
+        <p style={{ margin: 0 }}>
+          {(counts?.[ask?.id] || []).length
+            ? <>Verranno tolte <b>{(counts?.[ask?.id] || []).length} {(counts?.[ask?.id] || []).length === 1 ? 'pagina' : 'pagine'}</b> di {shortUrl(ask?.url)} con i loro contenuti: l’assistente non le userà più. Non si può annullare, ma puoi aggiungere di nuovo il sito e reindicizzarle.</>
+            : <>Questa fonte non ha pagine indicizzate: viene tolta solo dall’elenco.</>}
+          {' '}Le pagine degli altri siti non cambiano.
+        </p>
+      </ConfirmModal>
+    </section>
+  )
+}
+
+/** "Aggiungi un sito": address, name and exclusion rules of a new source; then its pages are searched. */
+function AddSource({ open, client, sources, onClose, onAdded, setToast }) {
+  const [form, setForm] = useState({ url: '', label: '', exc: '' })
+  const [err, setErr] = useState('')
+  const [saving, setSaving] = useState(false)
+  useEffect(() => { if (open) { setForm({ url: '', label: '', exc: '' }); setErr('') } }, [open])
+  const submit = async (e) => {
+    e.preventDefault()
+    let url = form.url.trim()
+    if (!url) return setErr('Scrivi l’indirizzo del sito.')
+    if (!/^https?:\/\//i.test(url)) url = `https://${url}`
+    try { const u = new URL(url); if (!u.hostname.includes('.')) throw new Error() } catch { return setErr('Questo non sembra un indirizzo valido: es. https://blog.esempio.ch') }
+    const dup = sameSource(url, sources)
+    if (dup) return setErr(`Questo indirizzo c’è già: ${sourceName(dup)}.`)
+    const x = { id: newSourceId(), url: url.replace(/\/+$/, '') || url, label: form.label.trim() || shortUrl(url), exclude_patterns: form.exc.split('\n').map((l) => l.trim()).filter(Boolean), include_patterns: [], added_at: new Date().toISOString() }
+    setSaving(true)
+    const { error } = await supabase.from('wa_clients').update({ crawl_sources: [...(client.crawl_sources || []), x] }).eq('id', client.id)
+    setSaving(false)
+    if (error) return setErr(/crawl_sources/.test(error.message) ? 'Manca la migrazione 0033 nel database: eseguila e riprova.' : error.message)
+    setToast(`${x.label} aggiunto: cerco le sue pagine`)
+    onAdded(x)
+  }
+  return (
+    <Modal open={open} title="Aggiungi un sito" onClose={onClose}>
+      <form onSubmit={submit}>
+        <p className="small secondary" style={{ marginTop: 0 }}>Un altro sito, un sottodominio o una sezione (es. https://www.esempio.ch/blog). Le pagine già presenti non cambiano: dopo la ricerca scegli quali indicizzare.</p>
+        <div className="field">
+          <label className="label" htmlFor="src-url">Indirizzo</label>
+          <input id="src-url" className="input mono" placeholder="https://blog.esempio.ch" value={form.url} onChange={(e) => { setForm({ ...form, url: e.target.value }); setErr('') }} autoFocus />
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="src-label">Nome <span className="secondary" style={{ fontWeight: 400 }}>(facoltativo)</span></label>
+          <input id="src-label" className="input" placeholder="Blog" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} />
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="src-exc">Da escludere <span className="secondary" style={{ fontWeight: 400 }}>(facoltativo, una regola per riga)</span></label>
+          <textarea id="src-exc" className="textarea mono" rows={3} placeholder={'/tag/*\n/autore/*'} value={form.exc} onChange={(e) => setForm({ ...form, exc: e.target.value })} />
+          <div className="hint">Valgono solo per questo sito. Le esclusioni automatiche (privacy, carrello, login…) si applicano comunque.</div>
+        </div>
+        {err && <div className="small" role="alert" style={{ color: 'var(--danger)', marginBottom: 8 }}>{err}</div>}
+        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
+          <button type="button" className="btn ghost" onClick={onClose}>Annulla</button>
+          <button className="btn primary" disabled={saving}>{saving ? 'Aggiungo…' : 'Aggiungi e cerca le pagine'}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+/** Exclusion rules of a source other than the main site (one per line), saved in wa_clients.crawl_sources. */
+function SourceRules({ client, source, reload, setToast }) {
+  const [open, setOpen] = useState(false)
+  const [exc, setExc] = useState((source.exclude_patterns || []).join('\n'))
+  const [inc, setInc] = useState((source.include_patterns || []).join('\n'))
+  useEffect(() => { setExc((source.exclude_patterns || []).join('\n')); setInc((source.include_patterns || []).join('\n')) }, [source.id, source.exclude_patterns, source.include_patterns])
+  const lines = (t) => t.split('\n').map((l) => l.trim()).filter(Boolean)
+  const save = async () => {
+    const list = (client.crawl_sources || []).map((x) => (x.id === source.id ? { ...x, exclude_patterns: lines(exc), include_patterns: lines(inc) } : x))
+    const { error } = await supabase.from('wa_clients').update({ crawl_sources: list }).eq('id', client.id)
+    if (error) return setToast(error.message)
+    setOpen(false); reload(); setToast(`Regole di ${sourceName(source)} salvate`)
+  }
+  const n = (source.exclude_patterns || []).length + (source.include_patterns || []).length
+  return (
+    <div className="small" style={{ marginTop: 10 }}>
+      <button type="button" className="btn sm ghost" aria-expanded={open} onClick={() => setOpen(!open)}>Regole di {sourceName(source)} {n ? `(${n})` : ''}</button>
+      {open && (
+        <div className="col" style={{ gap: 8, marginTop: 8 }}>
+          <label className="label" htmlFor="sr-exc">Da escludere (una per riga, es. /tag/*)</label>
+          <textarea id="sr-exc" className="textarea mono" rows={3} value={exc} onChange={(e) => setExc(e.target.value)} />
+          <label className="label" htmlFor="sr-inc">Solo queste (facoltativo: se vuoto, tutte)</label>
+          <textarea id="sr-inc" className="textarea mono" rows={2} value={inc} onChange={(e) => setInc(e.target.value)} />
+          <div className="row" style={{ gap: 6 }}><button type="button" className="btn sm primary" onClick={save}>Salva le regole</button><button type="button" className="btn sm ghost" onClick={() => setOpen(false)}>Annulla</button></div>
+        </div>
+      )}
     </div>
   )
 }
@@ -302,7 +443,12 @@ function LiveState({ s }) {
 }
 
 function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, finished }) {
+  const sources = useMemo(() => clientSources(client), [client.domain, client.crawl_sources, client.include_patterns, client.exclude_patterns])
+  const [sourceId, setSourceId] = useState('main') // the source being searched: its own address and exclusion rules
+  const source = sources.find((x) => x.id === sourceId) || sources[0]
+  const multi = sources.length > 1
   const [startUrl, setStartUrl] = useState(client.domain || '')
+  const [addOpen, setAddOpen] = useState(false)
   const [map, setMap] = useState(null)          // live mapping state from the crawler (GET /map/status)
   const [busy, setBusy] = useState('')          // '' | starting | stopping | continuing
   const mapping = map?.status === 'running' || busy === 'starting'
@@ -328,8 +474,8 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
   const [autoEx, setAutoEx] = useState({})       // url → reason: service / tracking pages excluded by the crawler
   const [autoRule, setAutoRule] = useState({})   // url → automatic rule id
   const [showService, setShowService] = useState(false)
-  const excluded = (u) => manualEx.has(u) || (client.exclude_patterns || []).concat(extraExc).some((p) => matchesPattern(u, p))
-  const included = (u) => !(client.include_patterns || []).length || client.include_patterns.some((p) => matchesPattern(u, p))
+  const excluded = (u) => manualEx.has(u) || (source.exclude_patterns || []).concat(extraExc).some((p) => matchesPattern(u, p))
+  const included = (u) => !(source.include_patterns || []).length || source.include_patterns.some((p) => matchesPattern(u, p))
   /** new: never indexed · modified: the sitemap says it changed after the last crawl · current: indexed, no newer date */
   const kindOf = (u) => {
     if (!indexed.has(u)) return 'new'
@@ -357,6 +503,7 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
 
   // the URLs of a finished / stopped / paused mapping → list + preselection (new or modified pages, not excluded)
   const applyResult = (r, announce) => {
+    if (r.source_id && sources.some((x) => x.id === r.source_id)) setSourceId(r.source_id)
     const list = r.urls || []
     const auto = r.auto_excluded || {}
     setUrls(list); setAutoEx(auto); setAutoRule(r.auto_rule || {}); setLastmod(r.lastmod || {})
@@ -395,15 +542,17 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
     return stopPolling
   }, [client.id])
 
-  const runMap = async () => {
-    setBusy('starting'); setUrls([]); setSelected(new Set()); setMap(null)
+  // a new search only replaces this list: the pages already found or indexed stay as they are (nothing is deleted),
+  // only the pages that are not indexed yet are preselected, and the pages excluded by hand stay excluded
+  const runMap = async (src = source, url = startUrl) => {
+    setBusy('starting'); setUrls([]); setSelected(new Set()); setMap(null); setExtraExc([])
     try {
-      const s = await callCrawler('/map/start', { client_id: client.id, url: startUrl })
+      const s = await callCrawler('/map/start', { client_id: client.id, url, source_id: src.id })
       setMap(s); follow(true)
     } catch (e) {
       if (/not found/i.test(e.message)) {
         // crawler not updated yet: old mapping, waits for the result
-        try { const r = await callCrawler('/map', { client_id: client.id, url: startUrl }); applyResult(r, true) } catch (e2) { setToast(e2.message) }
+        try { const r = await callCrawler('/map', { client_id: client.id, url, source_id: src.id }); applyResult(r, true) } catch (e2) { setToast(e2.message) }
       } else setToast(e.message)
     }
     setBusy('')
@@ -424,10 +573,20 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
   const selectNone = () => { const s = new Set(selected); visible.forEach((u) => s.delete(u)); setSelected(s) }
   const excludePrefix = (p) => { setExtraExc([...extraExc, `${p}*`]); const s = new Set(selected); urls.forEach((u) => { if (matchesPattern(u, `${p}*`)) s.delete(u) }); setSelected(s) }
   const saveExtraExc = async () => {
-    const merged = Array.from(new Set([...(client.exclude_patterns || []), ...extraExc]))
-    await supabase.from('wa_clients').update({ exclude_patterns: merged }).eq('id', client.id)
-    setExtraExc([]); reload(); setToast('Esclusioni salvate nelle regole')
+    const merged = Array.from(new Set([...(source.exclude_patterns || []), ...extraExc]))
+    const { error } = source.main
+      ? await supabase.from('wa_clients').update({ exclude_patterns: merged }).eq('id', client.id)
+      : await supabase.from('wa_clients').update({ crawl_sources: (client.crawl_sources || []).map((x) => (x.id === source.id ? { ...x, exclude_patterns: merged } : x)) }).eq('id', client.id)
+    if (error) return setToast(error.message)
+    setExtraExc([]); reload(); setToast(source.main ? 'Esclusioni salvate nelle regole' : `Esclusioni salvate nelle regole di ${sourceName(source)}`)
   }
+  const pickSource = (id) => {
+    const x = sources.find((y) => y.id === id) || sources[0]
+    if (x.id === source.id) return
+    setSourceId(x.id); setStartUrl(x.main ? client.domain || '' : x.url)
+    setUrls([]); setSelected(new Set()); setMap(null); setExtraExc([])
+  }
+  const searchSource = (x) => { setSourceId(x.id); const u = x.main ? client.domain || '' : x.url; setStartUrl(u); runMap(x, u) }
 
   // time estimate: the speed of the last finished crawl, else the client's request rate with a realistic floor
   const secPerPage = useMemo(() => {
@@ -463,17 +622,29 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
       <StepsBar current={step} />
 
       <div className="card">
-        <div className="card-title">1. Trova le pagine</div>
+        <div className="row between wrap" style={{ gap: 8, marginBottom: 10 }}>
+          <div className="card-title" style={{ margin: 0 }}>1. Trova le pagine</div>
+          <button type="button" className="btn sm" disabled={mapping || active} onClick={() => setAddOpen(true)}>+ Aggiungi un sito</button>
+        </div>
         <div className="row wrap">
-          <input className="input mono" style={{ flex: '1 1 260px' }} aria-label="Indirizzo del sito" value={startUrl} onChange={(e) => setStartUrl(e.target.value)} placeholder="https://www.esempio.ch" />
-          <button className="btn primary" disabled={mapping || !startUrl || active} onClick={runMap}>{mapping ? 'Ricerca in corso…' : urls.length ? 'Cerca di nuovo' : 'Trova le pagine'}</button>
+          {multi && (
+            <select className="select" style={{ flex: '0 1 220px' }} aria-label="Fonte da cercare" value={source.id} disabled={mapping} onChange={(e) => pickSource(e.target.value)}>
+              {sources.map((x) => <option key={x.id} value={x.id}>{sourceName(x)}{x.main ? '' : ` · ${shortUrl(x.url)}`}</option>)}
+            </select>
+          )}
+          <input className="input mono" style={{ flex: '1 1 260px' }} aria-label="Indirizzo del sito" value={startUrl} onChange={(e) => setStartUrl(e.target.value)} placeholder="https://www.esempio.ch" readOnly={!source.main} title={source.main ? undefined : 'L’indirizzo di questa fonte: per cambiarlo togli la fonte e aggiungila di nuovo'} />
+          <button className="btn primary" disabled={mapping || !startUrl || active} onClick={() => runMap()}>{mapping ? 'Ricerca in corso…' : urls.length ? 'Cerca di nuovo' : 'Trova le pagine'}</button>
         </div>
         <div className="hint">
           Prima le sitemap del sito (anche quelle HTML), poi i link interni solo per le pagine che le sitemap non elencano. Nessun contenuto viene scaricato
-          e le pagine escluse dalle regole non vengono nemmeno richieste.
+          e le pagine escluse dalle regole non vengono nemmeno richieste. Cercare di nuovo non toglie nulla: le pagine già indicizzate restano, si aggiungono solo
+          quelle che scegli, e le pagine escluse a mano restano escluse.
         </div>
-        <RulesBox client={client} reload={reload} setToast={setToast} />
+        {source.main ? <RulesBox client={client} reload={reload} setToast={setToast} /> : <SourceRules client={client} source={source} reload={reload} setToast={setToast} />}
       </div>
+
+      <AddSource open={addOpen} client={client} sources={sources} onClose={() => setAddOpen(false)} setToast={setToast}
+        onAdded={async (x) => { setAddOpen(false); await reload(); searchSource({ ...x, main: false }) }} />
 
       {map && <MapProgress m={map} busy={busy} onStop={() => control('stop')} onContinue={() => control('continue')} />}
 
@@ -504,7 +675,7 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
 
       {urls.length > 0 && !active && (
         <div className="card">
-          <div className="card-title">2. Scegli le pagine</div>
+          <div className="card-title">2. Scegli le pagine{multi ? <span className="secondary" style={{ fontWeight: 400 }}> · {sourceName(source)}</span> : null}</div>
 
           <div className="row wrap" style={{ marginBottom: 10, gap: 6 }}>
             <span className="small secondary">Seleziona:</span>
@@ -688,6 +859,10 @@ function IndexedPages({ client, setToast }) {
   const [sort, setSort] = useState('url')
   const [onlyStale, setOnlyStale] = useState(false)
   const [status, setStatus] = useState('all') // all | ok | error | excluded | empty
+  const [site, setSite] = useState('') // source id
+  const sources = useMemo(() => clientSources(client), [client.domain, client.crawl_sources])
+  const multi = sources.length > 1
+  const srcOf = useMemo(() => { const m = {}; for (const p of pages || []) m[p.id] = p.url.startsWith('http') ? sourceOf(p.url, sources) : sources[0]; return m }, [pages, sources])
 
   const load = async () => {
     const base = 'id,url,title,status,chunk_count,enabled,last_crawled_at,error,word_count'
@@ -717,11 +892,11 @@ function IndexedPages({ client, setToast }) {
   const staleActive = (pages || []).filter((p) => staleById[p.id] && p.enabled)
   const visible = useMemo(() => {
     const ql = q.toLowerCase()
-    let list = (pages || []).filter((p) => (!ql || p.url.toLowerCase().includes(ql) || (p.title || '').toLowerCase().includes(ql)) && (!prefix || matchesPattern(p.url, prefix)) && (!onlyStale || staleById[p.id]) && pageMatchesStatus(p, status))
+    let list = (pages || []).filter((p) => (!ql || p.url.toLowerCase().includes(ql) || (p.title || '').toLowerCase().includes(ql)) && (!prefix || matchesPattern(p.url, prefix)) && (!onlyStale || staleById[p.id]) && pageMatchesStatus(p, status) && (!site || srcOf[p.id]?.id === site))
     if (sort === 'chunks') list = [...list].sort((a, b) => (b.chunk_count || 0) - (a.chunk_count || 0))
     if (sort === 'date') list = [...list].sort((a, b) => new Date(b.last_crawled_at || 0) - new Date(a.last_crawled_at || 0))
     return list
-  }, [pages, q, prefix, sort, onlyStale, staleById, status])
+  }, [pages, q, prefix, sort, onlyStale, staleById, status, site, srcOf])
   const failedPages = (pages || []).filter((p) => pageMatchesStatus(p, 'error'))
   const statusCount = (k) => (pages || []).filter((p) => pageMatchesStatus(p, k)).length
 
@@ -770,6 +945,12 @@ function IndexedPages({ client, setToast }) {
             <option value="">Tutti i gruppi</option>
             {prefixes.map(([p, n]) => <option key={p} value={`${p}*`}>{p} ({n})</option>)}
           </select>
+          {multi && (
+            <select className="select" style={{ maxWidth: 230 }} value={site} onChange={(e) => setSite(e.target.value)} aria-label="Filtra per sito">
+              <option value="">Tutti i siti ({(pages || []).length})</option>
+              {sources.map((x) => <option key={x.id} value={x.id}>{sourceName(x)} ({(pages || []).filter((p) => srcOf[p.id]?.id === x.id).length})</option>)}
+            </select>
+          )}
           <select className="select" style={{ maxWidth: 190 }} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filtra per stato">
             <option value="all">Tutti gli stati ({(pages || []).length})</option>
             <option value="ok">OK ({statusCount('ok')})</option>
@@ -827,7 +1008,7 @@ function IndexedPages({ client, setToast }) {
                   <td><input type="checkbox" className="checkbox" checked={sel.has(p.id)} onChange={() => toggle(p.id)} /></td>
                   <td className="cell-main">
                     <a className="mono truncate" href={p.url} title={p.url} target="_blank" rel="noopener" style={{ maxWidth: 'min(480px, 24vw)', color: 'var(--text)' }}>{p.url}</a>
-                    <div className="small secondary truncate" style={{ maxWidth: 'min(480px, 24vw)' }}>{staleById[p.id] ? <><StaleBadge year={staleById[p.id]} />{' '}</> : null}{p.title || ''}{p.error ? ` · ${p.error}` : ''}</div>
+                    <div className="small secondary truncate" style={{ maxWidth: 'min(480px, 24vw)' }}>{multi && srcOf[p.id] ? <><span className="badge muted" title={srcOf[p.id].url}>{sourceName(srcOf[p.id])}</span>{' '}</> : null}{staleById[p.id] ? <><StaleBadge year={staleById[p.id]} />{' '}</> : null}{p.title || ''}{p.error ? ` · ${p.error}` : ''}</div>
                     {p.last_error && p.status !== 'failed' && (
                       <div className="small" style={{ color: 'var(--yellow)', maxWidth: 520 }}>
                         Ultimo tentativo fallito{p.last_failed_at ? ` (${fmtDateTime(p.last_failed_at)})` : ''}: {p.last_error}. Il contenuto indicizzato resta attivo.
@@ -888,7 +1069,7 @@ function CrawlHistory({ client }) {
           <tbody>
             {jobs.map((j) => {
               const missing = (j.summary || '').split(' · ').find((x) => /non trovate/.test(x))
-              const detail = j.mapped_count != null || j.resumed_count > 0 || missing || j.error
+              const detail = j.mapped_count != null || j.resumed_count > 0 || missing || j.error || j.source_url
               return [
                 <tr key={j.id} className={detail ? 'has-detail' : ''}>
                   <td className="mono small nowrap cell-main">{fmtDateTime(j.started_at || j.created_at)}</td>
@@ -904,6 +1085,7 @@ function CrawlHistory({ client }) {
                 detail ? (
                   <tr key={`${j.id}-d`} className="history-detail">
                     <td colSpan={9} className="small">
+                      {j.source_url ? <span className="secondary">{shortUrl(j.source_url)} · </span> : null}
                       {j.mapped_count != null ? <span className="secondary">{j.mapped_count} URL {FINISHED.includes(j.status) ? 'trovati' : 'nella sitemap'}</span> : null}
                       {j.resumed_count > 0 ? <span className="secondary"> · ripreso dopo un riavvio</span> : null}
                       {missing ? <span className="secondary">{j.mapped_count != null ? ' · ' : ''}{missing}</span> : null}

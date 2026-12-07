@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { supabase, fetchAll } from '../lib/supabase'
 import { fmtDateTime } from '../lib/utils'
 import { excludeForever } from '../lib/crawlExclusions'
+import { clientSources, sourceOf, sourceName, shortUrl } from '../lib/sources'
 
 /**
  * "Novità dall'ultimo aggiornamento": pages that an automatic re-crawl found on the site and added by itself to the
@@ -55,6 +56,10 @@ export default function CrawlNews({ client, setToast, compact = false, onChange 
     setBusy(''); setAsking('')
   }
 
+  // several sources: each new page says which site it comes from
+  const sources = clientSources(client)
+  const multi = sources.length > 1
+  const bySite = multi ? sources.map((x) => [x, rows.filter((p) => sourceOf(p.url, sources).id === x.id).length]).filter(([, n]) => n) : []
   const limit = compact ? 5 : showAll ? rows.length : 25
   return (
     <section className="card news-card" aria-labelledby={`news-title-${compact ? 'c' : 'f'}`}>
@@ -71,13 +76,14 @@ export default function CrawlNews({ client, setToast, compact = false, onChange 
       <p className="small secondary" style={{ margin: '0 0 10px' }}>
         Pagine nuove trovate sul sito dall’aggiornamento automatico e già aggiunte ai contenuti dell’assistente.
         {compact ? ' Se una non serve, puoi escluderla nella pagina Crawling.' : ' Se una non serve, escludila: viene eliminata e non sarà più indicizzata.'}
+        {bySite.length > 0 && <> Da: {bySite.map(([x, n], i) => <span key={x.id}>{i ? ' · ' : ''}<b>{sourceName(x)}</b> {n}</span>)}.</>}
       </p>
       <ul className="news-list">
         {rows.slice(0, limit).map((p) => (
           <li key={p.id}>
             <div className="news-main">
-              <a className="mono truncate" href={p.url} target="_blank" rel="noopener" title={p.url}>{p.url.replace(/^https?:\/\/[^/]+/, '') || '/'}</a>
-              <div className="small secondary truncate">{p.title || ''}</div>
+              <a className="mono truncate" href={p.url} target="_blank" rel="noopener" title={p.url}>{multi ? shortUrl(p.url) : p.url.replace(/^https?:\/\/[^/]+/, '') || '/'}</a>
+              <div className="small secondary truncate">{multi ? <><span className="badge muted">{sourceName(sourceOf(p.url, sources))}</span>{' '}</> : null}{p.title || ''}</div>
             </div>
             <span className="small secondary nowrap">{fmtDateTime(p.auto_added_at)}</span>
             {!compact && (asking === p.id ? (

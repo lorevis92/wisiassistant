@@ -468,6 +468,7 @@ SITEMAP_FILE = re.compile(r"sitemap[^/]*\.(xml|html?)(\.gz)?$|\.xml(\.gz)?$", re
 class MapReq(BaseModel):
     client_id: str
     url: str
+    source_id: str | None = None  # the source being searched (its own exclusion rules); none = the main site
 
 
 class MapCtlReq(BaseModel):
@@ -628,12 +629,15 @@ def _fmt_s(s: float) -> str:
 class MapRun:
     """One mapping of one client, kept in memory: progress, partial results and what is left to explore."""
 
-    def __init__(self, client: dict, start_url: str, owner: str | None) -> None:
+    def __init__(self, client: dict, start_url: str, owner: str | None, source_id: str | None = None) -> None:
         self.id = os.urandom(8).hex()
         self.client_id: str = client["id"]
         self.owner = owner
         self.start_url = (start_url or client.get("domain") or "").strip()
-        self.inc, self.exc = client_rules(client)
+        self.sources = client_sources(client)
+        src = next((x for x in self.sources if x["id"] == source_id), None)
+        self.source_id = src["id"] if src else "main"
+        self.inc, self.exc = source_rules(src) if src else client_rules(client)
         self.off = auto_off(client)
         self.prev_status = client.get("status") if client.get("status") not in (None, "mapping") else "new"
         self.throttle = Throttle(client.get("crawl_rps"))
@@ -705,6 +709,7 @@ class MapRun:
         src = Counter(self.found.values())
         out = {
             "id": self.id, "status": self.status, "phase": self.phase, "root": self.root, "message": self.message, "error": self.error,
+            "source_id": self.source_id,
             "found": len(self.found), "from_sitemap": src["sitemap"], "from_links": src["link"] + src["home"],
             "queued": self.pending(), "visited": self.visited, "sitemaps": self.sm_read, "excluded": len(self.excluded_seen),
             "rule_counts": dict(self.rule_counts), "redirects": len(self.redirects), "broken": self.broken,
@@ -712,11 +717,14 @@ class MapRun:
             "capped": self.capped, "max_pages": MAP_MAX_PAGES,
         }
         if full:
-            urls = sorted(self.found)
+            # several sources: only the pages of the source searched (a section of the same site, another subdomain…)
+            mine = (lambda u: source_of(u, self.sources)["id"] == self.source_id) if len(self.sources) > 1 else (lambda u: True)
+            urls = sorted(u for u in self.found if mine(u))
+            excl = {u: r for u, r in self.excluded.items() if mine(u)}
             out.update({
-                "urls": urls + sorted(self.excluded), "count": len(urls),
-                "auto_excluded": {u: r[1] for u, r in self.excluded.items()},
-                "auto_rule": {u: r[0] for u, r in self.excluded.items()},
+                "urls": urls + sorted(excl), "count": len(urls),
+                "auto_excluded": {u: r[1] for u, r in excl.items()},
+                "auto_rule": {u: r[0] for u, r in excl.items()},
                 "rule_excluded": sum(1 for u in urls if not allowed_by_rules(u, self.inc, self.exc)),
                 # sitemap <lastmod> of the found pages: the dashboard tells modified pages from up-to-date ones
                 "lastmod": {u: lm for u in urls[:20000] if (lm := sitemap_lastmod(u))},
@@ -939,7 +947,7 @@ async def map_start(req: MapReq, auth=Depends(require_auth_cached)):
     if run and run.status == "running":
         return run.snapshot()
     client = await get_client(req.client_id)
-    run = MapRun(client, req.url, auth.get("id"))
+    run = MapRun(client, req.url, auth.get("id"), req.source_id)
     if not run.start_url:
         raise HTTPException(400, "Indirizzo del sito mancante")
     _map_runs[req.client_id] = run
@@ -990,7 +998,7 @@ async def map_site(req: MapReq, auth=Depends(require_auth)):
     """Older dashboards: the same mapping, waiting for the result (stops at the time limit)."""
     await check_client_access(auth, req.client_id)
     client = await get_client(req.client_id)
-    run = MapRun(client, req.url, auth.get("id"))
+    run = MapRun(client, req.url, auth.get("id"), req.source_id)
     _map_runs[req.client_id] = run
     await run.run()
     return run.snapshot(full=True)
@@ -998,6 +1006,48 @@ async def map_site(req: MapReq, auth=Depends(require_auth)):
 
 def client_rules(client: dict) -> tuple[list[str], list[str]]:
     return client.get("include_patterns") or [], client.get("exclude_patterns") or []
+
+
+# ----------------------------------------------------------------------------- SOURCES (migration 0033)
+# A client can have several sources: sites, subdomains or sections, each with its own address and exclusion rules.
+# The first is always the main site (wa_clients.domain, with the client's include / exclude rules); the others are in
+# wa_clients.crawl_sources [{id, url, label, exclude_patterns, include_patterns}]. A page belongs to the source with the
+# same host and the longest matching path; a page that matches none belongs to the main site (so the pages that existed
+# before 0033 are all part of it). Same rules as src/lib/sources.js.
+def _src_url(u: str) -> str:
+    u = (u or "").strip()
+    return u if u.lower().startswith(("http://", "https://")) else f"https://{u}" if u else ""
+
+
+def client_sources(client: dict) -> list[dict]:
+    main = {"id": "main", "url": _src_url(client.get("domain") or ""), "label": client.get("name") or "Sito principale", "main": True,
+            "include_patterns": client.get("include_patterns") or [], "exclude_patterns": client.get("exclude_patterns") or []}
+    extra = [{**x, "url": _src_url(x["url"])} for x in (client.get("crawl_sources") or []) if isinstance(x, dict) and x.get("url") and x.get("id")]
+    return [main, *extra]
+
+
+def _src_path(u: str) -> str:
+    return (urlparse(u).path or "/").rstrip("/")
+
+
+def source_of(url: str, sources: list[dict]) -> dict:
+    host, path = _bare_host(urlparse(url).hostname), (urlparse(url).path or "/")
+    best, best_len = sources[0], -1
+    for s in sources:
+        if not s.get("url") or _bare_host(urlparse(s["url"]).hostname) != host:
+            continue
+        sp = _src_path(s["url"])
+        if (not sp or path == sp or path.startswith(sp + "/")) and len(sp) > best_len:
+            best, best_len = s, len(sp)
+    return best
+
+
+def source_rules(s: dict) -> tuple[list[str], list[str]]:
+    return list(s.get("include_patterns") or []), list(s.get("exclude_patterns") or [])
+
+
+def source_name(s: dict) -> str:
+    return "sito principale" if s.get("main") else (s.get("label") or urlparse(s.get("url") or "").netloc or "sito")
 
 
 # ----------------------------------------------------------------------------- CRAWL
@@ -1015,7 +1065,7 @@ JOB_CONTROL: dict[str, str] = {}
 JOB_PAGES: dict[str, dict] = {}
 # columns added by later migrations (0003, 0015): if one is missing, only that column is dropped from the update
 EXT_JOB_FIELDS = {"trigger", "mapped_count", "new_count", "updated_count", "unchanged_count", "removed_count", "summary",
-                  "heartbeat_at", "empty_count", "resumed_count", "duration_s"}
+                  "heartbeat_at", "empty_count", "resumed_count", "duration_s", "source_url"}
 EXT_CLIENT_FIELDS = {"last_recrawl_at", "last_recrawl_status", "last_recrawl_error", "last_recrawl_job_id"}
 
 # Long crawls run in batches: after each batch the queue position and the counters are saved (wa_crawl_job_state), so a
@@ -1299,7 +1349,10 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
     counts: Counter[str] = Counter(plan.get("counts") or {})            # new | updated | unchanged | empty | removed | duplicate | orphan
     reasons: Counter[str] = Counter(plan.get("reasons") or {})
     st = {"done": int(plan.get("done") or 0), "errors": int(plan.get("errors") or 0), "url": None, "last": 0.0}
-    inc, exc = client_rules(client)
+    # a re-crawl of one source carries that source's rules; links that belong to another source are left to its own run
+    inc, exc = (plan["inc"], plan["exc"]) if "exc" in plan else client_rules(client)
+    src_id = plan.get("source_id")
+    sources = client_sources(client) if src_id else []
     off = auto_off(client)
     root = plan.get("root")
     t_run, elapsed0 = time.monotonic(), float(plan.get("elapsed") or 0)
@@ -1448,6 +1501,8 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
             if link in queued or len(queue) >= MAP_MAX_PAGES:
                 continue
             if link in blocked or not allowed_by_rules(link, inc, exc) or excluded_reason(link, inc, off):
+                continue
+            if src_id and source_of(link, sources)["id"] != src_id:
                 continue
             queue.append(link)
             queued.add(link)
@@ -1609,7 +1664,7 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
             fields["mapped_count"] = len(queue)
         await patch_job(job_id, fields)
         await drop_state(job_id)
-        if trigger != "manual":
+        if trigger != "manual" and (not plan.get("multi") or resumed):  # several sources: recrawl_client sums them up at the end
             await patch_client(cid, {"last_recrawl_status": status, "last_recrawl_error": error[:500] if error else None})
         return {"status": status, "error": error, "summary": summary_text()}
 
@@ -1897,49 +1952,83 @@ async def sitemap_seeds(domain: str) -> tuple[str, list[str], bool]:
 
 
 async def recrawl_client(cid: str, trigger: str = "scheduled") -> dict:
-    """Incremental re-crawl of one client. Seeds = home page + sitemap + pages already known; every crawled page adds
-    its internal links to the queue (rules applied), so new pages are found without a separate mapping pass. Unchanged
-    pages are not re-embedded, confirmed 404/410 pages are removed. Recorded in wa_crawl_jobs and on the client."""
+    """Incremental re-crawl of one client, source by source (migration 0033: the main site first, then the other sites):
+    each source is a job of its own with its own rules and the same protections (a source that does not answer is
+    "da verificare" and nothing of it is touched; the other sources go on). Seeds = home page + sitemap + pages already
+    known of that source; every crawled page adds its links of the same source. Unchanged pages are not re-embedded,
+    confirmed 404/410 pages are removed. Recorded in wa_crawl_jobs (source_url) and on the client (the worst outcome)."""
     client = await get_client(cid)
     await patch_client(cid, {"last_recrawl_at": now(), "last_recrawl_status": "running", "last_recrawl_error": None})
+    sources = [x for x in client_sources(client) if x.get("url")]
+    if not sources:
+        msg = "Il cliente non ha un sito principale impostato"
+        await patch_client(cid, {"last_recrawl_status": "error", "last_recrawl_error": msg})
+        return {"status": "error", "error": msg}
+    multi = len(sources) > 1
+    results: list[tuple[dict, dict]] = []
+    for src in sources:
+        results.append((src, await recrawl_source(client, src, trigger, sources, multi)))
+        client = await get_client(cid)  # status / rules may have changed during the run
+    if not multi:
+        return results[0][1]
+    rank = {"error": 4, "review": 3, "cancelled": 2, "skipped": 1, "done": 0}
+    worst = max((r.get("status") or "done" for _, r in results), key=lambda x: rank.get(x, 0))
+    notes = [f"{source_name(x)}: {r.get('error')}" for x, r in results if r.get("error")]
+    await patch_client(cid, {"last_recrawl_status": worst, "last_recrawl_error": " · ".join(notes)[:500] or None})
+    summary = " | ".join(f"{source_name(x)}: {r.get('summary') or r.get('status')}" for x, r in results)
+    return {"status": worst, "error": " · ".join(notes) or None, "summary": summary}
+
+
+async def recrawl_source(client: dict, src: dict, trigger: str, sources: list[dict], multi: bool) -> dict:
+    """Re-crawl of one source of a client (see recrawl_client)."""
+    cid = client["id"]
+    label = source_name(src)
+
+    async def client_state(fields: dict) -> None:  # with several sources the client's outcome is written at the end
+        if not multi or "last_recrawl_job_id" in fields:
+            await patch_client(cid, fields)
+
     running = await sb("GET", "wa_crawl_jobs", params={"client_id": f"eq.{cid}", "status": BUSY_JOB, "select": "id"})
     if running:
         job = await create_job(cid, "skipped", 0, trigger)
         msg = "Saltato: un altro crawl era già in corso"
-        await patch_job(job["id"], {"finished_at": now(), "error": msg})
-        await patch_client(cid, {"last_recrawl_status": "skipped", "last_recrawl_error": msg, "last_recrawl_job_id": job["id"]})
-        log.info("recrawl SKIPPED client=%s: %s", cid, msg)
+        await patch_job(job["id"], {"finished_at": now(), "error": msg, "source_url": src["url"]})
+        await client_state({"last_recrawl_status": "skipped", "last_recrawl_error": msg, "last_recrawl_job_id": job["id"]})
+        log.info("recrawl SKIPPED client=%s source=%s: %s", cid, src["url"], msg)
         return {"status": "skipped", "error": msg}
 
     job = await create_job(cid, "mapping", 0, trigger)
     _running_jobs.add(job["id"])
     t0 = time.time()
     try:
-        await patch_job(job["id"], {"started_at": now(), "heartbeat_at": now()})
-        await patch_client(cid, {"last_recrawl_job_id": job["id"]})
-        log.info("recrawl START client=%s (%s) job=%s trigger=%s domain=%s", cid, client.get("name"), job["id"], trigger, client.get("domain"))
+        await patch_job(job["id"], {"started_at": now(), "heartbeat_at": now(), "source_url": src["url"]})
+        await client_state({"last_recrawl_job_id": job["id"]})
+        log.info("recrawl START client=%s (%s) job=%s trigger=%s source=%s", cid, client.get("name"), job["id"], trigger, src["url"])
         try:
-            inc, exc = client_rules(client)
+            inc, exc = source_rules(src)
             off = auto_off(client)
             blocked = await manual_exclusions(cid)  # pages excluded by hand never come back
-            root, sitemap, home_ok = await sitemap_seeds(client["domain"])
+            root, sitemap, home_ok = await sitemap_seeds(src["url"])
             if not sitemap and not home_ok:
                 # zero pages found: the site does not answer. Nothing is touched, the run is flagged "da verificare"
-                msg = ("Nessuna pagina trovata: il sito non risponde e non ha sitemap leggibili (sito giù o blocco). "
-                       "Nessuna modifica alla base di conoscenza.")
+                msg = (f"Nessuna pagina trovata{f' su {label}' if multi else ''}: il sito non risponde e non ha sitemap leggibili "
+                       "(sito giù o blocco). Nessuna modifica alla base di conoscenza.")
                 log.error("recrawl REVIEW client=%s job=%s: %s", cid, job["id"], msg)
                 await patch_job(job["id"], {"status": "review", "finished_at": now(), "current_url": None, "error": msg, "duration_s": int(time.time() - t0)})
-                await patch_client(cid, {"last_recrawl_status": "review", "last_recrawl_error": msg})
+                await client_state({"last_recrawl_status": "review", "last_recrawl_error": msg})
                 return {"status": "review", "error": msg}
-            sitemap_ok = [u for u in sitemap if u not in blocked and allowed_by_rules(u, inc, exc) and not excluded_reason(u, inc, off)]
-            pages = await sb_all("wa_pages", {"client_id": f"eq.{cid}", "kind": "eq.page", "select": "id,url,status,enabled"})
+            mine = (lambda u: source_of(u, sources)["id"] == src["id"]) if multi else (lambda u: True)
+            sitemap_ok = [u for u in sitemap if mine(u) and u not in blocked and allowed_by_rules(u, inc, exc) and not excluded_reason(u, inc, off)]
+            pages = [p for p in await sb_all("wa_pages", {"client_id": f"eq.{cid}", "kind": "eq.page", "select": "id,url,status,enabled"})
+                     if not p["url"].startswith("http") or mine(p["url"])]
             for p in pages:  # service pages indexed in the past: switched off with the reason, nothing deleted
                 reason = p["url"].startswith("http") and p.get("enabled") and excluded_reason(p["url"], inc, off)
                 if reason:
                     await sb("PATCH", "wa_pages", params={"id": f"eq.{p['id']}"}, json={"enabled": False, "status": "excluded", "error": f"Esclusa automaticamente: {reason}"})
             known = [p for p in pages if p["url"].startswith("http") and p["url"] not in blocked and allowed_by_rules(p["url"], inc, exc) and not excluded_reason(p["url"], inc, off)]
             live_known = [p["url"] for p in known if p.get("status") in ("ok", "pending", "empty", "failed")]
-            home = normalize(root, root, site=root) or root
+            # a section (https://site.ch/blog) starts from its own address, a site from its home page
+            home = normalize(src["url"] if _src_path(src["url"]) else root, root, site=root) or root
             home_allowed = home not in blocked and allowed_by_rules(home, inc, exc) and not excluded_reason(home, inc, off)
             seeds = list(dict.fromkeys([home, *sitemap_ok, *live_known]))
             unlinked = set(live_known) - set(sitemap_ok) - {home}
@@ -1947,7 +2036,8 @@ async def recrawl_client(cid: str, trigger: str = "scheduled") -> dict:
                             probe=[] if home_allowed else [home],
                             indexed_before=sum(1 for p in known if p.get("status") == "ok"))
             plan["preflight"] = True  # a sample of indexed pages is read before anything is written
-            log.info("recrawl PLAN client=%s root=%s sitemap=%d allowed=%d known=%d seeds=%d", cid, root, len(sitemap), len(sitemap_ok), len(live_known), len(seeds))
+            plan.update({"inc": inc, "exc": exc, "source_id": src["id"], "multi": multi})
+            log.info("recrawl PLAN client=%s source=%s root=%s sitemap=%d allowed=%d known=%d seeds=%d", cid, src["url"], root, len(sitemap), len(sitemap_ok), len(live_known), len(seeds))
             await patch_job(job["id"], {"mapped_count": len(sitemap_ok), "total_count": len(seeds), "heartbeat_at": now()})
             await save_state(job["id"], plan)
             result = await run_job(client, job["id"], plan)
@@ -1956,11 +2046,11 @@ async def recrawl_client(cid: str, trigger: str = "scheduled") -> dict:
             log.error("recrawl FAILED client=%s job=%s: %s", cid, job["id"], msg)
             await patch_job(job["id"], {"status": "error", "finished_at": now(), "current_url": None, "error": msg})
             await drop_state(job["id"])
-            await patch_client(cid, {"last_recrawl_status": "error", "last_recrawl_error": msg})
+            await client_state({"last_recrawl_status": "error", "last_recrawl_error": msg})
             result = {"status": "error", "error": msg}
     finally:
         _running_jobs.discard(job["id"])
-    log.info("recrawl END client=%s job=%s status=%s in %.1fs %s", cid, job["id"], result["status"], time.time() - t0, result.get("summary") or result.get("error") or "")
+    log.info("recrawl END client=%s source=%s job=%s status=%s in %.1fs %s", cid, src["url"], job["id"], result["status"], time.time() - t0, result.get("summary") or result.get("error") or "")
     return result
 
 

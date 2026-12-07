@@ -633,6 +633,12 @@ label.chip:has(input:checked) { border-color: var(--primaryBorder); background: 
 .news-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .news-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 14px; align-items: center; padding: 9px 0; border-top: 1px solid var(--border); }
 .news-list li:first-child { border-top: 0; }
+/* crawling sources (0033): one row per site, its page count, removal */
+.sources-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.sources-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 14px; align-items: center; padding: 9px 0; border-top: 1px solid var(--border); }
+.sources-list li:first-child { border-top: 0; }
+.sources-main { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+@media (max-width: 560px) { .sources-list li { grid-template-columns: minmax(0, 1fr) auto; } .sources-list li > :last-child { grid-column: 1 / -1; justify-self: start; } }
 .news-main { min-width: 0; }
 .news-main a { display: block; color: var(--text); max-width: 100%; }
 .invite-actions { gap: 14px; }
