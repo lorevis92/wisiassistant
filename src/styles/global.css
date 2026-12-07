@@ -174,12 +174,13 @@ input[type="range"] { accent-color: var(--teal); }
   display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); font-weight: 500; line-height: 1.3;
   padding: 3px 9px; border-radius: var(--r-badge); border: 1px solid var(--border); background: var(--surfaceAlt); color: var(--textSecondary); white-space: nowrap;
 }
-.badge.green, .badge.yellow, .badge.red { border-color: transparent; }
-.badge.green::before, .badge.yellow::before, .badge.red::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+.badge.green, .badge.yellow, .badge.red, .badge.blue { border-color: transparent; }
+.badge.green::before, .badge.yellow::before, .badge.red::before, .badge.blue::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
 .badge.green { color: var(--green); background: var(--greenSoft); }
 .badge.yellow { color: var(--yellow); background: var(--yellowSoft); }
 .badge.red { color: var(--danger); background: var(--dangerSoft); }
 .badge.muted { color: var(--textMuted); background: transparent; }
+.badge.blue { color: var(--primary); background: var(--primaryLight); }
 .chip { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: var(--fs-xs); padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surfaceAlt); color: var(--textSecondary); }
 .chip button { background: none; border: none; color: var(--textMuted); padding: 0; font-size: 12px; }
 .chip button:hover { color: var(--danger); }
@@ -914,3 +915,15 @@ html.portal-plain body { background: var(--bg); }
 .cover-preview-text span { overflow-wrap: anywhere; } /* wraps like the title in the PDF */
 .cover-preview-text i { display: block; width: 14px; height: 2px; margin-top: 4px; }
 .cover-preview figcaption { max-width: 280px; }
+
+/* Report: destinatari del singolo report, azioni, programmazione dell'invio */
+.report-recipients { margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surfaceAlt); }
+.report-recipients.need { border-color: var(--yellow); box-shadow: 0 0 0 3px var(--yellowSoft); }
+.recipient-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; padding: 0; }
+.recipient-chips .chip { gap: 4px; padding-right: 4px; color: var(--text); background: var(--surface); }
+.chip-x { border: 0; background: none; color: var(--textSecondary); font-size: 16px; line-height: 1; width: 24px; height: 24px; border-radius: 50%; cursor: pointer; }
+.chip-x:hover { background: var(--dangerSoft); color: var(--danger); }
+.linklike { border: 0; background: none; padding: 0; color: var(--primary); font: inherit; text-decoration: underline; cursor: pointer; }
+.report-actions { justify-content: flex-end; gap: 8px; }
+.report-plan { padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+@media (max-width: 600px) { .report-actions .btn { flex: 1 1 100%; } }

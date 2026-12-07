@@ -138,16 +138,53 @@ export default function ReportsView({ client }) {
     if (error) return setToast(error.message)
     setToast('Salvato'); load()
   }
-  const approveAndSend = async () => {
+  // ---- approval and sending (migration 0031): draft → approved → (scheduled) → sent; "Riporta in bozza" goes back
+  const tz = client?.timezone || 'Europe/Rome'
+  const hasFlow = !!edit && 'recipients_custom' in edit // the columns of 0031 are there
+  const recips = edit ? recipientsOf(edit, client) : []
+  const [need, setNeed] = useState(false) // "send" pressed without recipients: the editor asks for them
+  const [plan, setPlan] = useState(null) // { date, time } while choosing when to send
+  const [resend, setResend] = useState(false) // confirmation before sending an already sent report again
+  useEffect(() => { setNeed(false); setPlan(null); setResend(false) }, [edit?.id])
+  const update = async (patch, msg, close = false) => {
+    const { data, error } = await supabase.from('wa_reports').update(patch).eq('id', edit.id).select('*').maybeSingle()
+    if (error) { setToast(/approved_at|scheduled_at|recipients_custom/.test(error.message) ? 'Esegui la migrazione 0031 per approvare e programmare i report separatamente dall’invio.' : error.message); return false }
+    if (data) setEdit(data)
+    if (msg) setToast(msg)
+    if (close) setEdit(null)
+    load(); return true
+  }
+  const now = () => new Date().toISOString()
+  const texts = () => (edit.status === 'draft' ? fields(edit) : {})
+  const approve = () => update({ ...texts(), status: 'approved', approved_at: now(), scheduled_at: null }, 'Report approvato: è pronto, non è stato inviato')
+  const backToDraft = () => update({ status: 'draft', approved_at: null, scheduled_at: null }, 'Il report è di nuovo una bozza: puoi modificarlo')
+  const cancelPlan = () => update({ status: 'approved', scheduled_at: null }, 'Programmazione annullata: il report resta approvato')
+  const askRecipients = () => { setNeed(true); setTab('text'); requestAnimationFrame(() => document.getElementById('report-recipient-input')?.focus()) }
+  const sendNow = async (again = false) => {
+    if (!recips.length) return askRecipients()
     setBusy(true)
     try {
-      const { error } = await supabase.from('wa_reports').update({ ...fields(edit), status: 'approved' }).eq('id', edit.id)
-      if (error) throw error
-      await callFunction('send-report', { report_id: edit.id })
-      setToast('Report inviato con il PDF allegato'); setEdit(null); load()
+      if (edit.status === 'draft') {
+        const { error } = await supabase.from('wa_reports').update({ ...fields(edit), status: 'approved', ...(hasFlow ? { approved_at: now() } : {}) }).eq('id', edit.id)
+        if (error) throw error
+      }
+      await callFunction('send-report', { report_id: edit.id, ...(again ? { resend: true } : {}) })
+      setToast(`Report inviato a ${recips.length === 1 ? recips[0] : `${recips.length} destinatari`}, con il PDF allegato`); setEdit(null); load()
     } catch (e) { setToast(e.message); load() }
-    setBusy(false)
+    setBusy(false); setResend(false)
   }
+  const openPlan = () => {
+    if (!recips.length) return askRecipients()
+    setPlan(edit.scheduled_at ? partsInTz(edit.scheduled_at, tz) : defaultPlan(tz))
+  }
+  const confirmPlan = async () => {
+    const at = zonedToUtc(plan.date, plan.time, tz)
+    if (!at || at.getTime() < Date.now() + 60 * 1000) return setToast('Scegli una data e un’ora future')
+    if (await update({ ...texts(), status: 'scheduled', approved_at: edit.approved_at || now(), scheduled_at: at.toISOString() },
+      `Invio programmato per ${fmtInTz(at.toISOString(), tz)}`)) setPlan(null)
+  }
+  const saveRecipients = (list) => update({ recipients: list, recipients_custom: true })
+  const resetRecipients = () => update({ recipients_custom: false }, 'Il report usa di nuovo i destinatari delle impostazioni del cliente')
   const [toDelete, setToDelete] = useState(null) // report waiting for the confirmation
   const del = async (r) => {
     const { error } = await supabase.from('wa_reports').delete().eq('id', r.id)
@@ -181,7 +218,7 @@ export default function ReportsView({ client }) {
               const voice = Number(r.stats?.voice_messages) || 0
               const primary = sent
                 ? <button className="btn sm" disabled={downloading === r.id} onClick={() => download(r)}>{downloading === r.id ? 'PDF…' : 'Scarica PDF'}</button>
-                : <button className="btn sm primary" onClick={() => open(r)}>Rivedi e invia</button>
+                : <button className={`btn sm ${r.status === 'draft' ? 'primary' : ''}`} onClick={() => open(r)}>{r.status === 'draft' ? 'Rivedi' : 'Apri'}</button>
               return (
                 <tr key={r.id}>
                   <td className="cell-main">
@@ -195,14 +232,14 @@ export default function ReportsView({ client }) {
                   <td data-label="Stato" className="nowrap">
                     <StatusBadge status={r.status} />
                     {published?.[r.id] && <span className="badge green" style={{ marginLeft: 6 }} title={`Pubblicato nel portale cliente il ${fmtDateTime(published[r.id])}`}>Nel portale</span>}
-                    <div className="cell-meta">{sent && r.sent_at ? `Inviato ${fmtDateTime(r.sent_at)}` : `Creato ${fmtDateTime(r.created_at)}`}</div>
+                    <div className="cell-meta">{statusLine(r, client?.timezone || 'Europe/Rome')}</div>
                   </td>
                   <td className="col-actions">
                     <div className="row">
                       {primary}
                       <RowMenu label={`Altre azioni per il report ${r.content?.period?.label || ''}`.trim()} items={[
                         { label: 'Anteprima', onClick: () => open(r, 'preview') },
-                        { label: sent ? 'Apri' : 'Rivedi e invia', onClick: () => open(r), hidden: !sent },
+                        { label: 'Apri', onClick: () => open(r), hidden: !sent },
                         { label: downloading === r.id ? 'Preparazione PDF…' : 'Scarica PDF', onClick: () => download(r), disabled: downloading === r.id, hidden: sent },
                         { label: 'Copia testo', onClick: () => copyText(r) },
                         { label: 'Pubblica nel portale cliente', onClick: () => setToPublish({ report: r, publish: true }), hidden: !client || !published || !!published[r.id] },
@@ -294,9 +331,9 @@ export default function ReportsView({ client }) {
             </div>
             {tab === 'text' ? (
               <>
-                <div className="field"><label className="label">Oggetto email</label><input className="input" value={edit.subject || ''} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} disabled={edit.status === 'sent'} /></div>
-                {v2(edit) ? <SectionsEditor report={edit} setText={setText} setTheme={setTheme} setEdit={setEdit} setToast={setToast} disabled={edit.status === 'sent'} welcome={normalizeWidget(client?.widget).welcome} /> : (
-                  <div className="field"><label className="label">Contenuto (Markdown)</label><textarea className="textarea mono" style={{ minHeight: 380 }} value={edit.body_md || ''} onChange={(e) => setEdit({ ...edit, body_md: e.target.value })} disabled={edit.status === 'sent'} /></div>
+                <div className="field"><label className="label">Oggetto email</label><input className="input" value={edit.subject || ''} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} disabled={edit.status !== 'draft'} /></div>
+                {v2(edit) ? <SectionsEditor report={edit} setText={setText} setTheme={setTheme} setEdit={setEdit} setToast={setToast} disabled={edit.status !== 'draft'} welcome={normalizeWidget(client?.widget).welcome} /> : (
+                  <div className="field"><label className="label">Contenuto (Markdown)</label><textarea className="textarea mono" style={{ minHeight: 380 }} value={edit.body_md || ''} onChange={(e) => setEdit({ ...edit, body_md: e.target.value })} disabled={edit.status !== 'draft'} /></div>
                 )}
               </>
             ) : (
@@ -311,19 +348,52 @@ export default function ReportsView({ client }) {
                 )}
               </div>
             )}
-            <div className="small secondary" style={{ margin: '10px 0' }}>Destinatari: <span className="mono">{(edit.recipients || []).join(', ') || '— (imposta in Impostazioni → Report)'}</span></div>
-            {edit.status !== 'sent' && mail && !mail.configured && (
+            <RecipientsEditor list={recips} custom={!!edit.recipients_custom} canEdit={hasFlow} need={need && !recips.length}
+              onChange={saveRecipients} onReset={resetRecipients} clientList={client?.report_recipients || []} />
+            {mail && !mail.configured && (
               <div className="callout warn small" role="note" style={{ marginBottom: 10 }}><b>Invio non disponibile.</b> {mail.reason}</div>
             )}
-            {edit.status !== 'sent' && mail?.configured && !mail.from_configured && (
+            {mail?.configured && !mail.from_configured && (
               <div className="callout small" role="note" style={{ marginBottom: 10 }}>{mail.reason}</div>
             )}
-            {edit.status !== 'sent' && (
-              <div className="row" style={{ justifyContent: 'flex-end' }}>
-                <button className="btn" onClick={save}>Salva bozza</button>
-                <button className="btn primary" disabled={busy || !(edit.recipients || []).length || mail?.configured === false}
-                  title={mail?.configured === false ? mail.reason : !(edit.recipients || []).length ? 'Aggiungi i destinatari in Impostazioni → Report' : 'Il PDF viene allegato all’email'}
-                  onClick={approveAndSend}>{busy ? 'Invio…' : 'Approva e invia'}</button>
+            <ReportState report={edit} tz={tz} />
+            {plan ? (
+              <div className="report-plan" role="group" aria-labelledby="report-plan-title">
+                <div id="report-plan-title" className="label">Quando inviarlo</div>
+                <div className="row wrap" style={{ gap: 8, alignItems: 'flex-end' }}>
+                  <div><label className="label small" htmlFor="plan-date">Data</label><input id="plan-date" type="date" className="input" value={plan.date} min={partsInTz(now(), tz).date} onChange={(e) => setPlan({ ...plan, date: e.target.value })} /></div>
+                  <div><label className="label small" htmlFor="plan-time">Ora</label><input id="plan-time" type="time" step="300" className="input" value={plan.time} onChange={(e) => setPlan({ ...plan, time: e.target.value })} /></div>
+                  <span className="small secondary" style={{ paddingBottom: 10 }}>Fuso orario del cliente: {tz.replace(/_/g, ' ')}</span>
+                </div>
+                <div className="hint">Parte da solo entro 5 minuti dall’ora scelta, ai destinatari qui sopra. Finché non è partito puoi cambiare l’ora o annullare.</div>
+                <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+                  <button type="button" className="btn ghost" onClick={() => setPlan(null)}>Annulla</button>
+                  <button type="button" className="btn primary" disabled={!plan.date || !plan.time} onClick={confirmPlan}>{edit.status === 'scheduled' ? 'Cambia programmazione' : edit.status === 'draft' ? 'Approva e programma' : 'Programma l’invio'}</button>
+                </div>
+              </div>
+            ) : resend ? (
+              <div className="callout warn small" role="alertdialog" aria-labelledby="resend-title">
+                <div id="resend-title"><b>Questo report è già stato inviato</b>{edit.sent_at ? ` il ${fmtInTz(edit.sent_at, tz)}` : ''}. Vuoi mandarlo di nuovo a {recips.join(', ')}?</div>
+                <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+                  <button type="button" className="btn sm ghost" onClick={() => setResend(false)} disabled={busy}>No</button>
+                  <button type="button" className="btn sm primary" onClick={() => sendNow(true)} disabled={busy}>{busy ? 'Invio…' : 'Sì, invia di nuovo'}</button>
+                </div>
+              </div>
+            ) : (
+              <div className="row wrap report-actions">
+                {edit.status === 'draft' && <>
+                  <button className="btn" onClick={save}>Salva bozza</button>
+                  {hasFlow && <button className="btn" onClick={approve}>Approva</button>}
+                  {hasFlow && <button className="btn" onClick={openPlan}>Approva e programma l’invio…</button>}
+                  <button className="btn primary" disabled={busy || mail?.configured === false} title={mail?.configured === false ? mail.reason : 'Il PDF viene allegato all’email'} onClick={() => sendNow()}>{busy ? 'Invio…' : 'Approva e invia ora'}</button>
+                </>}
+                {['approved', 'error', 'scheduled'].includes(edit.status) && <>
+                  <button className="btn ghost" onClick={backToDraft}>Riporta in bozza</button>
+                  {edit.status === 'scheduled' && <button className="btn" onClick={cancelPlan}>Annulla programmazione</button>}
+                  {hasFlow && <button className="btn" onClick={openPlan}>{edit.status === 'scheduled' ? 'Cambia programmazione…' : 'Programma l’invio…'}</button>}
+                  <button className="btn primary" disabled={busy || mail?.configured === false} title={mail?.configured === false ? mail.reason : 'Il PDF viene allegato all’email'} onClick={() => sendNow()}>{busy ? 'Invio…' : 'Invia ora'}</button>
+                </>}
+                {edit.status === 'sent' && <button className="btn" disabled={busy || mail?.configured === false} onClick={() => (recips.length ? setResend(true) : askRecipients())}>Invia di nuovo…</button>}
               </div>
             )}
           </>
@@ -394,6 +464,93 @@ function TextCheck({ check }) {
           )}
         </details>
       )}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ approval and sending (migration 0031)
+/** Who receives the report: the ones chosen for it, otherwise the client's current ones (as send-report does). */
+function recipientsOf(r, client) {
+  const list = r?.recipients_custom ? r.recipients : client?.report_recipients
+  return [...new Set((list || []).map((x) => String(x || '').trim()).filter(Boolean))]
+}
+/** Wall-clock date and time in a time zone → the instant (two passes settle daylight-saving changes). */
+function zonedToUtc(date, time, tz) {
+  const [y, m, d] = String(date).split('-').map(Number), [hh, mm] = String(time).split(':').map(Number)
+  if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) return null
+  const wall = Date.UTC(y, m - 1, d, hh, mm)
+  let t = wall
+  for (let i = 0; i < 2; i++) {
+    const p = partsInTz(new Date(t).toISOString(), tz)
+    const [py, pm, pd] = p.date.split('-').map(Number), [ph, pmi] = p.time.split(':').map(Number)
+    t += wall - Date.UTC(py, pm - 1, pd, ph, pmi) // move by the gap between the wanted and the shown wall-clock time
+  }
+  return new Date(t)
+}
+function partsInTz(iso, tz) {
+  const f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const p = Object.fromEntries(f.formatToParts(new Date(iso)).map((x) => [x.type, x.value]))
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }
+}
+const defaultPlan = (tz) => { const t = partsInTz(new Date(Date.now() + 86400000).toISOString(), tz); return { date: t.date, time: '09:00' } }
+function fmtInTz(iso, tz) {
+  try { return new Intl.DateTimeFormat('it-IT', { timeZone: tz, day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) } catch { return fmtDateTime(iso) }
+}
+/** The line under the status badge in the list. */
+function statusLine(r, tz) {
+  if (r.status === 'sent' && r.sent_at) return `Inviato il ${fmtInTz(r.sent_at, tz)}`
+  if (r.status === 'scheduled' && r.scheduled_at) return `Parte il ${fmtInTz(r.scheduled_at, tz)}`
+  if (r.status === 'sending') return 'In invio adesso'
+  if (r.status === 'error') return r.error ? `Non inviato: ${r.error}` : 'Invio non riuscito'
+  if (r.status === 'approved') return r.approved_at ? `Approvato il ${fmtInTz(r.approved_at, tz)}, non inviato` : 'Approvato, non inviato'
+  return `Creato ${fmtDateTime(r.created_at)}`
+}
+/** Where the report stands, above the actions. */
+function ReportState({ report: r, tz }) {
+  if (r.status === 'draft') return null
+  const text = statusLine(r, tz)
+  return <div className={`callout small ${r.status === 'error' ? 'warn' : ''}`} role="status" style={{ marginBottom: 10 }}><StatusBadge status={r.status} /> <span style={{ marginLeft: 6 }}>{text}{r.status !== 'sent' && r.status !== 'sending' ? '. I testi si modificano dopo “Riporta in bozza”.' : ''}</span></div>
+}
+const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/
+/**
+ * Recipients of this report, changeable here: add (Enter, comma or "Aggiungi", several pasted at once) and remove; the
+ * change is saved at once and applies only to this report. "Usa quelli del cliente" goes back to Impostazioni → Report.
+ */
+function RecipientsEditor({ list, custom, canEdit, need, onChange, onReset, clientList }) {
+  const [text, setText] = useState('')
+  const [bad, setBad] = useState('')
+  const add = () => {
+    const parts = text.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean)
+    if (!parts.length) return
+    const wrong = parts.filter((x) => !EMAIL_RE.test(x))
+    if (wrong.length) return setBad(`Indirizzo non valido: ${wrong.join(', ')}`)
+    setBad(''); setText('')
+    onChange([...new Set([...list, ...parts])])
+  }
+  return (
+    <div className={`report-recipients ${need ? 'need' : ''}`}>
+      <div className="row between wrap" style={{ gap: 6 }}>
+        <span className="label" id="report-recipients-label" style={{ margin: 0 }}>Destinatari</span>
+        <span className="small secondary">{custom ? 'scelti per questo report' : 'quelli delle impostazioni del cliente'}{custom && <> · <button type="button" className="linklike" onClick={onReset}>usa quelli del cliente{clientList.length ? ` (${clientList.length})` : ''}</button></>}</span>
+      </div>
+      {list.length > 0 ? (
+        <ul className="recipient-chips" aria-labelledby="report-recipients-label">
+          {list.map((e) => (
+            <li key={e} className="chip">
+              <span className="mono">{e}</span>
+              {canEdit && <button type="button" className="chip-x" aria-label={`Togli ${e}`} onClick={() => onChange(list.filter((x) => x !== e))}>×</button>}
+            </li>
+          ))}
+        </ul>
+      ) : <p className={`small ${need ? '' : 'secondary'}`} role={need ? 'alert' : undefined} style={{ margin: '6px 0' }}>{need ? <b>Mancano i destinatari: aggiungine almeno uno qui sotto, poi invia.</b> : 'Nessun destinatario.'}</p>}
+      {canEdit ? (
+        <div className="row wrap" style={{ gap: 6 }}>
+          <input id="report-recipient-input" className="input mono" type="email" multiple placeholder="nome@cliente.ch" aria-label="Aggiungi un destinatario" value={text}
+            onChange={(e) => { setText(e.target.value); setBad('') }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add() } }} style={{ flex: '1 1 220px' }} />
+          <button type="button" className="btn sm" onClick={add} disabled={!text.trim()}>Aggiungi</button>
+        </div>
+      ) : <div className="hint">Esegui la migrazione 0031 per scegliere i destinatari di un singolo report; intanto vale l’elenco in Impostazioni → Report.</div>}
+      {bad && <div className="hint" role="alert" style={{ color: 'var(--danger)' }}>{bad}</div>}
     </div>
   )
 }

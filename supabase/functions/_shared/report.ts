@@ -5,6 +5,16 @@ import { brandV2, keyFigures, loadOrg, pdfFileName, periodLabel, reportBrand } f
 import { renderReport } from './report-render.ts'
 
 /**
+ * Who receives a report: the ones chosen for this report (recipients_custom, migration 0031), otherwise the client's
+ * current recipients (Impostazioni → Report). Before 0031 the list copied when the report was created was used, so a
+ * report made while the client had none stayed without recipients.
+ */
+export function reportRecipients(report: any, client: any): string[] {
+  const list = report?.recipients_custom ? report.recipients : client?.report_recipients
+  return [...new Set((Array.isArray(list) ? list : []).map((s: any) => String(s || '').trim()).filter(Boolean))]
+}
+
+/**
  * Sends an approved report: the email shows the same content and look as the PDF (client's logo and colour when set in
  * wa_clients.report_brand, key figures, the report text) and carries the PDF as an attachment (report-pdf.ts, the
  * same file the panel downloads). Plain-text version = markdown.
@@ -28,6 +38,12 @@ export async function sendReport(sb: any, report: any, client: any) {
     width: 680,
     footer: `Report generato automaticamente da Sardesk per ${String(client.name).replace(/</g, '&lt;')}. In allegato la versione PDF. Ricevi questa email perché sei tra i destinatari dei report.`,
   })
-  await sendEmail(report.recipients, report.subject, html, report.body_md, [{ filename: pdfFileName(report, client), content: pdf }])
-  await sb.from('wa_reports').update({ status: 'sent', sent_at: new Date().toISOString() }).eq('id', report.id)
+  const to = reportRecipients(report, client)
+  if (!to.length) throw new Error('Nessun destinatario')
+  await sendEmail(to, report.subject, html, report.body_md, [{ filename: pdfFileName(report, client), content: pdf }])
+  // the list it actually went to stays on the report; recipients_custom is untouched
+  const done = { status: 'sent', sent_at: new Date().toISOString(), recipients: to, error: null }
+  const { error } = await sb.from('wa_reports').update({ ...done, approved_at: report.approved_at || done.sent_at, scheduled_at: null }).eq('id', report.id)
+  if (error) await sb.from('wa_reports').update(done).eq('id', report.id) // before migration 0031
+  report.recipients = to
 }

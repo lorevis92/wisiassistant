@@ -217,6 +217,20 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   - piè di pagina con "Pagina X di N".
 - **Marchio del cliente**: in *Impostazioni → Report periodici* si caricano il logo (PNG o JPG) e il colore principale
   (`wa_clients.report_brand`). Un colore molto chiaro viene usato solo per barre e filetti, mai per il testo.
+- **Approvazione e invio dei report** (migrazione 0031, funzione `send-report`):
+  - stati: Bozza → Approvato (definitivo, non inviato) → Programmato (data e ora nel fuso del cliente) → Inviato;
+    "Riporta in bozza" lo rende di nuovo modificabile (e annulla la programmazione); "Invia ora" resta sempre disponibile;
+    un report già inviato si rimanda solo dopo una conferma (`resend: true`);
+  - azioni della bozza: "Salva bozza", "Approva", "Approva e programma l'invio…", "Approva e invia ora";
+  - destinatari: quelli attuali del cliente (Impostazioni → Report) al momento dell'invio, oppure quelli scelti nella
+    finestra del report per quel solo report (`recipients_custom`), con "usa quelli del cliente" per tornare indietro.
+    Prima venivano copiati alla creazione del report: un report creato quando il cliente non ne aveva restava vuoto.
+    Se mancano, "Invia" non è disabilitato: chiede di aggiungerli lì;
+  - invio programmato: il job `wa_report_sends` (ogni 5 minuti, creato dalla migrazione copiando indirizzo e chiave dal
+    job `wa_reports`, oppure da `supabase/setup/02_cron.sql`) chiama `send-report { mode: 'due' }`; ogni report viene
+    "prenotato" (stato `sending`) prima dell'invio, così non parte mai due volte. Se non riesce resta in "Errore" con il
+    motivo, e si può reinviare o riprogrammare;
+  - "Pubblica nel portale cliente" resta indipendente dall'invio.
 - **Pagina Report**:
   - "Anteprima", che mostra il PDF col testo che stai modificando, anche se non ancora salvato;
   - "Scarica PDF";

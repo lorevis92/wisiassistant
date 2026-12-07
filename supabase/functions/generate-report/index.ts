@@ -1,6 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import { admin, json, err, CORS, requireClientAccess, requireServiceRole } from '../_shared/common.ts'
-import { sendReport } from '../_shared/report.ts'
+import { reportRecipients, sendReport } from '../_shared/report.ts'
 import { buildReportContent, periodVolume } from '../_shared/report-data.ts'
 import { duePeriod } from '../_shared/periods.ts'
 
@@ -36,7 +36,7 @@ Deno.serve(async (req) => {
       if (exists?.length) return
       try {
         const report = await buildReport(sb, c, period.start, period.end, period.kind)
-        if (c.report_auto_send && report.recipients.length) await sendReport(sb, report, c)
+        if (c.report_auto_send && reportRecipients(report, c).length) await sendReport(sb, report, c)
         await sb.from('wa_clients').update({ last_report_at: new Date().toISOString() }).eq('id', c.id)
         results.push({ client: c.slug, report: report.id, sent: !!c.report_auto_send })
       } catch (e) { results.push({ client: c.slug, error: (e as Error).message }) }
