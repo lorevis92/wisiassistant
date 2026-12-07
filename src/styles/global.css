@@ -911,6 +911,6 @@ html.portal-plain body { background: var(--bg); }
 .cover-preview-logos img { width: auto; max-width: 60px; object-fit: contain; }
 .cover-preview-logos.plate { background: rgba(255, 255, 255, 0.94); outline: 3px solid rgba(255, 255, 255, 0.94); border-radius: 2px; }
 .cover-preview-text { position: absolute; display: flex; flex-direction: column; gap: 1px; font-weight: 650; line-height: 1.1; font-family: var(--font-ui); }
-.cover-preview-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cover-preview-text span { overflow-wrap: anywhere; } /* wraps like the title in the PDF */
 .cover-preview-text i { display: block; width: 14px; height: 2px; margin-top: 4px; }
 .cover-preview figcaption { max-width: 280px; }
