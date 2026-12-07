@@ -132,10 +132,14 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
     con modifiche non salvate. Chiudendo o ricaricando la scheda, o andando in un'altra pagina dell'app, si chiede
     conferma (il tasto Indietro del browser non viene intercettato: con `BrowserRouter` non si può fermare).
 - **Gestore del servizio** (migrazione 0030), per cliente in *Impostazioni → Report periodici*:
-  - nome, sito, email di contatto e logo di chi gestisce il servizio (`wa_clients.report_brand.manager`), usati nel PDF
+  - nome, sito, email di contatto e fino a 4 loghi di chi gestisce il servizio (`wa_clients.report_brand.manager`,
+    `logos: [url, …]` in ordine; `logo_url` resta uguale al primo, e un vecchio `logo_url` da solo vale come primo logo),
+    con "Aggiungi logo", "Sostituisci", "Togli" e frecce per l'ordine. Nel PDF i loghi del gestore stanno dopo quelli
+    del cliente, separati da un filetto, tutti alla stessa altezza; se la riga non ci sta si rimpiccioliscono insieme e,
+    in copertina, i loghi del gestore passano su una seconda riga. Usati nel PDF
     e nei report di quel cliente; la casella "Mostra nome e logo del gestore" li toglie dai report del cliente
     (`report_brand.use_org_manager`, nome storico). Un logo "Gestore del servizio" nell'elenco dei loghi ha la precedenza;
-  - "Applica ad altri clienti…": copia tutti i campi o solo alcuni (per esempio il logo) ai clienti dell'organizzazione
+  - "Applica ad altri clienti…": copia tutti i campi o solo alcuni (per esempio "Solo i loghi", l'elenco intero) ai clienti dell'organizzazione
     scelti con le caselle; quelli già uguali non sono selezionabili; un riepilogo "prima → dopo" precede la conferma;
   - "Usa questi dati per i nuovi clienti dell'organizzazione" (solo admin): li salva in `wa_organizations.report_brand`;
     un trigger li copia in ogni nuovo cliente dell'organizzazione;

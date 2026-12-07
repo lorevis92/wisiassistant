@@ -461,7 +461,7 @@ export const pdfFileName = (report: any, client: any) =>
  * goes: cover / footer; the older single logo_url counts as the client's logo), the cover image, the main colour, and
  * the service manager: the client's own (report_brand.manager, migration 0030), or the organisation's defaults
  * (wa_organizations.report_brand) before 0030; left out when the client turned it off (use_org_manager = false, which
- * now means "show the manager"). A logo with role "manager" in the client's list wins over the manager's logo.
+ * now means "show the manager"). The manager has up to 4 logos; a logo with role "manager" in the client's list wins over them.
  */
 export async function brandV2(client: any, org: any) {
   const rb = client?.report_brand || {}
@@ -471,8 +471,11 @@ export async function brandV2(client: any, org: any) {
     .map((l: any) => ({ url: l.url, role: l.role || 'client', cover: l.cover !== false, footer: l.footer !== false }))
   if (!list.length && rb.logo_url) list.push({ url: rb.logo_url, role: 'client', cover: true, footer: true })
   const useOrg = rb.use_org_manager !== false
-  if (useOrg && ob.logo_url && !list.some((l) => l.role === 'manager')) list.push({ url: ob.logo_url, role: 'manager', cover: true, footer: true })
-  const logos = (await Promise.all(list.slice(0, 4).map(async (l) => ({ ...l, bytes: await fetchLogo(l.url) }))))
+  const all = list.slice(0, 4)
+  // the manager's logos, in their order (manager.logos, or the older single logo_url), after the client's
+  const mLogos = (Array.isArray(ob.logos) ? ob.logos : ob.logo_url ? [ob.logo_url] : []).filter((u: any) => typeof u === 'string' && u).slice(0, 4)
+  if (useOrg && !all.some((l) => l.role === 'manager')) for (const url of mLogos) all.push({ url, role: 'manager', cover: true, footer: true })
+  const logos = (await Promise.all(all.map(async (l) => ({ ...l, bytes: await fetchLogo(l.url) }))))
     .filter((l) => l.bytes) as { url: string; role: string; cover: boolean; footer: boolean; bytes: Uint8Array }[]
   return {
     color: brandColor(rb.color),

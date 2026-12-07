@@ -92,6 +92,33 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
   const logos: { img: PDFImage; role: string; cover: boolean; footer: boolean }[] = []
   for (const l of brand.logos) { const img = await embed(l.bytes); if (img) logos.push({ img, role: l.role, cover: l.cover, footer: l.footer }) }
   const coverImg = await embed(brand.cover)
+  /**
+   * A row of logos from (x, y) up to maxW wide: every logo at height h (a very wide one is limited to 4.5 h in width and
+   * then centred vertically, never stretched), evenly spaced, a thin rule between the client's logos and the service
+   * manager's; when the row is too wide, height and spacing shrink together (down to 45%) so nothing is cut.
+   */
+  const rowScale = (items: typeof logos, h: number, gap: number, maxW: number) => {
+    const seps = items.filter((l, i) => i > 0 && l.role === 'manager' && items[i - 1].role !== 'manager').length
+    const total = items.reduce((a, l) => a + Math.min((l.img.width / l.img.height) * h, h * 4.5), 0) + gap * (items.length - 1 + seps)
+    return total > maxW ? maxW / total : 1
+  }
+  const logoRow = (pg: PDFPage, items: typeof logos, x: number, y: number, h: number, maxW: number, gap: number) => {
+    if (!items.length) return
+    const ws = items.map((l) => Math.min((l.img.width / l.img.height) * h, h * 4.5))
+    const seps = items.map((l, i) => i > 0 && l.role === 'manager' && items[i - 1].role !== 'manager')
+    const k = Math.max(0.45, rowScale(items, h, gap, maxW))
+    let lx = x
+    items.forEach((l, i) => {
+      if (i > 0) lx += gap * k
+      if (seps[i]) { pg.drawLine({ start: { x: lx, y: y + h / 2 - h * k * 0.4 }, end: { x: lx, y: y + h / 2 + h * k * 0.4 }, thickness: 0.6, color: hex(LINE) }); lx += gap * k }
+      const w = ws[i] * k
+      const ih = w * (l.img.height / l.img.width)
+      const yy = y + (h - ih) / 2
+      if (lx + w > x + maxW + 0.5) return // past the room even at the smallest size: left out rather than cut
+      pg.drawImage(l.img, { x: lx, y: yy, width: w, height: ih })
+      lx += w
+    })
+  }
 
   // ---------------------------------------------------------------- page machinery
   let page: PDFPage = null as any
@@ -402,13 +429,18 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
     }
     page.drawRectangle({ x: 0, y: H - 8, width: W, height: 8, color: accent })
     const cx = MX + (landscape ? 6 : 0)
-    // logos on the cover
-    let lx = cx
+    // logos on the cover: one row, same height, shrunk together to fit the white panel
     const lh = landscape ? 46 : 40
-    for (const l of logos.filter((l) => l.cover)) {
-      const s = Math.min(lh / l.img.height, 170 / l.img.width)
-      page.drawImage(l.img, { x: lx, y: H - 40 - lh + (lh - l.img.height * s) / 2, width: l.img.width * s, height: l.img.height * s })
-      lx += l.img.width * s + 26
+    const coverLogos = logos.filter((l) => l.cover), coverW = (landscape ? W * 0.62 : W) - cx - MX
+    // too many to stay readable on one row: the client's on the first, the manager's on a second (or split in half)
+    if (rowScale(coverLogos, lh, 26, coverW) >= 0.7) logoRow(page, coverLogos, cx, H - 40 - lh, lh, coverW, 26)
+    else {
+      const cl = coverLogos.filter((l) => l.role !== 'manager'), ml = coverLogos.filter((l) => l.role === 'manager')
+      const half = Math.ceil(coverLogos.length / 2)
+      const [r1, r2] = cl.length && ml.length ? [cl, ml] : [coverLogos.slice(0, half), coverLogos.slice(half)]
+      const rh = lh * 0.8
+      logoRow(page, r1, cx, H - 40 - rh, rh, coverW, 22)
+      logoRow(page, r2, cx, H - 40 - rh * 2 - 14, rh, coverW, 22)
     }
     const maxW = (landscape ? W * 0.62 : W) - cx - MX
     let ty = landscape ? H * 0.62 : H * 0.5
@@ -640,12 +672,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
   pages.forEach((p, i) => {
     if (i < footerFrom.value) return
     p.drawLine({ start: { x: MX, y: 40 }, end: { x: W - MX, y: 40 }, thickness: 0.5, color: hex(LINE) })
-    let lx = MX
-    for (const l of footLogos) {
-      const s = Math.min(18 / l.img.height, 90 / l.img.width)
-      p.drawImage(l.img, { x: lx, y: 14 + (18 - l.img.height * s) / 2, width: l.img.width * s, height: l.img.height * s })
-      lx += l.img.width * s + 16
-    }
+    logoRow(p, footLogos, MX, 14, 18, W - 2 * MX - 70, 16)
     if (!footLogos.length) p.drawText(clean(`${name}${period ? ` · ${period}` : ''}`), { x: MX, y: 22, size: 8, font: F.regular, color: hex(MUTED) })
     const right = `${i + 1} / ${pages.length}`
     p.drawText(right, { x: W - MX - F.regular.widthOfTextAtSize(right, 8.5), y: 22, size: 8.5, font: F.regular, color: hex(MUTED) })

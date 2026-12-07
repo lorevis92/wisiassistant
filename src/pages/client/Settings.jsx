@@ -94,7 +94,7 @@ export default function Settings({ client, reload }) {
       const d = data?.report_brand || {}
       setOrgDefault(d)
       // before migration 0030 a client has no manager of its own and its reports use the organisation's: show those
-      const fill = (prev) => (prev.report_brand && !prev.report_brand.managerOwn ? { ...prev, report_brand: { ...prev.report_brand, manager: { ...prev.report_brand.manager, ...d } } } : prev)
+      const fill = (prev) => (prev.report_brand && !prev.report_brand.managerOwn ? { ...prev, report_brand: { ...prev.report_brand, manager: managerForm({ ...prev.report_brand.manager, ...d }) } } : prev)
       setF(fill); setBase(fill)
     })
   }, [client.org_id])
@@ -451,13 +451,21 @@ function brandForm(rb) {
   const m = b.manager && typeof b.manager === 'object' ? b.manager : null
   return {
     color: b.color || '', cover_url: b.cover_url || '', logos, use_org_manager: b.use_org_manager !== false,
-    manager: { name: '', website: '', email: '', logo_url: '', ...(m || {}) }, managerOwn: !!m,
+    manager: managerForm(m), managerOwn: !!m,
   }
 }
-const MANAGER_FIELDS = [['name', 'Nome'], ['website', 'Sito'], ['email', 'Email di contatto'], ['logo_url', 'Logo']]
-/** Only the filled-in manager fields, trimmed. */
+const MANAGER_FIELDS = [['name', 'Nome'], ['website', 'Sito'], ['email', 'Email di contatto'], ['logos', 'Loghi']]
+const MAX_MANAGER_LOGOS = 4
+/** The manager's logos, in order: the list, or the older single logo_url as the first and only one. */
+const managerLogos = (m) => (Array.isArray(m?.logos) ? m.logos : m?.logo_url ? [m.logo_url] : []).filter((u) => typeof u === 'string' && u).slice(0, MAX_MANAGER_LOGOS)
+function managerForm(m) {
+  return { name: m?.name || '', website: m?.website || '', email: m?.email || '', logos: managerLogos(m) }
+}
+/** Only the filled-in manager fields, trimmed; logo_url (the first logo) is kept for older readers. */
 function cleanManager(m) {
-  return Object.fromEntries(MANAGER_FIELDS.map(([k]) => [k, String(m?.[k] || '').trim()]).filter(([, v]) => v))
+  const out = Object.fromEntries(['name', 'website', 'email'].map((k) => [k, String(m?.[k] || '').trim()]).filter(([, v]) => v))
+  const logos = managerLogos(m)
+  return logos.length ? { ...out, logos, logo_url: logos[0] } : out
 }
 
 /** Format and sections of the report (wa_clients.report_settings, migration 0021). */
@@ -577,7 +585,10 @@ function ReportManager({ client, brand, onChange, setToast, orgDefault, canSetDe
   const m = brand.manager
   const show = brand.use_org_manager !== false
   const setM = (patch) => onChange({ ...brand, manager: { ...m, ...patch } })
-  const upload = async (e) => {
+  const logos = m.logos || []
+  const setLogos = (l) => setM({ logos: l })
+  // at = index to replace; undefined = add at the end
+  const upload = async (e, at) => {
     const file = e.target.files?.[0]; e.target.value = ''
     if (!file) return
     if (!['image/png', 'image/jpeg'].includes(file.type)) return setToast('Serve un logo PNG o JPG (anche con sfondo trasparente)')
@@ -587,7 +598,8 @@ function ReportManager({ client, brand, onChange, setToast, orgDefault, canSetDe
     const { error } = await supabase.storage.from('wa-avatars').upload(path, file, { contentType: file.type, cacheControl: '31536000', upsert: false })
     setBusy(false)
     if (error) return setToast(`Caricamento non riuscito: ${error.message}`)
-    setM({ logo_url: supabase.storage.from('wa-avatars').getPublicUrl(path).data.publicUrl })
+    const url = supabase.storage.from('wa-avatars').getPublicUrl(path).data.publicUrl
+    setLogos(at === undefined ? [...logos, url].slice(0, MAX_MANAGER_LOGOS) : logos.map((u, i) => (i === at ? url : u)))
     setToast('Logo caricato: ricorda di salvare')
   }
   const mine = cleanManager(m)
@@ -596,26 +608,41 @@ function ReportManager({ client, brand, onChange, setToast, orgDefault, canSetDe
   return (
     <div className="field report-manager">
       <span className="label">Gestore del servizio nei report</span>
-      <div className="hint" style={{ marginTop: 0, marginBottom: 10 }}>Chi gestisce l’assistente per questo cliente: nome e logo vanno nella copertina e nel piè di pagina del PDF, sito ed email in fondo al report.</div>
+      <div className="hint" style={{ marginTop: 0, marginBottom: 10 }}>Chi gestisce l’assistente per questo cliente: nome e loghi vanno nella copertina e nel piè di pagina del PDF, sito ed email in fondo al report.</div>
       <label className="row small" style={{ gap: 6, marginBottom: 10 }}>
         <input type="checkbox" className="checkbox" checked={show} onChange={(e) => onChange({ ...brand, use_org_manager: e.target.checked })} />
-        Mostra nome e logo del gestore nei report di questo cliente
+        Mostra nome e loghi del gestore nei report di questo cliente
       </label>
       <fieldset disabled={!show} style={{ border: 0, padding: 0, margin: 0, opacity: show ? 1 : 0.55 }}>
         <div className="grid2">
           <div className="field"><label className="label" htmlFor="mb-name">Nome</label><input id="mb-name" className="input" value={m.name} onChange={(e) => setM({ name: e.target.value })} /></div>
           <div className="field"><label className="label" htmlFor="mb-web">Sito</label><input id="mb-web" className="input" placeholder="https://…" value={m.website} onChange={(e) => setM({ website: e.target.value })} /></div>
           <div className="field"><label className="label" htmlFor="mb-email">Email di contatto</label><input id="mb-email" className="input" type="email" value={m.email} onChange={(e) => setM({ email: e.target.value })} /></div>
-          <div className="field">
-            <span className="label">Logo</span>
-            <div className="row wrap" style={{ gap: 10, alignItems: 'center' }}>
-              {m.logo_url && <div className="logo-box"><img src={m.logo_url} alt="Logo del gestore" /></div>}
-              <label className="btn sm" style={{ cursor: 'pointer' }}>{busy ? 'Caricamento…' : m.logo_url ? 'Cambia logo' : 'Carica logo'}<input type="file" accept="image/png,image/jpeg" hidden onChange={upload} disabled={busy || !show} /></label>
-              {m.logo_url && <button type="button" className="btn sm ghost" onClick={() => setM({ logo_url: '' })}>Togli</button>}
-            </div>
-          </div>
         </div>
-        {brand.logos?.some((l) => l.role === 'manager') && <div className="hint">Nei loghi qui sopra c’è già un logo “Gestore del servizio”: nel report si usa quello.</div>}
+        <div className="field">
+          <span className="label" id="mb-logos">Loghi del gestore <span className="secondary">({logos.length} di {MAX_MANAGER_LOGOS})</span></span>
+          {logos.length > 0 && (
+            <ol className="manager-logos" aria-labelledby="mb-logos">
+              {logos.map((u, i) => (
+                <li key={`${u}-${i}`}>
+                  <span className="manager-logo-n" aria-hidden="true">{i + 1}</span>
+                  <div className="logo-box"><img src={u} alt={`Logo ${i + 1} del gestore`} /></div>
+                  <div className="row wrap manager-logo-actions">
+                    <button type="button" className="btn sm ghost" aria-label={`Sposta prima il logo ${i + 1}`} disabled={i === 0} onClick={() => { const n = [...logos]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; setLogos(n) }}>↑</button>
+                    <button type="button" className="btn sm ghost" aria-label={`Sposta dopo il logo ${i + 1}`} disabled={i === logos.length - 1} onClick={() => { const n = [...logos]; [n[i + 1], n[i]] = [n[i], n[i + 1]]; setLogos(n) }}>↓</button>
+                    <label className="btn sm" style={{ cursor: 'pointer' }}>Sostituisci<input type="file" accept="image/png,image/jpeg" hidden onChange={(e) => upload(e, i)} disabled={busy || !show} /></label>
+                    <button type="button" className="btn sm ghost" onClick={() => setLogos(logos.filter((_, j) => j !== i))}>Togli</button>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+          {logos.length < MAX_MANAGER_LOGOS && (
+            <label className="btn sm" style={{ cursor: 'pointer', marginTop: logos.length ? 8 : 0 }}>{busy ? 'Caricamento…' : 'Aggiungi logo'}<input type="file" accept="image/png,image/jpeg" hidden onChange={(e) => upload(e)} disabled={busy || !show} /></label>
+          )}
+          <div className="hint">PNG o JPG fino a 2 MB, anche con sfondo trasparente. Nel PDF compaiono in quest’ordine, uno accanto all’altro, alla stessa altezza.</div>
+        </div>
+        {brand.logos?.some((l) => l.role === 'manager') && <div className="hint">Nei loghi qui sopra c’è già un logo “Gestore del servizio”: nel report si usa quello al posto di questi.</div>}
       </fieldset>
       {client.org_id && (
         <div className="report-manager-org">
@@ -662,14 +689,16 @@ function ApplyManager({ client, manager, saved, onClose, setToast }) {
     return () => { live = false }
   }, [client.id])
   const keys = MANAGER_FIELDS.map(([k]) => k).filter((k) => fields[k])
-  const changesOf = (c) => keys.filter((k) => (c.cur[k] || '') !== (src[k] || ''))
+  const changesOf = (c) => keys.filter((k) => JSON.stringify(c.cur[k] || '') !== JSON.stringify(src[k] || ''))
   const rows = (others || []).map((c) => ({ ...c, changes: changesOf(c) }))
   const can = rows.filter((c) => c.changes.length)
   const chosen = can.filter((c) => picked[c.id])
   const allOn = can.length > 0 && chosen.length === can.length
   const unsaved = JSON.stringify(cleanManager(saved)) !== JSON.stringify(src)
   const label = (k) => MANAGER_FIELDS.find(([x]) => x === k)[1]
-  const val = (k, v) => (k === 'logo_url' ? (v ? <img src={v} alt="" className="apply-logo" /> : <i>nessuno</i>) : v || <i>vuoto</i>)
+  const val = (k, v) => (k === 'logos'
+    ? (v?.length ? <span className="apply-logos">{v.map((u, i) => <img key={i} src={u} alt={`logo ${i + 1}`} className="apply-logo" />)}</span> : <i>nessuno</i>)
+    : v || <i>vuoto</i>)
 
   const apply = async () => {
     setBusy(true)
@@ -678,6 +707,7 @@ function ApplyManager({ client, manager, saved, onClose, setToast }) {
       const rb = c.report_brand || {}
       const next = { ...c.cur }
       for (const k of keys) { if (src[k]) next[k] = src[k]; else delete next[k] }
+      if (next.logos?.length) next.logo_url = next.logos[0]; else delete next.logo_url
       const { data, error } = await supabase.from('wa_clients').update({ report_brand: { ...rb, manager: next } }).eq('id', c.id).select('id')
       if (error || !data?.length) bad.push(c.name)
     }))
@@ -704,9 +734,10 @@ function ApplyManager({ client, manager, saved, onClose, setToast }) {
               {MANAGER_FIELDS.map(([k, l]) => (
                 <label key={k} className="row small" style={{ gap: 6 }}>
                   <input type="checkbox" className="checkbox" checked={fields[k]} onChange={(e) => setFields({ ...fields, [k]: e.target.checked })} />
-                  {l}{!src[k] && <span className="secondary"> (vuoto: lo toglie)</span>}
+                  {l}{!src[k] && <span className="secondary"> ({k === 'logos' ? 'nessuno: li toglie' : 'vuoto: lo toglie'})</span>}
                 </label>
               ))}
+              <button type="button" className="btn sm ghost" onClick={() => setFields(Object.fromEntries(MANAGER_FIELDS.map(([k]) => [k, k === 'logos'])))}>Solo i loghi</button>
             </div>
           </fieldset>
           <fieldset className="apply-fieldset">

@@ -892,3 +892,8 @@ html.portal-plain body { background: var(--bg); }
   .set-sec-body { padding: 14px; }
   .set-unsaved { width: 100%; }
 }
+.manager-logos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.manager-logos li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.manager-logo-n { width: 18px; text-align: right; color: var(--textSecondary); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.manager-logo-actions { gap: 6px; }
+.apply-logos { display: inline-flex; gap: 4px; flex-wrap: wrap; align-items: center; }
