@@ -480,6 +480,11 @@ export async function brandV2(client: any, org: any) {
   return {
     color: brandColor(rb.color),
     cover: await fetchLogo(rb.cover_url),
+    // how the cover image fits its space: "contain" (whole, default) or "cover" (fills, cut around cover_focus);
+    // the room left by "contain" is filled with the main colour or a blurred copy of the image (cover_blur_url)
+    coverFit: rb.cover_fit === 'cover' ? 'cover' : 'contain',
+    coverFocus: ['top', 'bottom', 'left', 'right'].includes(rb.cover_focus) ? rb.cover_focus : 'center',
+    coverBlur: rb.cover_fit !== 'cover' && rb.cover_bg === 'blur' ? await fetchLogo(rb.cover_blur_url) : null,
     logos,
     manager: useOrg && (ob.name || org?.name) ? { name: ob.name || org?.name, website: ob.website, email: ob.email } : null,
     // for the email header: the first client logo that is a real image

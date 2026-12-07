@@ -131,6 +131,14 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   - "Salva tutto" resta in alto (sul telefono in una barra in basso) e salva tutte le sezioni; un pallino segna le sezioni
     con modifiche non salvate. Chiudendo o ricaricando la scheda, o andando in un'altra pagina dell'app, si chiede
     conferma (il tasto Indietro del browser non viene intercettato: con `BrowserRouter` non si può fermare).
+- **Immagine di copertina del PDF** (`wa_clients.report_brand`, nessuna migrazione: campi nel JSON):
+  - ha uno spazio suo (orizzontale: il 38% a destra; A4: il 42% in alto), il testo sta sempre su fondo bianco e in A4
+    i loghi sopra l'immagine hanno una targhetta bianca;
+  - `cover_fit`: `contain` (predefinito, "Adatta": immagine intera, centrata, mai tagliata o deformata) o `cover`
+    ("Riempi": riempie lo spazio, `cover_focus` = `center` / `top` / `bottom` / `left` / `right` dice cosa resta in vista);
+  - con "Adatta", intorno all'immagine `cover_bg` = `color` (colore principale) o `blur` (copia sfocata,
+    `cover_blur_url`, preparata nel browser al caricamento o quando si sceglie lo sfondo sfocato);
+  - nelle impostazioni un'anteprima della copertina nel formato scelto (16:9, 4:3, A4) mostra subito il risultato.
 - **Gestore del servizio** (migrazione 0030), per cliente in *Impostazioni → Report periodici*:
   - nome, sito, email di contatto e fino a 4 loghi di chi gestisce il servizio (`wa_clients.report_brand.manager`,
     `logos: [url, …]` in ordine; `logo_url` resta uguale al primo, e un vecchio `logo_url` da solo vale come primo logo),

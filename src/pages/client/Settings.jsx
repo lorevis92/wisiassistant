@@ -114,7 +114,13 @@ export default function Settings({ client, reload }) {
       ...(f.report_brand ? { report_brand: {
         ...(/^#[0-9a-f]{6}$/i.test(f.report_brand.color || '') ? { color: f.report_brand.color } : {}),
         logos: (f.report_brand.logos || []).filter((l) => l.url).slice(0, 4),
-        ...(f.report_brand.cover_url ? { cover_url: f.report_brand.cover_url } : {}),
+        ...(f.report_brand.cover_url ? {
+          cover_url: f.report_brand.cover_url,
+          cover_fit: f.report_brand.cover_fit === 'cover' ? 'cover' : 'contain',
+          ...(f.report_brand.cover_fit === 'cover' ? { cover_focus: f.report_brand.cover_focus || 'center' } : {}),
+          cover_bg: f.report_brand.cover_bg === 'blur' && f.report_brand.cover_blur_url ? 'blur' : 'color',
+          ...(f.report_brand.cover_blur_url ? { cover_blur_url: f.report_brand.cover_blur_url } : {}),
+        } : {}),
         use_org_manager: f.report_brand.use_org_manager !== false,
         // the client's own service manager (migration 0030); written once it has one or something is filled in
         ...(f.report_brand.managerOwn || Object.keys(cleanManager(f.report_brand.manager)).length ? { manager: cleanManager(f.report_brand.manager) } : {}),
@@ -362,7 +368,7 @@ export default function Settings({ client, reload }) {
         <div className="field"><label className="label">Destinatari (separati da virgola)</label><input className="input mono" placeholder="direzione@cliente.ch, marketing@cliente.ch" value={f.report_recipients} onChange={(e) => set('report_recipients', e.target.value)} /></div>
         <div className="hint" style={{ marginTop: -4, marginBottom: 10 }}>A fine periodo il report viene creato in bozza nella pagina Report; con “Invio automatico” parte subito ai destinatari.</div>
         <ReportLayout settings={f.report_settings} onChange={(v) => set('report_settings', v)} />
-        <ReportBrand client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast} />
+        <ReportBrand client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast} settings={f.report_settings} clientName={f.name} />
         <ReportManager client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast}
           orgDefault={orgDefault} canSetDefault={isOrgAdmin && !!client.org_id} asDefault={asDefault} setAsDefault={setAsDefault} />
       </Section>
@@ -450,7 +456,9 @@ function brandForm(rb) {
   const logos = Array.isArray(b.logos) ? b.logos : b.logo_url ? [{ url: b.logo_url, role: 'client', cover: true, footer: true }] : []
   const m = b.manager && typeof b.manager === 'object' ? b.manager : null
   return {
-    color: b.color || '', cover_url: b.cover_url || '', logos, use_org_manager: b.use_org_manager !== false,
+    color: b.color || '', cover_url: b.cover_url || '', logos,
+    cover_fit: b.cover_fit === 'cover' ? 'cover' : 'contain', cover_focus: b.cover_focus || 'center',
+    cover_bg: b.cover_bg === 'blur' ? 'blur' : 'color', cover_blur_url: b.cover_blur_url || '', use_org_manager: b.use_org_manager !== false,
     manager: managerForm(m), managerOwn: !!m,
   }
 }
@@ -510,12 +518,12 @@ function ReportLayout({ settings, onChange }) {
  * role and position (cover, footer of every page), main colour, optional cover image. The service manager is in
  * ReportManager below. PNG or JPG (what a PDF can embed), stored in the public avatars bucket.
  */
-function ReportBrand({ client, brand, onChange, setToast }) {
+function ReportBrand({ client, brand, onChange, setToast, settings, clientName }) {
   const [uploading, setUploading] = useState(null)
   if (!brand) return <div className="hint">Esegui la migrazione 0020 per usare loghi e colore del cliente nei report PDF.</div>
   const color = /^#[0-9a-f]{6}$/i.test(brand.color || '') ? brand.color : ''
   const logos = brand.logos || []
-  const upload = async (file, kind) => {
+  const upload = async (file, kind, quiet = false) => {
     if (!file) return null
     if (!['image/png', 'image/jpeg'].includes(file.type)) { setToast('Serve un’immagine PNG o JPG (anche con sfondo trasparente)'); return null }
     if (file.size > 2 * 1024 * 1024) { setToast('Immagine troppo grande (max 2 MB)'); return null }
@@ -524,7 +532,7 @@ function ReportBrand({ client, brand, onChange, setToast }) {
     const { error } = await supabase.storage.from('wa-avatars').upload(path, file, { contentType: file.type, cacheControl: '31536000', upsert: false })
     setUploading(null)
     if (error) { setToast(`Caricamento non riuscito: ${error.message}`); return null }
-    setToast('Immagine caricata: ricorda di salvare')
+    if (!quiet) setToast('Immagine caricata: ricorda di salvare')
     return supabase.storage.from('wa-avatars').getPublicUrl(path).data.publicUrl
   }
   const addLogo = async (e) => {
@@ -533,7 +541,24 @@ function ReportBrand({ client, brand, onChange, setToast }) {
     if (url) onChange({ ...brand, logos: [...logos, { url, role: logos.some((l) => l.role === 'client') ? 'other' : 'client', cover: true, footer: true }] })
   }
   const setLogo = (i, patch) => onChange({ ...brand, logos: logos.map((l, j) => (j === i ? { ...l, ...patch } : l)) })
-  const pickCover = async (e) => { const f = e.target.files?.[0]; e.target.value = ''; const url = await upload(f, 'cover'); if (url) onChange({ ...brand, cover_url: url }) }
+  // a new cover also gets its blurred copy right away (for "Adatta" with the blurred background)
+  const pickCover = async (e) => {
+    const f = e.target.files?.[0]; e.target.value = ''
+    const url = await upload(f, 'cover')
+    if (!url) return
+    let blurUrl = ''
+    try { blurUrl = (await upload(await makeBlur(f), 'coverblur', true)) || '' } catch { /* the colour background still works */ }
+    onChange({ ...brand, cover_url: url, cover_blur_url: blurUrl, ...(!blurUrl && brand.cover_bg === 'blur' ? { cover_bg: 'color' } : {}) })
+  }
+  // an older cover without its blurred copy: made when that background is chosen
+  const makeBlurFor = async () => {
+    setUploading('coverblur')
+    try {
+      const url = await upload(await makeBlur(brand.cover_url), 'coverblur', true)
+      if (url) onChange({ ...brand, cover_bg: 'blur', cover_blur_url: url })
+    } catch { setToast('Non riesco a preparare la versione sfocata: resta il colore principale') }
+    setUploading(null)
+  }
   return (
     <div className="field" style={{ marginTop: 6 }}>
       <span className="label">Loghi e aspetto del report (PDF ed email)</span>
@@ -561,7 +586,7 @@ function ReportBrand({ client, brand, onChange, setToast }) {
           {uploading === 'cover' ? 'Caricamento…' : brand.cover_url ? 'Cambia immagine di copertina' : 'Immagine di copertina'}
           <input type="file" accept="image/png,image/jpeg" hidden onChange={pickCover} disabled={!!uploading} />
         </label>
-        {brand.cover_url && <><img src={brand.cover_url} alt="Immagine di copertina" style={{ height: 36, borderRadius: 6 }} /><button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, cover_url: '' })}>Togli immagine</button></>}
+        {brand.cover_url && <><img src={brand.cover_url} alt="Immagine di copertina" style={{ height: 36, borderRadius: 6 }} /><button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, cover_url: '', cover_blur_url: '' })}>Togli immagine</button></>}
         <label className="row small" style={{ gap: 6, alignItems: 'center' }}>
           Colore principale
           <input type="color" value={color || '#07766F'} onChange={(e) => onChange({ ...brand, color: e.target.value })} aria-label="Colore principale del report" style={{ width: 40, height: 28, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'none' }} />
@@ -569,7 +594,110 @@ function ReportBrand({ client, brand, onChange, setToast }) {
         {color && <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, color: '' })}>Colore Sardesk</button>}
       </div>
       <div className="hint">Loghi e immagine: PNG o JPG fino a 2 MB, anche con sfondo trasparente; i loghi orizzontali rendono meglio. Senza loghi e colore il report usa il marchio Sardesk. Un colore molto chiaro viene usato solo per barre e filetti, mai per il testo.</div>
+      <CoverFit brand={brand} onChange={onChange} settings={settings} clientName={clientName} makeBlurFor={makeBlurFor} busy={uploading === 'coverblur'} />
     </div>
+  )
+}
+
+const COVER_FOCUS = [['center', 'Centro'], ['top', 'Alto'], ['bottom', 'Basso'], ['left', 'Sinistra'], ['right', 'Destra']]
+const FOCUS_CSS = { center: 'center', top: 'center top', bottom: 'center bottom', left: 'left center', right: 'right center' }
+
+/** A small blurred copy of an image (JPG), to fill the room around a whole cover image. Shrinking to a few pixels and
+ *  enlarging again blurs in every browser (canvas filters are not everywhere). */
+async function makeBlur(source) {
+  const blob = source instanceof Blob ? source : await fetch(source, { mode: 'cors' }).then((r) => { if (!r.ok) throw new Error('download'); return r.blob() })
+  const bmp = await createImageBitmap(blob)
+  const steps = [[16, 16 * bmp.height / bmp.width], [64, 64 * bmp.height / bmp.width], [480, 480 * bmp.height / bmp.width]]
+  let prev = bmp
+  for (const [w, h] of steps) {
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h))
+    const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(prev, 0, 0, c.width, c.height)
+    prev = c
+  }
+  return await new Promise((res, rej) => prev.toBlob((b) => (b ? res(new File([b], 'cover-blur.jpg', { type: 'image/jpeg' })) : rej(new Error('blur'))), 'image/jpeg', 0.82))
+}
+
+/** How the cover image fits its space in the PDF, with a small live preview of the cover. */
+function CoverFit({ brand, onChange, settings, clientName, makeBlurFor, busy }) {
+  const fit = brand.cover_fit === 'cover' ? 'cover' : 'contain'
+  const bg = brand.cover_bg === 'blur' ? 'blur' : 'color'
+  return (
+    <div className="cover-fit">
+      {brand.cover_url && (
+        <div className="cover-fit-controls">
+          <fieldset className="apply-fieldset">
+            <legend className="label">Immagine di copertina</legend>
+            <div className="tabs" role="radiogroup" aria-label="Come adattare l’immagine di copertina">
+              {[['contain', 'Adatta (immagine intera)'], ['cover', 'Riempi (può tagliare)']].map(([k, l]) => (
+                <button key={k} type="button" role="radio" aria-checked={fit === k} className={`tab ${fit === k ? 'active' : ''}`} onClick={() => onChange({ ...brand, cover_fit: k })}>{l}</button>
+              ))}
+            </div>
+          </fieldset>
+          {fit === 'contain' ? (
+            <div className="field">
+              <label className="label" htmlFor="cover-bg">Intorno all’immagine</label>
+              <select id="cover-bg" className="select" style={{ width: 'auto' }} value={bg} disabled={busy}
+                onChange={(e) => (e.target.value === 'blur' && !brand.cover_blur_url ? makeBlurFor() : onChange({ ...brand, cover_bg: e.target.value }))}>
+                <option value="color">Colore principale del report</option>
+                <option value="blur">La stessa immagine, sfocata</option>
+              </select>
+              {busy && <div className="hint">Preparo la versione sfocata…</div>}
+            </div>
+          ) : (
+            <div className="field">
+              <label className="label" htmlFor="cover-focus">Parte da tenere in vista</label>
+              <select id="cover-focus" className="select" style={{ width: 'auto' }} value={brand.cover_focus || 'center'} onChange={(e) => onChange({ ...brand, cover_focus: e.target.value })}>
+                {COVER_FOCUS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </select>
+              <div className="hint">Il resto dell’immagine, sul lato opposto, può essere tagliato.</div>
+            </div>
+          )}
+        </div>
+      )}
+      <CoverPreview brand={brand} settings={settings} clientName={clientName} />
+    </div>
+  )
+}
+
+/** The cover as the PDF draws it (same proportions as report-pdf-v2.ts), with stand-in lines for the text. */
+function CoverPreview({ brand, settings, clientName }) {
+  const portrait = settings?.layout === 'portrait'
+  const [W, H] = portrait ? [595, 842] : settings?.aspect === '4:3' ? [800, 600] : [960, 540]
+  const pw = portrait ? 170 : 280
+  const k = pw / W
+  const accent = /^#[0-9a-f]{6}$/i.test(brand.color || '') ? brand.color : '#07766F'
+  const img = brand.cover_url
+  const fit = brand.cover_fit === 'cover' ? 'cover' : 'contain'
+  const area = portrait ? { left: 0, top: 8 * k, width: pw, height: (H * 0.42 - 8) * k } : { left: W * 0.62 * k, top: 8 * k, width: W * 0.38 * k, height: (H - 8) * k }
+  const coverLogos = (brand.logos || []).filter((l) => l.url && l.cover !== false).map((l) => l.url)
+  const mLogos = brand.use_org_manager !== false && !(brand.logos || []).some((l) => l.role === 'manager') ? (brand.manager?.logos || []) : []
+  const lh = (portrait ? 40 : 46) * k
+  const cx = (portrait ? 50 : 64) * k
+  return (
+    <figure className="cover-preview" style={{ margin: 0 }}>
+      <div className="cover-preview-page" style={{ width: pw, height: H * k, background: img ? '#fff' : '#F4F6FA' }} role="img"
+        aria-label={`Anteprima della copertina (${portrait ? 'A4 verticale' : settings?.aspect === '4:3' ? '4:3' : '16:9'})`}>
+        {img ? (
+          <div className="cover-preview-area" style={{ ...area, background: fit === 'contain' && brand.cover_bg !== 'blur' ? accent : '#fff' }}>
+            {fit === 'contain' && brand.cover_bg === 'blur' && <img src={brand.cover_blur_url || img} alt="" className="cover-preview-blur" />}
+            <img src={img} alt="" style={{ objectFit: fit, objectPosition: fit === 'cover' ? FOCUS_CSS[brand.cover_focus || 'center'] : 'center' }} />
+          </div>
+        ) : !portrait && <div className="cover-preview-area" style={{ ...area, top: 0, height: H * k, background: accent, opacity: 0.12 }} />}
+        <div style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: 8 * k, background: accent }} />
+        {[...coverLogos, ...mLogos].length > 0 && (
+          <div className={`cover-preview-logos ${img && portrait ? 'plate' : ''}`} style={{ left: cx, top: 40 * k, height: lh, maxWidth: (portrait ? W : W * 0.62) * k - cx - 58 * k }}>
+            {[...coverLogos, ...mLogos].map((u, i) => <img key={i} src={u} alt="" style={{ height: lh }} />)}
+          </div>
+        )}
+        <div className="cover-preview-text" style={{ left: cx, top: (portrait ? H * 0.5 - 28 : H * 0.38 - 34) * k, width: ((portrait ? W : W * 0.62) - cx / k - 58) * k }}>
+          <span style={{ fontSize: Math.max(6, (portrait ? 28 : 34) * k), color: '#0B1020' }}>Report Assistente Virtuale</span>
+          <span style={{ fontSize: Math.max(6, (portrait ? 28 : 34) * k), color: accent }}>{clientName || 'Cliente'}</span>
+          <i style={{ background: accent }} />
+        </div>
+      </div>
+      <figcaption className="hint">Anteprima della copertina nel formato scelto. Testo e loghi restano sempre fuori dall’immagine o su un fondo bianco.</figcaption>
+    </figure>
   )
 }
 

@@ -8,7 +8,7 @@
  * quality, conclusions. A section without data is left out (never invented numbers).
  * Text selectable, Geist embedded (same fonts and helpers as the earlier report-pdf.ts).
  */
-import { PDFDocument, PDFName, PDFString, rgb, type PDFFont, type PDFImage, type PDFPage } from 'npm:pdf-lib@1.17.1'
+import { PDFDocument, PDFName, PDFString, clip, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb, type PDFFont, type PDFImage, type PDFPage } from 'npm:pdf-lib@1.17.1'
 import fontkit from 'npm:@pdf-lib/fontkit@1.1.1'
 import { faqVisible } from './faq.ts'
 import { CHANNEL, brandColor, fmtDay, fontBytes, hex, inline, luminance, num, parseMarkdown, type Run } from './report-pdf.ts'
@@ -23,6 +23,9 @@ const INK = '#0B1020', TEXT = '#3A4254', MUTED = '#6B7385', LINE = '#E1E5EE', SO
 export type BrandV2 = {
   color: string
   cover: Uint8Array | null
+  coverFit?: 'contain' | 'cover'
+  coverFocus?: 'center' | 'top' | 'bottom' | 'left' | 'right'
+  coverBlur?: Uint8Array | null
   logos: { bytes: Uint8Array; role: string; cover: boolean; footer: boolean }[]
   manager: { name?: string; website?: string; email?: string } | null
 }
@@ -92,6 +95,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
   const logos: { img: PDFImage; role: string; cover: boolean; footer: boolean }[] = []
   for (const l of brand.logos) { const img = await embed(l.bytes); if (img) logos.push({ img, role: l.role, cover: l.cover, footer: l.footer }) }
   const coverImg = await embed(brand.cover)
+  const coverBlur = await embed(brand.coverBlur || null)
   /**
    * A row of logos from (x, y) up to maxW wide: every logo at height h (a very wide one is limited to 4.5 h in width and
    * then centred vertically, never stretched), evenly spaced, a thin rule between the client's logos and the service
@@ -102,22 +106,24 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
     const total = items.reduce((a, l) => a + Math.min((l.img.width / l.img.height) * h, h * 4.5), 0) + gap * (items.length - 1 + seps)
     return total > maxW ? maxW / total : 1
   }
-  const logoRow = (pg: PDFPage, items: typeof logos, x: number, y: number, h: number, maxW: number, gap: number) => {
-    if (!items.length) return
+  /** Draws the row (or, with dry, only measures it) and returns where it ends on the right. */
+  const logoRow = (pg: PDFPage, items: typeof logos, x: number, y: number, h: number, maxW: number, gap: number, dry = false): number => {
+    if (!items.length) return x
     const ws = items.map((l) => Math.min((l.img.width / l.img.height) * h, h * 4.5))
     const seps = items.map((l, i) => i > 0 && l.role === 'manager' && items[i - 1].role !== 'manager')
     const k = Math.max(0.45, rowScale(items, h, gap, maxW))
     let lx = x
     items.forEach((l, i) => {
       if (i > 0) lx += gap * k
-      if (seps[i]) { pg.drawLine({ start: { x: lx, y: y + h / 2 - h * k * 0.4 }, end: { x: lx, y: y + h / 2 + h * k * 0.4 }, thickness: 0.6, color: hex(LINE) }); lx += gap * k }
+      if (seps[i]) { if (!dry) pg.drawLine({ start: { x: lx, y: y + h / 2 - h * k * 0.4 }, end: { x: lx, y: y + h / 2 + h * k * 0.4 }, thickness: 0.6, color: hex(LINE) }); lx += gap * k }
       const w = ws[i] * k
       const ih = w * (l.img.height / l.img.width)
       const yy = y + (h - ih) / 2
       if (lx + w > x + maxW + 0.5) return // past the room even at the smallest size: left out rather than cut
-      pg.drawImage(l.img, { x: lx, y: yy, width: w, height: ih })
+      if (!dry) pg.drawImage(l.img, { x: lx, y: yy, width: w, height: ih })
       lx += w
     })
+    return lx
   }
 
   // ---------------------------------------------------------------- page machinery
@@ -420,9 +426,11 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
   if (sections.includes('cover')) {
     addPage()
     if (coverImg) {
-      const s = Math.max(W / coverImg.width, H / coverImg.height)
-      page.drawImage(coverImg, { x: (W - coverImg.width * s) / 2, y: (H - coverImg.height * s) / 2, width: coverImg.width * s, height: coverImg.height * s })
-      page.drawRectangle({ x: 0, y: 0, width: landscape ? W * 0.62 : W, height: landscape ? H : H * 0.58, color: rgb(1, 1, 1), opacity: 0.93 })
+      // the image has its own space (landscape: the right 38%; portrait: the top 42%) and the text its own panel,
+      // so the text never sits on the picture
+      const a = landscape ? { x: W * 0.62, y: 0, w: W * 0.38, h: H - 8 } : { x: 0, y: H * 0.58, w: W, h: H * 0.42 - 8 }
+      page.drawRectangle({ x: 0, y: 0, width: W, height: H, color: rgb(1, 1, 1) })
+      drawCoverImage(page, coverImg, a, brand.coverFit === 'cover' ? 'cover' : 'contain', brand.coverFocus || 'center', coverBlur, accent)
     } else {
       page.drawRectangle({ x: 0, y: 0, width: W, height: H, color: hex(SOFT) })
       if (landscape) page.drawRectangle({ x: W * 0.62, y: 0, width: W * 0.38, height: H, color: accent, opacity: 0.12 })
@@ -433,12 +441,19 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
     const lh = landscape ? 46 : 40
     const coverLogos = logos.filter((l) => l.cover), coverW = (landscape ? W * 0.62 : W) - cx - MX
     // too many to stay readable on one row: the client's on the first, the manager's on a second (or split in half)
-    if (rowScale(coverLogos, lh, 26, coverW) >= 0.7) logoRow(page, coverLogos, cx, H - 40 - lh, lh, coverW, 26)
+    const oneRow = rowScale(coverLogos, lh, 26, coverW) >= 0.7
+    const cl = coverLogos.filter((l) => l.role !== 'manager'), ml = coverLogos.filter((l) => l.role === 'manager')
+    const half = Math.ceil(coverLogos.length / 2)
+    const [r1, r2] = cl.length && ml.length ? [cl, ml] : [coverLogos.slice(0, half), coverLogos.slice(half)]
+    const rh = lh * 0.8
+    // portrait with a cover image: the logos sit on the picture, so a white plate keeps them readable
+    if (coverImg && !landscape && coverLogos.length) {
+      const end = oneRow ? logoRow(page, coverLogos, cx, 0, lh, coverW, 26, true) : Math.max(logoRow(page, r1, cx, 0, rh, coverW, 22, true), logoRow(page, r2, cx, 0, rh, coverW, 22, true))
+      const ph = oneRow ? lh : rh * 2 + 14
+      page.drawRectangle({ x: cx - 12, y: H - 40 - ph - 10, width: end - cx + 24, height: ph + 20, color: rgb(1, 1, 1), opacity: 0.94, borderColor: hex(LINE), borderWidth: 0.5 })
+    }
+    if (oneRow) logoRow(page, coverLogos, cx, H - 40 - lh, lh, coverW, 26)
     else {
-      const cl = coverLogos.filter((l) => l.role !== 'manager'), ml = coverLogos.filter((l) => l.role === 'manager')
-      const half = Math.ceil(coverLogos.length / 2)
-      const [r1, r2] = cl.length && ml.length ? [cl, ml] : [coverLogos.slice(0, half), coverLogos.slice(half)]
-      const rh = lh * 0.8
       logoRow(page, r1, cx, H - 40 - rh, rh, coverW, 22)
       logoRow(page, r2, cx, H - 40 - rh * 2 - 14, rh, coverW, 22)
     }
@@ -678,4 +693,29 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
     p.drawText(right, { x: W - MX - F.regular.widthOfTextAtSize(right, 8.5), y: 22, size: 8.5, font: F.regular, color: hex(MUTED) })
   })
   return await doc.save()
+}
+
+/**
+ * The cover image inside its space a (x, y, w, h). "contain": the whole image, centred, never cut or stretched; the
+ * room around it is the blurred copy (scaled to fill) or the main colour. "cover": fills the space, the part cut off
+ * is decided by focus (the side kept in view). Drawn inside a clipping rectangle, so nothing spills out of the space.
+ */
+function drawCoverImage(page: PDFPage, img: PDFImage, a: { x: number; y: number; w: number; h: number }, fit: 'contain' | 'cover', focus: string, blur: PDFImage | null, accent: ReturnType<typeof rgb>) {
+  page.pushOperators(pushGraphicsState(), rectangle(a.x, a.y, a.w, a.h), clip(), endPath())
+  const place = (im: PDFImage, mode: 'contain' | 'cover', f: string) => {
+    const s = mode === 'cover' ? Math.max(a.w / im.width, a.h / im.height) : Math.min(a.w / im.width, a.h / im.height)
+    const w = im.width * s, h = im.height * s
+    const fx = f === 'left' ? 0 : f === 'right' ? 1 : 0.5
+    const fy = f === 'top' ? 1 : f === 'bottom' ? 0 : 0.5 // PDF y grows upwards: "top" keeps the upper edge
+    return { x: a.x + (a.w - w) * fx, y: a.y + (a.h - h) * fy, width: w, height: h }
+  }
+  if (fit === 'cover') page.drawImage(img, place(img, 'cover', focus))
+  else {
+    if (blur) {
+      page.drawImage(blur, place(blur, 'cover', 'center'))
+      page.drawRectangle({ x: a.x, y: a.y, width: a.w, height: a.h, color: rgb(1, 1, 1), opacity: 0.12 })
+    } else page.drawRectangle({ x: a.x, y: a.y, width: a.w, height: a.h, color: accent })
+    page.drawImage(img, place(img, 'contain', 'center'))
+  }
+  page.pushOperators(popGraphicsState())
 }
