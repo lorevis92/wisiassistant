@@ -887,6 +887,8 @@ html.portal-plain body { background: var(--bg); }
   .sticky-actions.set-save > .row { width: 100%; flex-wrap: wrap; gap: 8px; }
   .sticky-actions.set-save .btn.primary { flex: 1; }
   .set-sec-btn { padding: 14px; }
+  .set-sec { scroll-margin-top: 126px; } /* under the sticky top bar and section menu */
+  .set-sec-sum { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .set-sec-body { padding: 14px; }
   .set-unsaved { width: 100%; }
 }
