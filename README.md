@@ -122,6 +122,15 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   prima.
 - **Loghi**: per cliente più loghi (cliente, gestore, altro), ognuno in copertina e/o nel piè di pagina, più colore e
   immagine di copertina (`wa_clients.report_brand`).
+- **Impostazioni del cliente a sezioni apribili**: Installazione e domini (codice del widget, raccolta lead, domini
+  autorizzati, limite messaggi), Generale, Intelligenza artificiale (con le istruzioni), Aspetto del widget (anteprima dal
+  vivo), Canali e voce (canali, vocali, privacy), Crawling, Report periodici (con loghi e gestore del servizio).
+  - Da chiusa ogni sezione mostra una riga di riepilogo; se ne aprono più insieme, sul telefono una alla volta.
+  - All'apertura è aperta la prima, o quella del link (`…/settings#installazione`, `#generale`,
+    `#intelligenza-artificiale`, `#aspetto`, `#canali`, `#crawling`, `#report`).
+  - "Salva tutto" resta in alto (sul telefono in una barra in basso) e salva tutte le sezioni; un pallino segna le sezioni
+    con modifiche non salvate. Chiudendo o ricaricando la scheda, o andando in un'altra pagina dell'app, si chiede
+    conferma (il tasto Indietro del browser non viene intercettato: con `BrowserRouter` non si può fermare).
 - **Gestore del servizio** (migrazione 0030), per cliente in *Impostazioni → Report periodici*:
   - nome, sito, email di contatto e logo di chi gestisce il servizio (`wa_clients.report_brand.manager`), usati nel PDF
     e nei report di quel cliente; la casella "Mostra nome e logo del gestore" li toglie dai report del cliente

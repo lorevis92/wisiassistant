@@ -16,14 +16,14 @@ const PREVIEW_REPLY = 'Questa è un’anteprima: qui comparirà la risposta dell
  * Values live in clients.widget (avatar, header_avatar, bot_avatar, …) and reach the widget through the public
  * config of the `chat` function.
  */
-export default function Appearance({ client, widget, setWidget, setToast }) {
+export default function Appearance({ client, widget, setWidget, setToast, bare = false }) {
   const launcher = resolveAvatar(widget)
   const header = widget.header_avatar && typeof widget.header_avatar === 'object' ? widget.header_avatar : null
   const suggestions = Array.isArray(widget.suggestions) ? widget.suggestions.join('\n') : widget.suggestions || ''
 
   return (
-    <div className="card">
-      <div className="card-title">Aspetto</div>
+    <div className={bare ? undefined : 'card'}>
+      {!bare && <div className="card-title">Aspetto</div>}
       <p className="card-sub">Come appare l’assistente sul sito del cliente e nella pagina chat. Le modifiche si vedono subito nell’anteprima; ricorda di salvare.</p>
       <div className="appearance-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 400px', gap: 24, alignItems: 'start' }}>
         <div className="col" style={{ gap: 0 }}>

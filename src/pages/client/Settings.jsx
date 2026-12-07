@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
+import { UNSAFE_NavigationContext } from 'react-router-dom'
 import { supabase, callCrawler } from '../../lib/supabase'
 import { fmtDateTime } from '../../lib/utils'
 import { instructionConflicts } from '../../lib/instructions'
@@ -60,6 +61,25 @@ export default function Settings({ client, reload }) {
     rate_limit_per_hour: client.rate_limit_per_hour ?? 60,
     status: client.status,
   })
+  // the saved values, to show which sections have unsaved changes
+  const [base, setBase] = useState(f)
+  // open sections: the first, or the one a link points to (…/settings#installazione); on a phone one at a time
+  const [open, setOpen] = useState(() => new Set([SECTION_TITLE[window.location.hash.slice(1)] ? window.location.hash.slice(1) : 'installazione']))
+  const [seen, setSeen] = useState(() => new Set(open))
+  useEffect(() => {
+    const id = window.location.hash.slice(1)
+    if (SECTION_TITLE[id]) document.getElementById(id)?.scrollIntoView({ block: 'start' })
+  }, [])
+  const toggle = (id) => {
+    const narrow = window.matchMedia(narrowQuery).matches
+    setOpen((prev) => {
+      if (prev.has(id)) { const n = new Set(prev); n.delete(id); return n }
+      return narrow ? new Set([id]) : new Set([...prev, id])
+    })
+    setSeen((prev) => new Set([...prev, id]))
+    // on a phone the section above closes: bring the one just opened to the top
+    if (narrow) requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }))
+  }
   const [toast, setToast] = useToast()
   const [busy, setBusy] = useState(false)
   const set = (k, v) => setF({ ...f, [k]: v })
@@ -74,7 +94,8 @@ export default function Settings({ client, reload }) {
       const d = data?.report_brand || {}
       setOrgDefault(d)
       // before migration 0030 a client has no manager of its own and its reports use the organisation's: show those
-      setF((prev) => (prev.report_brand && !prev.report_brand.managerOwn ? { ...prev, report_brand: { ...prev.report_brand, manager: { ...prev.report_brand.manager, ...d } } } : prev))
+      const fill = (prev) => (prev.report_brand && !prev.report_brand.managerOwn ? { ...prev, report_brand: { ...prev.report_brand, manager: { ...prev.report_brand.manager, ...d } } } : prev)
+      setF(fill); setBase(fill)
     })
   }, [client.org_id])
   const setW = (k, v) => setF({ ...f, widget: { ...f.widget, [k]: v } })
@@ -82,6 +103,7 @@ export default function Settings({ client, reload }) {
 
   const save = async () => {
     setBusy(true)
+    const snap = f
     const domain = f.domain.trim()
     const payload = {
       ...f,
@@ -112,6 +134,7 @@ export default function Settings({ client, reload }) {
     }
     const { error } = await supabase.from('wa_clients').update(payload).eq('id', client.id)
     if (error) { setBusy(false); return setToast(error.message) }
+    setBase(snap)
     if (asDefault && f.report_brand && client.org_id) {
       const d = cleanManager(f.report_brand.manager)
       const { error: e2 } = await supabase.from('wa_organizations').update({ report_brand: d }).eq('id', client.org_id)
@@ -136,213 +159,276 @@ export default function Settings({ client, reload }) {
   const toggleChannel = (id) => set('channels', f.channels.includes(id) ? f.channels.filter((c) => c !== id) : [...f.channels, id])
   const fnUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1`
 
+  const dirty = Object.fromEntries(SECTIONS.map(([id]) => [id, sectionDirty(id, f, base) || (id === 'report' && asDefault)]))
+  const anyDirty = Object.values(dirty).some(Boolean) || f.status !== base.status
+  useLeaveGuard(anyDirty)
+  const sec = (id) => ({ id, title: SECTION_TITLE[id], open: open.has(id), seen: seen.has(id), dirty: dirty[id], onToggle: () => toggle(id) })
+  const freq = { none: 'spento', daily: 'giornaliero', weekly: 'settimanale', monthly: 'mensile' }
+  const domains = f.allowed_domains.split('\n').map((s) => s.trim()).filter(Boolean).length
+  const recipients = f.report_recipients.split(',').map((s) => s.trim()).filter(Boolean).length
+
   return (
-    <div className="col" style={{ gap: 16 }}>
+    <div className="col settings-page" style={{ gap: 12 }}>
       <Toast msg={toast} />
-      <div className="sticky-actions row between">
+      <div className="sticky-actions set-save row between">
         <h2 style={{ fontSize: 'var(--fs-h3)' }}>Impostazioni</h2>
         <div className="row">
-          <select className="select" style={{ width: 140 }} value={f.status} onChange={(e) => set('status', e.target.value)}>
+          {anyDirty && <span className="small set-unsaved" role="status"><span className="set-dirty" aria-hidden="true" />Modifiche non salvate</span>}
+          <select className="select" style={{ width: 140 }} aria-label="Stato dell’assistente" value={f.status} onChange={(e) => set('status', e.target.value)}>
             <option value="ready">Attivo</option><option value="paused">In pausa</option><option value="new">Nuovo</option>
           </select>
           <button className="btn primary" disabled={busy} onClick={save}>{busy ? 'Salvataggio…' : 'Salva tutto'}</button>
         </div>
       </div>
 
-      <InstallCard client={client} setToast={setToast} />
+      <Section {...sec('installazione')} summary={`Domini: ${domains ? `${domains} autorizzat${domains === 1 ? 'o' : 'i'}` : 'tutti'} · Limite: ${f.rate_limit_per_hour} messaggi per visitatore all’ora`}>
+        <InstallCard client={client} setToast={setToast} />
+        {features.leads && <div className="field"><label className="label">Raccolta lead</label>
+          <select className="select" value={f.widget.lead_capture} onChange={(e) => setW('lead_capture', e.target.value)}>
+            <option value="off">Disattivata</option><option value="before">Prima di iniziare la chat</option>
+            <option value="after" disabled={!handoff}>Dopo il primo scambio{handoff ? '' : ' (richiede passaggio a operatore)'}</option>
+          </select>
+          <div className="hint">{handoff ? 'Il modulo chiede nome ed email al visitatore.' : 'Con il passaggio a operatore spento, l’assistente non chiede mai i contatti di sua iniziativa: resta solo il modulo facoltativo prima della chat.'}</div>
+          {!handoff && ['after', 'escalation'].includes(f.widget.lead_capture) && <div className="hint" style={{ color: 'var(--danger)' }}>L’opzione salvata non è attiva finché il passaggio a operatore è spento.</div>}
+        </div>}
+        <div className="field"><label className="label">Domini autorizzati (uno per riga)</label><textarea className="textarea mono" style={{ minHeight: 70 }} value={f.allowed_domains} onChange={(e) => set('allowed_domains', e.target.value)} />
+          <div className="hint">Lascia vuoto per far funzionare il widget su qualsiasi sito. Aggiungi domini solo se vuoi limitarlo a quei siti. Localhost e file:// sono sempre ammessi per i test.</div></div>
+        <div className="field"><label className="label">Limite messaggi per visitatore / ora</label><input className="input mono" type="number" style={{ maxWidth: 160 }} value={f.rate_limit_per_hour} onChange={(e) => set('rate_limit_per_hour', e.target.value)} /></div>
+      </Section>
 
-      <div className="grid2">
-        <div className="card">
-          <div className="card-title">Generale</div>
+      <Section {...sec('generale')} summary={[f.name || 'Senza nome', (f.domain || '').replace(/^https?:\/\//, '').replace(/\/$/, '') || null, features.inbox ? `Operatore: ${handoff ? 'attivo' : 'spento'}` : null].filter(Boolean).join(' · ')}>
+        <div className="grid2">
           <div className="field"><label className="label">Nome</label><input className="input" value={f.name} onChange={(e) => set('name', e.target.value)} /></div>
           <div className="field"><label className="label">Sito principale</label><input className="input mono" value={f.domain} onChange={(e) => set('domain', e.target.value)} /></div>
           <div className="field"><label className="label">Slug</label><input className="input mono" value={f.slug} onChange={(e) => set('slug', e.target.value)} /></div>
-          {features.inbox && <div className="field">
-            <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
-              <input type="checkbox" className="checkbox" checked={handoff} onChange={(e) => setW('human_handoff', e.target.checked)} />
-              <span className="label" style={{ margin: 0 }}>Passaggio a operatore</span>
-            </label>
-            <div className="hint">
-              {handoff
-                ? 'Attivo: se il bot non sa rispondere o l’utente chiede una persona, la conversazione va in Inbox (con email qui sotto) e un operatore può rispondere nella chat.'
-                : 'Spento (consigliato): l’assistente non propone mai di passare a un operatore né di far ricontattare. Quando non può aiutare, invita una sola volta a rivolgersi alla struttura con i contatti ufficiali indicati nelle istruzioni o nei contenuti.'}
-            </div>
-          </div>}
-          {handoff && (
-            <div className="field"><label className="label">Email per escalation</label><input className="input mono" placeholder="supporto@cliente.ch" value={f.escalation_email} onChange={(e) => set('escalation_email', e.target.value)} />
-              <div className="hint">Qui arriva la cronologia delle conversazioni passate a un operatore.</div></div>
-          )}
         </div>
+        {features.inbox && <div className="field">
+          <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+            <input type="checkbox" className="checkbox" checked={handoff} onChange={(e) => setW('human_handoff', e.target.checked)} />
+            <span className="label" style={{ margin: 0 }}>Passaggio a operatore</span>
+          </label>
+          <div className="hint">
+            {handoff
+              ? 'Attivo: se il bot non sa rispondere o l’utente chiede una persona, la conversazione va in Inbox (con email qui sotto) e un operatore può rispondere nella chat.'
+              : 'Spento (consigliato): l’assistente non propone mai di passare a un operatore né di far ricontattare. Quando non può aiutare, invita una sola volta a rivolgersi alla struttura con i contatti ufficiali indicati nelle istruzioni o nei contenuti.'}
+          </div>
+        </div>}
+        {handoff && (
+          <div className="field"><label className="label">Email per escalation</label><input className="input mono" placeholder="supporto@cliente.ch" value={f.escalation_email} onChange={(e) => set('escalation_email', e.target.value)} />
+            <div className="hint">Qui arriva la cronologia delle conversazioni passate a un operatore.</div></div>
+        )}
+      </Section>
 
-        <div className="card">
-          <div className="card-title">Intelligenza artificiale</div>
-          <div className="field"><label className="label">Modello</label>
-            <select className="select" value={f.model} onChange={(e) => set('model', e.target.value)}>
-              {!MODELS.some((m) => modelKey(m) === f.model) && <option value={f.model}>{f.model}</option>}
-              {Object.entries(SPEEDS).map(([sp, info]) => (
-                <optgroup key={sp} label={`${info.label}: ${info.hint.split(':')[0]}`}>
-                  {MODELS.filter((m) => m.speed === sp).map((m) => (
-                    <option key={modelKey(m)} value={modelKey(m)}>{m.label} — {m.tier}{modelKey(m) === DEFAULT_MODEL ? ' (consigliato)' : ''}</option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-            {(() => {
-              const sp = modelSpeed(f.model)
-              const info = sp && SPEEDS[sp]
-              return (
-                <div className="hint">
-                  {info && <><span className={`badge ${info.badge}`} style={{ marginRight: 6 }}>{info.label}</span>{info.hint.charAt(0).toUpperCase() + info.hint.slice(1)}. </>}
-                  {sp !== 'fast' && <>Per risposte più rapide prova {modelLabel(DEFAULT_MODEL)}, il predefinito consigliato. </>}
-                  Ogni provider richiede la propria API key nei secrets di Supabase (vedi README). Puoi cambiare modello in qualsiasi momento.
-                </div>
-              )
-            })()}
-          </div>
-          <div className="grid2">
-            <div className="field"><label className="label">Lingua risposte</label>
-              <select className="select" value={f.language} onChange={(e) => set('language', e.target.value)}>{LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}</select></div>
-            <div className="field"><label className="label">Fuso orario</label>
-              <select className="select" value={f.timezone ?? DEFAULT_TZ} disabled={f.timezone === undefined} onChange={(e) => set('timezone', e.target.value)}>
-                {timeZones().map((z) => <option key={z} value={z}>{z.replace(/_/g, ' ')}</option>)}
-              </select>
+      <Section {...sec('intelligenza-artificiale')} summary={`Modello: ${modelLabel(f.model)} · Lingua: ${(LANGS.find((l) => l.id === f.language)?.label || f.language).toLowerCase()}`}>
+        <div className="field"><label className="label">Modello</label>
+          <select className="select" value={f.model} onChange={(e) => set('model', e.target.value)}>
+            {!MODELS.some((m) => modelKey(m) === f.model) && <option value={f.model}>{f.model}</option>}
+            {Object.entries(SPEEDS).map(([sp, info]) => (
+              <optgroup key={sp} label={`${info.label}: ${info.hint.split(':')[0]}`}>
+                {MODELS.filter((m) => m.speed === sp).map((m) => (
+                  <option key={modelKey(m)} value={modelKey(m)}>{m.label} — {m.tier}{modelKey(m) === DEFAULT_MODEL ? ' (consigliato)' : ''}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          {(() => {
+            const sp = modelSpeed(f.model)
+            const info = sp && SPEEDS[sp]
+            return (
               <div className="hint">
-                {f.timezone === undefined
-                  ? 'Esegui la migrazione 0018 per scegliere il fuso orario (intanto vale Europe/Rome).'
-                  : <>L’assistente conosce data e ora di oggi in questo fuso (adesso: {nowIn(f.timezone) || '—'}) e le usa per orari, scadenze ed eventi, senza citarle se non servono.</>}
-              </div></div>
-            {supportsTemperature(f.model) && (
-              <div className="field"><label className="label">Temperatura</label><input className="input mono" type="number" step="0.1" min="0" max="1" value={f.temperature} onChange={(e) => set('temperature', e.target.value)} />
-                <div className="hint">Per i modelli Claude (Anthropic) e GPT-5 la temperatura non è usata.</div></div>
-            )}
-          </div>
+                {info && <><span className={`badge ${info.badge}`} style={{ marginRight: 6 }}>{info.label}</span>{info.hint.charAt(0).toUpperCase() + info.hint.slice(1)}. </>}
+                {sp !== 'fast' && <>Per risposte più rapide prova {modelLabel(DEFAULT_MODEL)}, il predefinito consigliato. </>}
+                Ogni provider richiede la propria API key nei secrets di Supabase (vedi README). Puoi cambiare modello in qualsiasi momento.
+              </div>
+            )
+          })()}
+        </div>
+        <div className="grid2">
+          <div className="field"><label className="label">Lingua risposte</label>
+            <select className="select" value={f.language} onChange={(e) => set('language', e.target.value)}>{LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}</select></div>
+          <div className="field"><label className="label">Fuso orario</label>
+            <select className="select" value={f.timezone ?? DEFAULT_TZ} disabled={f.timezone === undefined} onChange={(e) => set('timezone', e.target.value)}>
+              {timeZones().map((z) => <option key={z} value={z}>{z.replace(/_/g, ' ')}</option>)}
+            </select>
+            <div className="hint">
+              {f.timezone === undefined
+                ? 'Esegui la migrazione 0018 per scegliere il fuso orario (intanto vale Europe/Rome).'
+                : <>L’assistente conosce data e ora di oggi in questo fuso (adesso: {nowIn(f.timezone) || '—'}) e le usa per orari, scadenze ed eventi, senza citarle se non servono.</>}
+            </div></div>
+          {supportsTemperature(f.model) && (
+            <div className="field"><label className="label">Temperatura</label><input className="input mono" type="number" step="0.1" min="0" max="1" value={f.temperature} onChange={(e) => set('temperature', e.target.value)} />
+              <div className="hint">Per i modelli Claude (Anthropic) e GPT-5 la temperatura non è usata.</div></div>
+          )}
           <div className="field"><label className="label">Soglia di confidenza (0–1)</label><input className="input mono" type="number" step="0.05" min="0" max="1" value={f.confidence_threshold} onChange={(e) => set('confidence_threshold', e.target.value)} />
             <div className="hint">Sotto questa similarità il bot dichiara di non avere l’informazione invece di inventare{handoff ? ' e propone il passaggio a un operatore' : ' e, se serve, indica i contatti ufficiali della struttura'}. 0.35 è un buon punto di partenza.</div></div>
         </div>
-      </div>
+        <div className="field">
+          <label className="label">Istruzioni per l’assistente (descrizione)</label>
+          <textarea className="textarea" style={{ minHeight: 200 }} value={f.instructions} onChange={(e) => set('instructions', e.target.value)} />
+          <div className="hint">Tono, regole, cose da non dire, come usare i link, contatti ufficiali della struttura (telefono, email, orari). Le informazioni di contesto (pagine, FAQ, documenti) vengono aggiunte automaticamente con URL e sezione di ogni frammento. Le regole di base valgono per tutti i clienti e prevalgono su queste istruzioni: l’assistente risponde sempre prima con le informazioni concrete e poi indica la pagina; non risponde mai con il solo link; non propone contatti od operatori se il passaggio a operatore è spento.</div>
+          {conflicts.length > 0 && (
+            <div className="callout warn" style={{ marginTop: 10 }} role="note">
+              <div className="small"><b>⚠ {conflicts.length === 1 ? 'Una frase contraddice' : `${conflicts.length} frasi contraddicono`} le regole di base</b> {handoff ? '' : '(passaggio a operatore spento)'}: verrà ignorata, ma è meglio toglierla o riscriverla.</div>
+              <ul className="small" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                {conflicts.map((c, i) => <li key={i}>“{c.sentence}” <span className="secondary">— {c.reason}</span></li>)}
+              </ul>
+            </div>
+          )}
+        </div>
+      </Section>
 
-      <div className="card">
-        <div className="card-title">Istruzioni per l’assistente (descrizione)</div>
-        <textarea className="textarea" style={{ minHeight: 200 }} value={f.instructions} onChange={(e) => set('instructions', e.target.value)} />
-        <div className="hint">Tono, regole, cose da non dire, come usare i link, contatti ufficiali della struttura (telefono, email, orari). Le informazioni di contesto (pagine, FAQ, documenti) vengono aggiunte automaticamente con URL e sezione di ogni frammento. Le regole di base valgono per tutti i clienti e prevalgono su queste istruzioni: l’assistente risponde sempre prima con le informazioni concrete e poi indica la pagina; non risponde mai con il solo link; non propone contatti od operatori se il passaggio a operatore è spento.</div>
-        {conflicts.length > 0 && (
-          <div className="callout warn" style={{ marginTop: 10 }} role="note">
-            <div className="small"><b>⚠ {conflicts.length === 1 ? 'Una frase contraddice' : `${conflicts.length} frasi contraddicono`} le regole di base</b> {handoff ? '' : '(passaggio a operatore spento)'}: verrà ignorata, ma è meglio toglierla o riscriverla.</div>
-            <ul className="small" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-              {conflicts.map((c, i) => <li key={i}>“{c.sentence}” <span className="secondary">— {c.reason}</span></li>)}
-            </ul>
+      <Section {...sec('aspetto')} summary={<><span className="set-swatch" style={{ background: /^#[0-9a-f]{3,8}$/i.test(f.widget.color || '') ? f.widget.color : 'transparent' }} aria-hidden="true" />{`Nome: ${f.widget.title || '—'} · Tema: ${{ auto: 'automatico', light: 'chiaro', dark: 'scuro' }[f.widget.theme || 'auto'] || 'automatico'} · Pallino a ${f.widget.position === 'left' ? 'sinistra' : 'destra'}`}</>}>
+        <Appearance client={client} widget={f.widget} setWidget={patchW} setToast={setToast} bare />
+      </Section>
+
+      <Section {...sec('canali')} summary={`${CHANNELS.filter((c) => f.channels.includes(c.id)).map((c) => c.label).join(', ') || 'Nessun canale'} · Vocali: ${f.widget.voice_input === true ? 'sì' : 'no'}`}>
+        <div className="row wrap" style={{ marginBottom: 12 }}>
+          {CHANNELS.map((c) => (
+            <label key={c.id} className="chip" style={{ cursor: 'pointer', fontFamily: 'var(--font-ui)' }}>
+              <input type="checkbox" className="checkbox" checked={f.channels.includes(c.id)} onChange={() => toggleChannel(c.id)} /> {c.label}
+            </label>
+          ))}
+        </div>
+        <div className="field"><label className="label">Telegram bot token</label><input className="input mono" placeholder="123456:ABC…" value={f.telegram_bot_token} onChange={(e) => set('telegram_bot_token', e.target.value)} />
+          <div className="hint">Crea il bot con @BotFather, incolla il token, salva, poi registra il webhook: <span className="mono">{fnUrl}/telegram-webhook?client={client.slug}</span> (comando in README).</div></div>
+        <div className="grid2">
+          <div className="field"><label className="label">WhatsApp Phone Number ID</label><input className="input mono" value={f.whatsapp_phone_id} onChange={(e) => set('whatsapp_phone_id', e.target.value)} /></div>
+          <div className="field"><label className="label">WhatsApp access token</label><input className="input mono" value={f.whatsapp_token} onChange={(e) => set('whatsapp_token', e.target.value)} /></div>
+        </div>
+        <div className="hint" style={{ marginTop: -6, marginBottom: 14 }}>Meta Business → WhatsApp Cloud API. Webhook: <span className="mono">{fnUrl}/whatsapp-webhook?client={client.slug}</span>. Instagram/Messenger usano lo stesso endpoint quando collegati nella Meta App.</div>
+        <div className="field">
+          <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
+            <input type="checkbox" className="checkbox" checked={f.widget.voice_input === true} onChange={(e) => setW('voice_input', e.target.checked)} />
+            <span className="label" style={{ margin: 0 }}>Messaggi vocali</span>
+          </label>
+          <div className="hint">Pulsante microfono nel widget e vocali ricevuti su Telegram e WhatsApp: la voce diventa testo, in qualsiasi lingua, e l’assistente risponde per iscritto come sempre. Se è spento, il microfono non compare e i bot chiedono gentilmente di scrivere.</div>
+          {f.widget.voice_input === true && (
+            <div className="row wrap" style={{ gap: 8, marginTop: 8, alignItems: 'center' }}>
+              <label className="small" htmlFor="voice-max">Durata massima</label>
+              <input id="voice-max" className="input mono" type="number" min="10" max="120" step="5" style={{ maxWidth: 90 }} value={f.widget.voice_max_seconds} onChange={(e) => setW('voice_max_seconds', e.target.value)} />
+              <span className="small secondary">secondi (10–120). Ogni visitatore può inviare al massimo il doppio di questa durata in audio al minuto, oltre al limite di messaggi per ora.</span>
+            </div>
+          )}
+        </div>
+        <div className="callout" role="note" style={{ marginTop: 4 }}>
+          <div className="small"><b>Privacy</b></div>
+          <ul className="small" style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+            <li>Le conversazioni scritte vengono salvate per lo storico, le statistiche e i report del cliente.</li>
+            <li>I messaggi vocali sono trascritti da un servizio esterno (OpenAI) e non vengono conservati: dopo la trascrizione l’audio viene eliminato e resta solo il testo, con l’indicazione che era un vocale e la sua durata.</li>
+          </ul>
+        </div>
+      </Section>
+
+      <Section {...sec('crawling')} summary={`Aggiornamento automatico: ${freq[f.recrawl_frequency] || f.recrawl_frequency} · Ultimo: ${client.last_recrawl_at ? fmtDateTime(client.last_recrawl_at) : 'mai'}`}>
+        <div className="field"><label className="label">Aggiornamento automatico dei contenuti (ricrawl)</label>
+          <select className="select" value={f.recrawl_frequency} onChange={(e) => set('recrawl_frequency', e.target.value)}>
+            <option value="none">Spento</option><option value="daily">Giornaliero</option><option value="weekly">Settimanale</option><option value="monthly">Mensile</option>
+          </select>
+          <div className="hint">
+            Parte di notte (tra l’1 e le 6, ora italiana), fuori dagli orari di punta del sito, al ritmo di “Richieste al secondo”. È incrementale: rielabora solo le pagine nuove o cambiate.
+            Le pagine nuove del sito (sitemap e link interni) vengono aggiunte da sole e segnalate in “Novità dall’ultimo aggiornamento”; le pagine escluse a mano o dalle regole restano escluse.
+            Una pagina sparita esce solo dopo un 404/410 confermato in due aggiornamenti di fila; se non risponde per altri motivi resta l’ultimo contenuto buono.
+            Se il sito non risponde o più della metà delle pagine fallisce, non viene modificato nulla e l’esecuzione è segnata “da verificare”.
+            Documenti, FAQ e testi caricati a mano non vengono mai toccati; i clienti in pausa vengono saltati.
+          </div>
+        </div>
+        {f.crawl_rps !== undefined && (
+          <div className="field"><label className="label" htmlFor="crawl-rps">Richieste al secondo verso il sito</label>
+            <input id="crawl-rps" className="input mono" type="number" min="0.1" max="10" step="0.1" style={{ maxWidth: 140 }} value={f.crawl_rps} onChange={(e) => set('crawl_rps', e.target.value)} />
+            <div className="hint">Ritmo gentile durante il crawl (1 = una pagina al secondo). Se il sito rallenta o blocca, il crawler rallenta da solo e riprova.</div>
           </div>
         )}
-      </div>
-
-      <Appearance client={client} widget={f.widget} setWidget={patchW} setToast={setToast} />
-
-      <div className="grid2">
-        <div className="card">
-          <div className="card-title">Widget e accesso</div>
-          {features.leads && <div className="field"><label className="label">Raccolta lead</label>
-            <select className="select" value={f.widget.lead_capture} onChange={(e) => setW('lead_capture', e.target.value)}>
-              <option value="off">Disattivata</option><option value="before">Prima di iniziare la chat</option>
-              <option value="after" disabled={!handoff}>Dopo il primo scambio{handoff ? '' : ' (richiede passaggio a operatore)'}</option>
-            </select>
-            <div className="hint">{handoff ? 'Il modulo chiede nome ed email al visitatore.' : 'Con il passaggio a operatore spento, l’assistente non chiede mai i contatti di sua iniziativa: resta solo il modulo facoltativo prima della chat.'}</div>
-            {!handoff && ['after', 'escalation'].includes(f.widget.lead_capture) && <div className="hint" style={{ color: 'var(--danger)' }}>L’opzione salvata non è attiva finché il passaggio a operatore è spento.</div>}
-          </div>}
-          <div className="field"><label className="label">Domini autorizzati (uno per riga)</label><textarea className="textarea mono" style={{ minHeight: 70 }} value={f.allowed_domains} onChange={(e) => set('allowed_domains', e.target.value)} />
-            <div className="hint">Lascia vuoto per far funzionare il widget su qualsiasi sito. Aggiungi domini solo se vuoi limitarlo a quei siti. Localhost e file:// sono sempre ammessi per i test.</div></div>
-          <div className="field"><label className="label">Limite messaggi per visitatore / ora</label><input className="input mono" type="number" value={f.rate_limit_per_hour} onChange={(e) => set('rate_limit_per_hour', e.target.value)} /></div>
-          <div className="field">
-            <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
-              <input type="checkbox" className="checkbox" checked={f.widget.voice_input === true} onChange={(e) => setW('voice_input', e.target.checked)} />
-              <span className="label" style={{ margin: 0 }}>Messaggi vocali</span>
-            </label>
-            <div className="hint">Pulsante microfono nel widget e vocali ricevuti su Telegram e WhatsApp: la voce diventa testo, in qualsiasi lingua, e l’assistente risponde per iscritto come sempre. Se è spento, il microfono non compare e i bot chiedono gentilmente di scrivere.</div>
-            {f.widget.voice_input === true && (
-              <div className="row wrap" style={{ gap: 8, marginTop: 8, alignItems: 'center' }}>
-                <label className="small" htmlFor="voice-max">Durata massima</label>
-                <input id="voice-max" className="input mono" type="number" min="10" max="120" step="5" style={{ maxWidth: 90 }} value={f.widget.voice_max_seconds} onChange={(e) => setW('voice_max_seconds', e.target.value)} />
-                <span className="small secondary">secondi (10–120). Ogni visitatore può inviare al massimo il doppio di questa durata in audio al minuto, oltre al limite di messaggi per ora.</span>
-              </div>
-            )}
-          </div>
-          <div className="callout" role="note" style={{ marginTop: 4 }}>
-            <div className="small"><b>Privacy</b></div>
-            <ul className="small" style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-              <li>Le conversazioni scritte vengono salvate per lo storico, le statistiche e i report del cliente.</li>
-              <li>I messaggi vocali sono trascritti da un servizio esterno (OpenAI) e non vengono conservati: dopo la trascrizione l’audio viene eliminato e resta solo il testo, con l’indicazione che era un vocale e la sua durata.</li>
-            </ul>
-          </div>
+        <div className="row between wrap">
+          <span className="small secondary">
+            Ultimo aggiornamento automatico: {client.last_recrawl_at ? fmtDateTime(client.last_recrawl_at) : 'mai'}
+            {client.last_recrawl_status ? <> · <StatusBadge status={client.last_recrawl_status === 'error' ? 'failed' : client.last_recrawl_status} /></> : null}
+          </span>
+          <button className="btn sm" disabled={!client.domain} onClick={recrawlNow}>Esegui ora</button>
         </div>
+        {['error', 'review'].includes(client.last_recrawl_status) && client.last_recrawl_error && <div className="hint" style={{ color: client.last_recrawl_status === 'error' ? 'var(--danger)' : 'var(--yellow)' }}>{client.last_recrawl_error}</div>}
+      </Section>
 
-        <div className="col">
-          <div className="card">
-            <div className="card-title">Canali</div>
-            <div className="row wrap" style={{ marginBottom: 12 }}>
-              {CHANNELS.map((c) => (
-                <label key={c.id} className="chip" style={{ cursor: 'pointer', fontFamily: 'var(--font-ui)' }}>
-                  <input type="checkbox" className="checkbox" checked={f.channels.includes(c.id)} onChange={() => toggleChannel(c.id)} /> {c.label}
-                </label>
-              ))}
-            </div>
-            <div className="field"><label className="label">Telegram bot token</label><input className="input mono" placeholder="123456:ABC…" value={f.telegram_bot_token} onChange={(e) => set('telegram_bot_token', e.target.value)} />
-              <div className="hint">Crea il bot con @BotFather, incolla il token, salva, poi registra il webhook: <span className="mono">{fnUrl}/telegram-webhook?client={client.slug}</span> (comando in README).</div></div>
-            <div className="field"><label className="label">WhatsApp Phone Number ID</label><input className="input mono" value={f.whatsapp_phone_id} onChange={(e) => set('whatsapp_phone_id', e.target.value)} /></div>
-            <div className="field"><label className="label">WhatsApp access token</label><input className="input mono" value={f.whatsapp_token} onChange={(e) => set('whatsapp_token', e.target.value)} />
-              <div className="hint">Meta Business → WhatsApp Cloud API. Webhook: <span className="mono">{fnUrl}/whatsapp-webhook?client={client.slug}</span>. Instagram/Messenger usano lo stesso endpoint quando collegati nella Meta App.</div></div>
-          </div>
-          <div className="card">
-            <div className="card-title">Crawling</div>
-            <div className="field"><label className="label">Aggiornamento automatico dei contenuti (ricrawl)</label>
-              <select className="select" value={f.recrawl_frequency} onChange={(e) => set('recrawl_frequency', e.target.value)}>
-                <option value="none">Spento</option><option value="daily">Giornaliero</option><option value="weekly">Settimanale</option><option value="monthly">Mensile</option>
-              </select>
-              <div className="hint">
-                Parte di notte (tra l’1 e le 6, ora italiana), fuori dagli orari di punta del sito, al ritmo di “Richieste al secondo”. È incrementale: rielabora solo le pagine nuove o cambiate.
-                Le pagine nuove del sito (sitemap e link interni) vengono aggiunte da sole e segnalate in “Novità dall’ultimo aggiornamento”; le pagine escluse a mano o dalle regole restano escluse.
-                Una pagina sparita esce solo dopo un 404/410 confermato in due aggiornamenti di fila; se non risponde per altri motivi resta l’ultimo contenuto buono.
-                Se il sito non risponde o più della metà delle pagine fallisce, non viene modificato nulla e l’esecuzione è segnata “da verificare”.
-                Documenti, FAQ e testi caricati a mano non vengono mai toccati; i clienti in pausa vengono saltati.
-              </div>
-            </div>
-            {f.crawl_rps !== undefined && (
-              <div className="field"><label className="label" htmlFor="crawl-rps">Richieste al secondo verso il sito</label>
-                <input id="crawl-rps" className="input mono" type="number" min="0.1" max="10" step="0.1" style={{ maxWidth: 140 }} value={f.crawl_rps} onChange={(e) => set('crawl_rps', e.target.value)} />
-                <div className="hint">Ritmo gentile durante il crawl (1 = una pagina al secondo). Se il sito rallenta o blocca, il crawler rallenta da solo e riprova.</div>
-              </div>
-            )}
-            <div className="row between wrap">
-              <span className="small secondary">
-                Ultimo aggiornamento automatico: {client.last_recrawl_at ? fmtDateTime(client.last_recrawl_at) : 'mai'}
-                {client.last_recrawl_status ? <> · <StatusBadge status={client.last_recrawl_status === 'error' ? 'failed' : client.last_recrawl_status} /></> : null}
-              </span>
-              <button className="btn sm" disabled={!client.domain} onClick={recrawlNow}>Esegui ora</button>
-            </div>
-            {['error', 'review'].includes(client.last_recrawl_status) && client.last_recrawl_error && <div className="hint" style={{ color: client.last_recrawl_status === 'error' ? 'var(--danger)' : 'var(--yellow)' }}>{client.last_recrawl_error}</div>}
-          </div>
-          <div className="card">
-            <div className="card-title">Report periodici</div>
-            <div className="grid2">
-              <div className="field"><label className="label">Cadenza</label>
-                <select className="select" value={f.report_frequency} onChange={(e) => set('report_frequency', e.target.value)}>
-                  <option value="none">Nessuna (solo manuale)</option><option value="monthly">Mensile (il 1° del mese)</option><option value="quarterly">Trimestrale (a fine trimestre)</option><option value="semiannual">Semestrale (a fine semestre)</option><option value="annual">Annuale (a fine anno)</option><option value="weekly">Settimanale (lunedì)</option><option value="biweekly">Ogni 2 settimane</option>
-                </select></div>
-              <div className="field"><label className="label">Invio</label>
-                <select className="select" value={f.report_auto_send ? '1' : '0'} onChange={(e) => set('report_auto_send', e.target.value === '1')}>
-                  <option value="0">Dopo mia approvazione</option><option value="1">Automatico</option>
-                </select></div>
-            </div>
-            <div className="field"><label className="label">Destinatari (separati da virgola)</label><input className="input mono" placeholder="direzione@cliente.ch, marketing@cliente.ch" value={f.report_recipients} onChange={(e) => set('report_recipients', e.target.value)} /></div>
-            <div className="hint" style={{ marginTop: -4, marginBottom: 10 }}>A fine periodo il report viene creato in bozza nella pagina Report; con “Invio automatico” parte subito ai destinatari.</div>
-            <ReportLayout settings={f.report_settings} onChange={(v) => set('report_settings', v)} />
-            <ReportBrand client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast} />
-            <ReportManager client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast}
-              orgDefault={orgDefault} canSetDefault={isOrgAdmin && !!client.org_id} asDefault={asDefault} setAsDefault={setAsDefault} />
-          </div>
+      <Section {...sec('report')} summary={`Cadenza: ${REPORT_FREQ[f.report_frequency] || f.report_frequency} · ${recipients ? `${recipients} destinatar${recipients === 1 ? 'io' : 'i'}` : 'nessun destinatario'} · Invio ${f.report_auto_send ? 'automatico' : 'dopo approvazione'}`}>
+        <div className="grid2">
+          <div className="field"><label className="label">Cadenza</label>
+            <select className="select" value={f.report_frequency} onChange={(e) => set('report_frequency', e.target.value)}>
+              <option value="none">Nessuna (solo manuale)</option><option value="monthly">Mensile (il 1° del mese)</option><option value="quarterly">Trimestrale (a fine trimestre)</option><option value="semiannual">Semestrale (a fine semestre)</option><option value="annual">Annuale (a fine anno)</option><option value="weekly">Settimanale (lunedì)</option><option value="biweekly">Ogni 2 settimane</option>
+            </select></div>
+          <div className="field"><label className="label">Invio</label>
+            <select className="select" value={f.report_auto_send ? '1' : '0'} onChange={(e) => set('report_auto_send', e.target.value === '1')}>
+              <option value="0">Dopo mia approvazione</option><option value="1">Automatico</option>
+            </select></div>
         </div>
-      </div>
+        <div className="field"><label className="label">Destinatari (separati da virgola)</label><input className="input mono" placeholder="direzione@cliente.ch, marketing@cliente.ch" value={f.report_recipients} onChange={(e) => set('report_recipients', e.target.value)} /></div>
+        <div className="hint" style={{ marginTop: -4, marginBottom: 10 }}>A fine periodo il report viene creato in bozza nella pagina Report; con “Invio automatico” parte subito ai destinatari.</div>
+        <ReportLayout settings={f.report_settings} onChange={(v) => set('report_settings', v)} />
+        <ReportBrand client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast} />
+        <ReportManager client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast}
+          orgDefault={orgDefault} canSetDefault={isOrgAdmin && !!client.org_id} asDefault={asDefault} setAsDefault={setAsDefault} />
+      </Section>
     </div>
   )
 }
+
+const SECTIONS = [
+  ['installazione', 'Installazione e domini'], ['generale', 'Generale'], ['intelligenza-artificiale', 'Intelligenza artificiale'],
+  ['aspetto', 'Aspetto del widget'], ['canali', 'Canali e voce'], ['crawling', 'Crawling'], ['report', 'Report periodici'],
+]
+const SECTION_TITLE = Object.fromEntries(SECTIONS)
+const REPORT_FREQ = { none: 'solo manuale', monthly: 'mensile', quarterly: 'trimestrale', semiannual: 'semestrale', annual: 'annuale', weekly: 'settimanale', biweekly: 'ogni 2 settimane' }
+// which form values each section holds ("w:" = inside widget); "aspetto" holds every other widget value
+const SECTION_KEYS = {
+  installazione: ['allowed_domains', 'rate_limit_per_hour', 'w:lead_capture', 'w:lead_fields'],
+  generale: ['name', 'domain', 'slug', 'escalation_email', 'w:human_handoff'],
+  'intelligenza-artificiale': ['model', 'language', 'timezone', 'temperature', 'confidence_threshold', 'instructions'],
+  canali: ['channels', 'telegram_bot_token', 'whatsapp_phone_id', 'whatsapp_token', 'w:voice_input', 'w:voice_max_seconds'],
+  crawling: ['recrawl_frequency', 'crawl_rps'],
+  report: ['report_frequency', 'report_auto_send', 'report_recipients', 'report_settings', 'report_brand'],
+}
+const OTHER_W = Object.values(SECTION_KEYS).flat().filter((k) => k.startsWith('w:')).map((k) => k.slice(2))
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+function sectionDirty(id, f, base) {
+  if (id === 'aspetto') {
+    const keys = new Set([...Object.keys(f.widget || {}), ...Object.keys(base.widget || {})].filter((k) => !OTHER_W.includes(k)))
+    return [...keys].some((k) => !same(f.widget?.[k], base.widget?.[k]))
+  }
+  return SECTION_KEYS[id].some((k) => (k.startsWith('w:') ? !same(f.widget?.[k.slice(2)], base.widget?.[k.slice(2)]) : !same(f[k], base[k])))
+}
+
+/** One settings section: a button with title, unsaved-changes dot and (closed) a one-line summary; the body is built on
+ *  first opening and then only hidden, so the live preview and unsaved values stay. */
+function Section({ id, title, summary, open, seen, dirty, onToggle, children }) {
+  return (
+    <section className={`set-sec ${open ? 'open' : ''}`} id={id} aria-labelledby={`${id}-h`}>
+      <h3 className="set-sec-h" id={`${id}-h`}>
+        <button type="button" className="set-sec-btn" aria-expanded={open} aria-controls={`${id}-body`} onClick={onToggle}>
+          <span className="set-sec-text">
+            <span className="set-sec-title">{title}{dirty && <span className="set-dirty" title="Modifiche non salvate"><span className="sr-only"> (modifiche non salvate)</span></span>}</span>
+            {!open && summary && <span className="set-sec-sum">{summary}</span>}
+          </span>
+          <svg className="set-sec-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        </button>
+      </h3>
+      <div id={`${id}-body`} className="set-sec-body" hidden={!open}>{(open || seen) && children}</div>
+    </section>
+  )
+}
+
+/** Asks before leaving with unsaved changes: closing or reloading the tab, and links / navigation inside the app. */
+function useLeaveGuard(dirty) {
+  const { navigator } = useContext(UNSAFE_NavigationContext)
+  useEffect(() => {
+    if (!dirty) return
+    const onUnload = (e) => { e.preventDefault(); e.returnValue = '' }
+    window.addEventListener('beforeunload', onUnload)
+    const { push, replace } = navigator
+    const ask = (fn) => (...args) => { if (window.confirm('Ci sono modifiche non salvate nelle impostazioni. Vuoi uscire senza salvarle?')) fn.apply(navigator, args) }
+    navigator.push = ask(push); navigator.replace = ask(replace)
+    return () => { window.removeEventListener('beforeunload', onUnload); navigator.push = push; navigator.replace = replace }
+  }, [dirty, navigator])
+}
+
+const narrowQuery = '(max-width: 700px)'
 
 const SECTION_IDS = ['cover', 'index', 'intro', 'numbers', 'themes', 'faq', 'quality', 'examples', 'conclusions']
 const SECTION_LABEL = {
@@ -681,12 +767,9 @@ function ApplyManager({ client, manager, saved, onClose, setToast }) {
 function InstallCard({ client, setToast }) {
   const embed = widgetSnippet(client.slug)
   const copy = async () => { try { await navigator.clipboard.writeText(embed); setToast('Codice copiato') } catch { setToast('Copia non riuscita: seleziona il testo e copialo') } }
-  const ref = useRef(null)
-  // reached from "Da vedere" (…/settings#installazione): bring the card into view
-  useEffect(() => { if (window.location.hash === '#installazione') ref.current?.scrollIntoView({ block: 'start' }) }, [])
   return (
-    <div className="card" id="installazione" ref={ref} style={{ scrollMarginTop: 90 }}>
-      <div className="card-title">Installazione nel sito</div>
+    <div className="field">
+      <span className="label">Codice da inserire nel sito</span>
       <p className="card-sub">Inserisci questo codice prima di <span className="mono">&lt;/body&gt;</span> in ogni pagina del sito. Funziona su qualsiasi sito, a meno che tu non limiti i domini in “Domini autorizzati”, più sotto.</p>
       <div className="code">{embed}</div>
       <div className="row wrap" style={{ marginTop: 12 }}>
