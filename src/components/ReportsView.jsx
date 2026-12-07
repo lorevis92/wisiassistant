@@ -6,6 +6,7 @@ import ReportExamples from './ReportExamples'
 import { normalizeWidget } from '../../widget/chat-ui.js'
 import { StatusBadge, Toast, useToast, Modal, EmptyState, ConfirmModal, RowMenu } from './ui'
 import { fmtDate, fmtDateTime, daysAgo, todayIso } from '../lib/utils'
+import { REPORT_EMAIL } from '../lib/features'
 
 /**
  * Periodic AI reports. A schedule (per client) generates a draft automatically (Supabase cron → generate-report).
@@ -92,7 +93,7 @@ export default function ReportsView({ client }) {
   const fields = (r) => { const w = withBody(r); return { subject: w.subject, body_md: w.body_md, ...(v2(r) ? { content: r.content } : {}) } }
   const download = async (r, draft) => {
     setDownloading(r.id)
-    try { const { blob, filename } = await fetchPdf(r, draft); saveBlob(blob, filename) } catch (e) { setToast(`PDF non scaricato: ${e.message}`) }
+    try { const { blob, filename } = await fetchPdf(r, draft); saveBlob(blob, r.status === 'draft' ? filename.replace(/\.pdf$/i, '_BOZZA.pdf') : filename) } catch (e) { setToast(`PDF non scaricato: ${e.message}`) }
     setDownloading(null)
   }
   const preview = async (r) => {
@@ -134,9 +135,12 @@ export default function ReportsView({ client }) {
     setBusy(false)
   }
   const save = async () => {
-    const { error } = await supabase.from('wa_reports').update(fields(edit)).eq('id', edit.id)
+    const patch = { ...fields(edit), ...(edit.status !== 'draft' ? { edited_at: new Date().toISOString() } : {}) }
+    let { data, error } = await supabase.from('wa_reports').update(patch).eq('id', edit.id).select('*').maybeSingle()
+    if (error && /edited_at/.test(error.message)) ({ data, error } = await supabase.from('wa_reports').update(fields(edit)).eq('id', edit.id).select('*').maybeSingle()) // before 0032
     if (error) return setToast(error.message)
-    setToast('Salvato'); load()
+    if (data) setEdit(data)
+    setToast(edit.status === 'draft' ? 'Bozza salvata' : 'Modifiche salvate: per confermarle usa “Approva”'); load()
   }
   // ---- approval and sending (migration 0031): draft → approved → (scheduled) → sent; "Riporta in bozza" goes back
   const tz = client?.timezone || 'Europe/Rome'
@@ -147,7 +151,12 @@ export default function ReportsView({ client }) {
   const [resend, setResend] = useState(false) // confirmation before sending an already sent report again
   useEffect(() => { setNeed(false); setPlan(null); setResend(false) }, [edit?.id])
   const update = async (patch, msg, close = false) => {
-    const { data, error } = await supabase.from('wa_reports').update(patch).eq('id', edit.id).select('*').maybeSingle()
+    let { data, error } = await supabase.from('wa_reports').update(patch).eq('id', edit.id).select('*').maybeSingle()
+    // before migrations 0031 / 0032: approve without the dates
+    if (error && /approved_at|edited_at|scheduled_at/.test(error.message) && !REPORT_EMAIL) {
+      const { approved_at, edited_at, scheduled_at, ...rest } = patch; void approved_at; void edited_at; void scheduled_at
+      ;({ data, error } = await supabase.from('wa_reports').update(rest).eq('id', edit.id).select('*').maybeSingle())
+    }
     if (error) { setToast(/approved_at|scheduled_at|recipients_custom/.test(error.message) ? 'Esegui la migrazione 0031 per approvare e programmare i report separatamente dall’invio.' : error.message); return false }
     if (data) setEdit(data)
     if (msg) setToast(msg)
@@ -155,8 +164,12 @@ export default function ReportsView({ client }) {
     load(); return true
   }
   const now = () => new Date().toISOString()
-  const texts = () => (edit.status === 'draft' ? fields(edit) : {})
-  const approve = () => update({ ...texts(), status: 'approved', approved_at: now(), scheduled_at: null }, 'Report approvato: è pronto, non è stato inviato')
+  const texts = () => (editable(edit) ? fields(edit) : {})
+  const approve = () => update({ ...texts(), status: 'approved', approved_at: now(), ...(REPORT_EMAIL ? { scheduled_at: null } : {}) },
+    REPORT_EMAIL ? 'Report approvato: è pronto, non è stato inviato' : 'Report approvato: il PDF scaricato contiene questa versione')
+  // the texts as saved, to know whether the open report has unsaved changes
+  const saved = edit && (reports || []).find((r) => r.id === edit.id)
+  const unsaved = !!(edit && saved && JSON.stringify(fields(edit)) !== JSON.stringify(fields(saved)))
   const backToDraft = () => update({ status: 'draft', approved_at: null, scheduled_at: null }, 'Il report è di nuovo una bozza: puoi modificarlo')
   const cancelPlan = () => update({ status: 'approved', scheduled_at: null }, 'Programmazione annullata: il report resta approvato')
   const askRecipients = () => { setNeed(true); setTab('text'); requestAnimationFrame(() => document.getElementById('report-recipient-input')?.focus()) }
@@ -199,8 +212,9 @@ export default function ReportsView({ client }) {
         <div className="card tight row between wrap">
           <dl className="report-kv">
             <div><dt>Cadenza</dt><dd>{{ weekly: 'Settimanale', biweekly: 'Ogni 2 settimane', monthly: 'Mensile', quarterly: 'Trimestrale', semiannual: 'Semestrale', annual: 'Annuale' }[client.report_frequency] || 'Nessuna'}</dd></div>
-            <div><dt>Destinatari</dt><dd className="mono">{(client.report_recipients || []).join(', ') || '–'}</dd></div>
-            <div><dt>Invio</dt><dd>{client.report_auto_send ? 'Automatico' : 'Dopo la tua approvazione'}</dd></div>
+            {REPORT_EMAIL && <div><dt>Destinatari</dt><dd className="mono">{(client.report_recipients || []).join(', ') || '–'}</dd></div>}
+            {REPORT_EMAIL ? <div><dt>Invio</dt><dd>{client.report_auto_send ? 'Automatico' : 'Dopo la tua approvazione'}</dd></div>
+              : <div><dt>Consegna</dt><dd>PDF da scaricare</dd></div>}
           </dl>
           <style>{`.report-kv{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0;font-size:var(--fs-sm)}.report-kv dt{color:var(--textMuted);font-size:var(--fs-xs)}.report-kv{min-width:0}.report-kv>div{min-width:0}.report-kv dd{margin:2px 0 0;font-weight:500;overflow-wrap:anywhere}`}</style>
           <button className="btn primary" onClick={() => setGenOpen(true)}>Genera report ora</button>
@@ -214,7 +228,7 @@ export default function ReportsView({ client }) {
           <tbody>
             {reports === null && <tr><td colSpan={4} className="empty">Caricamento…</td></tr>}
             {reports?.map((r) => {
-              const sent = r.status === 'sent'
+              const sent = REPORT_EMAIL && r.status === 'sent'
               const voice = Number(r.stats?.voice_messages) || 0
               const primary = sent
                 ? <button className="btn sm" disabled={downloading === r.id} onClick={() => download(r)}>{downloading === r.id ? 'PDF…' : 'Scarica PDF'}</button>
@@ -230,7 +244,7 @@ export default function ReportsView({ client }) {
                     {voice > 0 && <div className="cell-meta" title="Messaggi vocali trascritti e minuti di audio nel periodo">Vocali: {voiceStat(r.stats)}</div>}
                   </td>
                   <td data-label="Stato" className="nowrap">
-                    <StatusBadge status={r.status} />
+                    <StatusBadge status={shownStatus(r)} />
                     {published?.[r.id] && <span className="badge green" style={{ marginLeft: 6 }} title={`Pubblicato nel portale cliente il ${fmtDateTime(published[r.id])}`}>Nel portale</span>}
                     <div className="cell-meta">{statusLine(r, client?.timezone || 'Europe/Rome')}</div>
                   </td>
@@ -240,7 +254,7 @@ export default function ReportsView({ client }) {
                       <RowMenu label={`Altre azioni per il report ${r.content?.period?.label || ''}`.trim()} items={[
                         { label: 'Anteprima', onClick: () => open(r, 'preview') },
                         { label: 'Apri', onClick: () => open(r), hidden: !sent },
-                        { label: downloading === r.id ? 'Preparazione PDF…' : 'Scarica PDF', onClick: () => download(r), disabled: downloading === r.id, hidden: sent },
+                        { label: downloading === r.id ? 'Preparazione PDF…' : r.status === 'draft' ? 'Scarica PDF (bozza)' : 'Scarica PDF', onClick: () => download(r), disabled: downloading === r.id, hidden: sent },
                         { label: 'Copia testo', onClick: () => copyText(r) },
                         { label: 'Pubblica nel portale cliente', onClick: () => setToPublish({ report: r, publish: true }), hidden: !client || !published || !!published[r.id] },
                         { label: 'Rimuovi dal portale', onClick: () => setToPublish({ report: r, publish: false }), hidden: !client || !published || !published[r.id] },
@@ -306,7 +320,7 @@ export default function ReportsView({ client }) {
         {volume && volume.conversations === 0 && <div className="callout small" role="note" style={{ marginTop: 10 }}>Nel periodo non ci sono conversazioni.</div>}
         <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>{dup ? (
           <div className="callout warn small" role="alert" style={{ flex: 1 }}>
-            <div><b>Esiste già un report per questo periodo e tipo</b> ({dup.map((r) => `${r.status === 'sent' ? 'inviato' : r.status === 'approved' ? 'approvato' : 'bozza'} del ${fmtDate(r.created_at)}`).join(', ')}).</div>
+            <div><b>Esiste già un report per questo periodo e tipo</b> ({dup.map((r) => `${REPORT_EMAIL && r.status === 'sent' ? 'inviato' : r.status === 'approved' ? 'approvato' : 'bozza'} del ${fmtDate(r.created_at)}`).join(', ')}).</div>
             <div className="row wrap" style={{ gap: 6, marginTop: 8, justifyContent: 'flex-end' }}>
               <button type="button" className="btn sm ghost" onClick={() => setDup(null)} disabled={busy}>Annulla</button>
               <button type="button" className="btn sm" onClick={() => generate('anyway')} disabled={busy}>Genera comunque</button>
@@ -326,14 +340,14 @@ export default function ReportsView({ client }) {
               </div>
               <div className="row" style={{ gap: 6 }}>
                 <button type="button" className="btn sm" onClick={() => copyText(edit)}>Copia testo</button>
-                <button type="button" className="btn sm" disabled={downloading === edit.id} onClick={() => download(edit, edit)}>{downloading === edit.id ? 'Preparazione…' : 'Scarica PDF'}</button>
+                <button type="button" className="btn sm" disabled={downloading === edit.id} onClick={() => download(edit, edit)} title="Con i testi che vedi, anche se non ancora salvati">{downloading === edit.id ? 'Preparazione…' : edit.status === 'draft' ? 'Scarica PDF (bozza)' : 'Scarica PDF'}</button>
               </div>
             </div>
             {tab === 'text' ? (
               <>
-                <div className="field"><label className="label">Oggetto email</label><input className="input" value={edit.subject || ''} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} disabled={edit.status !== 'draft'} /></div>
-                {v2(edit) ? <SectionsEditor report={edit} setText={setText} setTheme={setTheme} setEdit={setEdit} setToast={setToast} disabled={edit.status !== 'draft'} welcome={normalizeWidget(client?.widget).welcome} /> : (
-                  <div className="field"><label className="label">Contenuto (Markdown)</label><textarea className="textarea mono" style={{ minHeight: 380 }} value={edit.body_md || ''} onChange={(e) => setEdit({ ...edit, body_md: e.target.value })} disabled={edit.status !== 'draft'} /></div>
+                <div className="field"><label className="label">Oggetto email</label><input className="input" value={edit.subject || ''} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} disabled={!editable(edit)} /></div>
+                {v2(edit) ? <SectionsEditor report={edit} setText={setText} setTheme={setTheme} setEdit={setEdit} setToast={setToast} disabled={!editable(edit)} welcome={normalizeWidget(client?.widget).welcome} /> : (
+                  <div className="field"><label className="label">Contenuto (Markdown)</label><textarea className="textarea mono" style={{ minHeight: 380 }} value={edit.body_md || ''} onChange={(e) => setEdit({ ...edit, body_md: e.target.value })} disabled={!editable(edit)} /></div>
                 )}
               </>
             ) : (
@@ -348,6 +362,7 @@ export default function ReportsView({ client }) {
                 )}
               </div>
             )}
+            {REPORT_EMAIL ? <>
             <RecipientsEditor list={recips} custom={!!edit.recipients_custom} canEdit={hasFlow} need={need && !recips.length}
               onChange={saveRecipients} onReset={resetRecipients} clientList={client?.report_recipients || []} />
             {mail && !mail.configured && (
@@ -395,6 +410,16 @@ export default function ReportsView({ client }) {
                 </>}
                 {edit.status === 'sent' && <button className="btn" disabled={busy || mail?.configured === false} onClick={() => (recips.length ? setResend(true) : askRecipients())}>Invia di nuovo…</button>}
               </div>
+            )}
+            </> : (
+              <>
+                <ApprovalState report={edit} tz={tz} unsaved={unsaved} />
+                <div className="row wrap report-actions">
+                  <button className="btn" onClick={save} disabled={!unsaved}>{edit.status === 'draft' ? 'Salva bozza' : 'Salva modifiche'}</button>
+                  {(edit.status === 'draft' || unsaved || editedAfterApproval(edit)) && <button className="btn" onClick={approve}>{edit.status === 'draft' ? 'Approva' : 'Approva di nuovo'}</button>}
+                  <button className="btn primary" disabled={downloading === edit.id} onClick={() => download(edit, edit)}>{downloading === edit.id ? 'Preparazione…' : edit.status === 'draft' ? 'Scarica PDF (bozza)' : 'Scarica PDF'}</button>
+                </div>
+              </>
             )}
           </>
         )}
@@ -498,6 +523,11 @@ function fmtInTz(iso, tz) {
 }
 /** The line under the status badge in the list. */
 function statusLine(r, tz) {
+  if (!REPORT_EMAIL) {
+    if (r.status === 'draft') return `Creato ${fmtDateTime(r.created_at)}`
+    if (editedAfterApproval(r)) return 'Modificato dopo l’approvazione'
+    return r.approved_at ? `Approvato il ${fmtInTz(r.approved_at, tz)}` : 'Approvato'
+  }
   if (r.status === 'sent' && r.sent_at) return `Inviato il ${fmtInTz(r.sent_at, tz)}`
   if (r.status === 'scheduled' && r.scheduled_at) return `Parte il ${fmtInTz(r.scheduled_at, tz)}`
   if (r.status === 'sending') return 'In invio adesso'
@@ -551,6 +581,25 @@ function RecipientsEditor({ list, custom, canEdit, need, onChange, onReset, clie
         </div>
       ) : <div className="hint">Esegui la migrazione 0031 per scegliere i destinatari di un singolo report; intanto vale l’elenco in Impostazioni → Report.</div>}
       {bad && <div className="hint" role="alert" style={{ color: 'var(--danger)' }}>{bad}</div>}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ without sending (REPORT_EMAIL off)
+/** Texts can be changed: only drafts while sending is on; always while it is off (an approved report is approved again). */
+const editable = (r) => (REPORT_EMAIL ? r.status === 'draft' : true)
+/** The status shown: with sending off there is no "Programmato" or "Inviato", only Bozza and Approvato. */
+const shownStatus = (r) => (REPORT_EMAIL || r.status === 'draft' ? r.status : 'approved')
+const editedAfterApproval = (r) => !!(r.approved_at && r.edited_at && r.edited_at > r.approved_at)
+/** Where an open report stands while sending is off. */
+function ApprovalState({ report: r, tz, unsaved }) {
+  const text = r.status === 'draft'
+    ? 'Bozza: il PDF scaricato porta “_BOZZA” nel nome del file.'
+    : editedAfterApproval(r) ? `Modificato dopo l’approvazione${r.approved_at ? ` del ${fmtInTz(r.approved_at, tz)}` : ''}: “Approva di nuovo” lo conferma.`
+      : `Approvato${r.approved_at ? ` il ${fmtInTz(r.approved_at, tz)}` : ''}. I testi restano modificabili: dopo una modifica “Approva di nuovo” lo conferma.`
+  return (
+    <div className={`callout small ${editedAfterApproval(r) ? 'warn' : ''}`} role="status" style={{ margin: '10px 0' }}>
+      <StatusBadge status={shownStatus(r)} /> <span style={{ marginLeft: 6 }}>{text}{unsaved ? ' Ci sono modifiche non salvate.' : ''}</span>
     </div>
   )
 }

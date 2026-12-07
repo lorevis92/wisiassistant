@@ -8,6 +8,13 @@ import { supabase } from './supabase'
  *   leads_enabled  → Lead, raccolta contatti nel widget
  * The edge functions read the same rows (supabase/functions/_shared/features.ts) and enforce them server side.
  */
+/**
+ * Sending reports by email from the app: internal switch, off for now (VITE_REPORT_EMAIL=true on Vercel turns the
+ * buttons, recipients and "Invio" back on; the edge functions also need REPORT_EMAIL_ENABLED=true). While off, reports
+ * are approved and downloaded as PDF; the sending code stays in place.
+ */
+export const REPORT_EMAIL = ['true', '1', 'on'].includes(String(import.meta.env.VITE_REPORT_EMAIL || '').toLowerCase())
+
 export const FEATURES_OFF = { inbox: false, leads: false, loaded: true }
 
 let cache = null

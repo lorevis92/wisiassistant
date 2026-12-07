@@ -1,9 +1,9 @@
 // deno-lint-ignore-file no-explicit-any
 import { admin, json, err, CORS, emailStatus, EmailNotConfigured, requireClientAccess, requireServiceRole } from '../_shared/common.ts'
-import { reportRecipients, sendReport } from '../_shared/report.ts'
+import { reportEmailEnabled, reportRecipients, sendReport } from '../_shared/report.ts'
 
 /**
- * Sends a report by email, with the PDF attached.
+ * Sends a report by email, with the PDF attached. Only with the internal switch REPORT_EMAIL_ENABLED on (off for now).
  *  - { report_id } (members with access to the report's client): "Invia ora" / "Approva e invia ora". A draft is
  *    approved on the way; a report already sent goes out again only with { resend: true } (the panel asks first).
  *    Recipients: the report's own when chosen for it (recipients_custom), otherwise the client's current ones.
@@ -16,7 +16,12 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
   let b: any
   try { b = await req.json() } catch { return err('JSON non valido') }
-  if (b.mode === 'status') return json(emailStatus())
+  if (b.mode === 'status') return json({ ...emailStatus(), enabled: reportEmailEnabled() })
+  // sending is behind an internal switch, off for now (REPORT_EMAIL_ENABLED): reports are downloaded as PDF
+  if (!reportEmailEnabled()) {
+    if (b.mode === 'due') return json({ ok: true, skipped: 'invio dei report disattivato' })
+    return json({ error: 'L’invio dei report via email è disattivato: scarica il PDF.', code: 'email_disabled' }, 403)
+  }
   const sb = admin()
 
   if (b.mode === 'due') {

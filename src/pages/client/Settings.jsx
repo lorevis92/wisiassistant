@@ -9,7 +9,7 @@ import { DEFAULT_DISCLAIMER } from '../../../widget/chat-ui.js'
 import { StatusBadge, Toast, useToast, Modal } from '../../components/ui'
 import { useAuth } from '../../lib/auth'
 import { MODELS, modelKey, supportsTemperature, CHANNELS, LANGS, SPEEDS, modelSpeed, DEFAULT_MODEL, modelLabel } from '../../lib/models'
-import { useFeatures } from '../../lib/features'
+import { useFeatures, REPORT_EMAIL } from '../../lib/features'
 import { standaloneUrl, widgetSnippet } from '../../lib/brand'
 
 const DEFAULT_TZ = 'Europe/Rome'
@@ -354,19 +354,24 @@ export default function Settings({ client, reload }) {
         {['error', 'review'].includes(client.last_recrawl_status) && client.last_recrawl_error && <div className="hint" style={{ color: client.last_recrawl_status === 'error' ? 'var(--danger)' : 'var(--yellow)' }}>{client.last_recrawl_error}</div>}
       </Section>
 
-      <Section {...sec('report')} summary={`Cadenza: ${REPORT_FREQ[f.report_frequency] || f.report_frequency} · ${recipients ? `${recipients} destinatar${recipients === 1 ? 'io' : 'i'}` : 'nessun destinatario'} · Invio ${f.report_auto_send ? 'automatico' : 'dopo approvazione'}`}>
+      <Section {...sec('report')} summary={REPORT_EMAIL
+        ? `Cadenza: ${REPORT_FREQ[f.report_frequency] || f.report_frequency} · ${recipients ? `${recipients} destinatar${recipients === 1 ? 'io' : 'i'}` : 'nessun destinatario'} · Invio ${f.report_auto_send ? 'automatico' : 'dopo approvazione'}`
+        : `Cadenza: ${REPORT_FREQ[f.report_frequency] || f.report_frequency} · ${f.report_settings?.layout === 'portrait' ? 'PDF A4 verticale' : `PDF orizzontale ${f.report_settings?.aspect === '4:3' ? '4:3' : '16:9'}`}`}>
         <div className="grid2">
           <div className="field"><label className="label">Cadenza</label>
             <select className="select" value={f.report_frequency} onChange={(e) => set('report_frequency', e.target.value)}>
               <option value="none">Nessuna (solo manuale)</option><option value="monthly">Mensile (il 1° del mese)</option><option value="quarterly">Trimestrale (a fine trimestre)</option><option value="semiannual">Semestrale (a fine semestre)</option><option value="annual">Annuale (a fine anno)</option><option value="weekly">Settimanale (lunedì)</option><option value="biweekly">Ogni 2 settimane</option>
             </select></div>
-          <div className="field"><label className="label">Invio</label>
+          {/* sending by email is behind the internal switch REPORT_EMAIL (off for now): the saved values stay */}
+          {REPORT_EMAIL && <div className="field"><label className="label">Invio</label>
             <select className="select" value={f.report_auto_send ? '1' : '0'} onChange={(e) => set('report_auto_send', e.target.value === '1')}>
               <option value="0">Dopo mia approvazione</option><option value="1">Automatico</option>
-            </select></div>
+            </select></div>}
         </div>
-        <div className="field"><label className="label">Destinatari (separati da virgola)</label><input className="input mono" placeholder="direzione@cliente.ch, marketing@cliente.ch" value={f.report_recipients} onChange={(e) => set('report_recipients', e.target.value)} /></div>
-        <div className="hint" style={{ marginTop: -4, marginBottom: 10 }}>A fine periodo il report viene creato in bozza nella pagina Report; con “Invio automatico” parte subito ai destinatari.</div>
+        {REPORT_EMAIL && <div className="field"><label className="label">Destinatari (separati da virgola)</label><input className="input mono" placeholder="direzione@cliente.ch, marketing@cliente.ch" value={f.report_recipients} onChange={(e) => set('report_recipients', e.target.value)} /></div>}
+        <div className="hint" style={{ marginTop: -4, marginBottom: 10 }}>{REPORT_EMAIL
+          ? 'A fine periodo il report viene creato in bozza nella pagina Report; con “Invio automatico” parte subito ai destinatari.'
+          : 'A fine periodo il report viene creato in bozza nella pagina Report: lo rivedi, lo approvi e scarichi il PDF.'}</div>
         <ReportLayout settings={f.report_settings} onChange={(v) => set('report_settings', v)} />
         <ReportBrand client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast} settings={f.report_settings} clientName={f.name} />
         <ReportManager client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast}

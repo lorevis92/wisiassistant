@@ -1,6 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import { admin, json, err, CORS, requireClientAccess, requireServiceRole } from '../_shared/common.ts'
-import { reportRecipients, sendReport } from '../_shared/report.ts'
+import { reportEmailEnabled, reportRecipients, sendReport } from '../_shared/report.ts'
 import { buildReportContent, periodVolume } from '../_shared/report-data.ts'
 import { duePeriod } from '../_shared/periods.ts'
 
@@ -36,9 +36,10 @@ Deno.serve(async (req) => {
       if (exists?.length) return
       try {
         const report = await buildReport(sb, c, period.start, period.end, period.kind)
-        if (c.report_auto_send && reportRecipients(report, c).length) await sendReport(sb, report, c)
+        // automatic sending only with the email switch on (REPORT_EMAIL_ENABLED); otherwise the draft just waits in Report
+        if (reportEmailEnabled() && c.report_auto_send && reportRecipients(report, c).length) await sendReport(sb, report, c)
         await sb.from('wa_clients').update({ last_report_at: new Date().toISOString() }).eq('id', c.id)
-        results.push({ client: c.slug, report: report.id, sent: !!c.report_auto_send })
+        results.push({ client: c.slug, report: report.id, sent: reportEmailEnabled() && !!c.report_auto_send })
       } catch (e) { results.push({ client: c.slug, error: (e as Error).message }) }
     }
     // three clients at a time: two model calls each, many clients can be due on the same day

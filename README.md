@@ -217,7 +217,17 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   - piè di pagina con "Pagina X di N".
 - **Marchio del cliente**: in *Impostazioni → Report periodici* si caricano il logo (PNG o JPG) e il colore principale
   (`wa_clients.report_brand`). Un colore molto chiaro viene usato solo per barre e filetti, mai per il testo.
-- **Approvazione e invio dei report** (migrazione 0031, funzione `send-report`):
+- **Report senza invio (per ora)**: l'invio via email è dietro un interruttore interno spento. Nel pannello si vedono
+  solo Bozza e Approvato, con "Salva bozza" / "Salva modifiche", "Approva" e "Scarica PDF" (su una bozza il file
+  finisce in `_BOZZA.pdf`). I testi restano modificabili anche dopo l'approvazione: il report mostra "Modificato dopo
+  l'approvazione" (`wa_reports.edited_at`, migrazione 0032) e "Approva di nuovo" lo conferma. Il PDF usa sempre l'ultima
+  versione salvata (dalla finestra del report, anche quella non ancora salvata). Nascosti: destinatari, "Invio"
+  (automatico / dopo approvazione), invio, programmazione, stati Programmato e Inviato. La generazione periodica delle
+  bozze resta; non parte nessun invio. "Pubblica nel portale cliente" resta com'è.
+  - **Riattivare l'invio**: su Vercel `VITE_REPORT_EMAIL=true` (poi nuovo deploy) e su Supabase il segreto
+    `REPORT_EMAIL_ENABLED=true` (`supabase secrets set REPORT_EMAIL_ENABLED=true`). Con il segreto spento `send-report`
+    rifiuta gli invii, `generate-report` non invia in automatico e il job `wa_report_sends` non invia niente.
+- **Approvazione e invio dei report** (migrazione 0031, funzione `send-report`): (con l'interruttore acceso)
   - stati: Bozza → Approvato (definitivo, non inviato) → Programmato (data e ora nel fuso del cliente) → Inviato;
     "Riporta in bozza" lo rende di nuovo modificabile (e annulla la programmazione); "Invia ora" resta sempre disponibile;
     un report già inviato si rimanda solo dopo una conferma (`resend: true`);

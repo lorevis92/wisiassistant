@@ -5,6 +5,13 @@ import { brandV2, keyFigures, loadOrg, pdfFileName, periodLabel, reportBrand } f
 import { renderReport } from './report-render.ts'
 
 /**
+ * Internal switch for sending reports by email (secret REPORT_EMAIL_ENABLED = "true" on Supabase; off by default):
+ * while off, reports are only downloaded as PDF; nothing is sent, neither by hand nor automatically nor when scheduled.
+ * The panel has its own switch (VITE_REPORT_EMAIL on Vercel).
+ */
+export const reportEmailEnabled = () => ['true', '1', 'on'].includes(String(Deno.env.get('REPORT_EMAIL_ENABLED') || '').toLowerCase())
+
+/**
  * Who receives a report: the ones chosen for this report (recipients_custom, migration 0031), otherwise the client's
  * current recipients (Impostazioni → Report). Before 0031 the list copied when the report was created was used, so a
  * report made while the client had none stayed without recipients.
