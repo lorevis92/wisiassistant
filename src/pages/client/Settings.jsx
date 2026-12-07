@@ -63,8 +63,8 @@ export default function Settings({ client, reload }) {
   })
   // the saved values, to show which sections have unsaved changes
   const [base, setBase] = useState(f)
-  // open sections: the first, or the one a link points to (…/settings#installazione); on a phone one at a time
-  const [open, setOpen] = useState(() => new Set([SECTION_TITLE[window.location.hash.slice(1)] ? window.location.hash.slice(1) : 'installazione']))
+  // open sections: none, or only the one a link points to (…/settings#installazione, #report); on a phone one at a time
+  const [open, setOpen] = useState(() => new Set(SECTION_TITLE[window.location.hash.slice(1)] ? [window.location.hash.slice(1)] : []))
   const [seen, setSeen] = useState(() => new Set(open))
   useEffect(() => {
     const id = window.location.hash.slice(1)

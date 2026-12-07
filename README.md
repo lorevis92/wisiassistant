@@ -126,7 +126,7 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   autorizzati, limite messaggi), Generale, Intelligenza artificiale (con le istruzioni), Aspetto del widget (anteprima dal
   vivo), Canali e voce (canali, vocali, privacy), Crawling, Report periodici (con loghi e gestore del servizio).
   - Da chiusa ogni sezione mostra una riga di riepilogo; se ne aprono più insieme, sul telefono una alla volta.
-  - All'apertura è aperta la prima, o quella del link (`…/settings#installazione`, `#generale`,
+  - All'apertura sono tutte chiuse, tranne quella del link (`…/settings#installazione`, `#generale`,
     `#intelligenza-artificiale`, `#aspetto`, `#canali`, `#crawling`, `#report`).
   - "Salva tutto" resta in alto (sul telefono in una barra in basso) e salva tutte le sezioni; un pallino segna le sezioni
     con modifiche non salvate. Chiudendo o ricaricando la scheda, o andando in un'altra pagina dell'app, si chiede
