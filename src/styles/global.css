@@ -839,3 +839,26 @@ html.portal-plain body { background: var(--bg); }
   details > summary.small { padding-block: 10px; margin-block: -10px; }
   .mobilenav a { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
 }
+
+/* Impostazioni → Report: gestore del servizio per cliente, "Applica ad altri clienti" */
+.report-manager { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.report-manager .logo-box { width: 120px; height: 44px; border: 1px solid var(--border); border-radius: 8px; display: flex; align-items: center; justify-content: center; background: #fff; }
+.report-manager .logo-box img { max-width: 108px; max-height: 36px; }
+.report-manager-org { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.report-manager-org .btn { align-self: flex-start; }
+.apply-fieldset { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
+.apply-fieldset legend { padding: 0; margin-bottom: 6px; }
+.apply-all { gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.apply-list { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; }
+.apply-list li { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.apply-list label { flex-wrap: wrap; align-items: baseline; }
+.apply-name { font-weight: 600; overflow-wrap: anywhere; }
+.apply-review { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow-y: auto; }
+.apply-review li { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.apply-review dl { margin: 6px 0 0; display: grid; gap: 4px; }
+.apply-review dl > div { display: grid; grid-template-columns: 130px 1fr; gap: 8px; font-size: var(--fs-sm); }
+.apply-review dt { color: var(--textSecondary); }
+.apply-review dd { margin: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.apply-old { color: var(--textSecondary); text-decoration: line-through; }
+.apply-logo { height: 24px; max-width: 90px; object-fit: contain; background: #fff; border: 1px solid var(--border); border-radius: 4px; padding: 2px; }
+@media (max-width: 560px) { .apply-review dl > div { grid-template-columns: 1fr; gap: 2px; } }

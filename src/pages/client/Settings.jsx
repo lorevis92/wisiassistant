@@ -5,7 +5,8 @@ import { instructionConflicts } from '../../lib/instructions'
 import Appearance from './Appearance'
 import { resolveAvatar } from '../../../widget/avatars.js'
 import { DEFAULT_DISCLAIMER } from '../../../widget/chat-ui.js'
-import { StatusBadge, Toast, useToast } from '../../components/ui'
+import { StatusBadge, Toast, useToast, Modal } from '../../components/ui'
+import { useAuth } from '../../lib/auth'
 import { MODELS, modelKey, supportsTemperature, CHANNELS, LANGS, SPEEDS, modelSpeed, DEFAULT_MODEL, modelLabel } from '../../lib/models'
 import { useFeatures } from '../../lib/features'
 import { standaloneUrl, widgetSnippet } from '../../lib/brand'
@@ -62,6 +63,20 @@ export default function Settings({ client, reload }) {
   const [toast, setToast] = useToast()
   const [busy, setBusy] = useState(false)
   const set = (k, v) => setF({ ...f, [k]: v })
+  const { isOrgAdmin } = useAuth()
+  // the organisation's manager defaults for new clients (wa_organizations.report_brand): null = not loaded / none
+  const [orgDefault, setOrgDefault] = useState(null)
+  const [asDefault, setAsDefault] = useState(false)
+  useEffect(() => {
+    if (!client.org_id || client.report_brand === undefined) return
+    supabase.from('wa_organizations').select('report_brand').eq('id', client.org_id).maybeSingle().then(({ data, error }) => {
+      if (error) return
+      const d = data?.report_brand || {}
+      setOrgDefault(d)
+      // before migration 0030 a client has no manager of its own and its reports use the organisation's: show those
+      setF((prev) => (prev.report_brand && !prev.report_brand.managerOwn ? { ...prev, report_brand: { ...prev.report_brand, manager: { ...prev.report_brand.manager, ...d } } } : prev))
+    })
+  }, [client.org_id])
   const setW = (k, v) => setF({ ...f, widget: { ...f.widget, [k]: v } })
   const patchW = (patch) => setF((prev) => ({ ...prev, widget: { ...prev.widget, ...patch } }))
 
@@ -79,6 +94,8 @@ export default function Settings({ client, reload }) {
         logos: (f.report_brand.logos || []).filter((l) => l.url).slice(0, 4),
         ...(f.report_brand.cover_url ? { cover_url: f.report_brand.cover_url } : {}),
         use_org_manager: f.report_brand.use_org_manager !== false,
+        // the client's own service manager (migration 0030); written once it has one or something is filled in
+        ...(f.report_brand.managerOwn || Object.keys(cleanManager(f.report_brand.manager)).length ? { manager: cleanManager(f.report_brand.manager) } : {}),
       } } : {}),
       confidence_threshold: Number(f.confidence_threshold), temperature: Number(f.temperature), rate_limit_per_hour: Number(f.rate_limit_per_hour),
       ...(f.crawl_rps !== undefined ? { crawl_rps: Math.min(10, Math.max(0.1, Number(f.crawl_rps) || 1)) } : {}),
@@ -94,8 +111,16 @@ export default function Settings({ client, reload }) {
       },
     }
     const { error } = await supabase.from('wa_clients').update(payload).eq('id', client.id)
+    if (error) { setBusy(false); return setToast(error.message) }
+    if (asDefault && f.report_brand && client.org_id) {
+      const d = cleanManager(f.report_brand.manager)
+      const { error: e2 } = await supabase.from('wa_organizations').update({ report_brand: d }).eq('id', client.org_id)
+      setBusy(false)
+      if (e2) return setToast(`Impostazioni salvate, ma non i dati predefiniti per i nuovi clienti: ${e2.message}`)
+      setOrgDefault(d); setAsDefault(false)
+      setToast('Impostazioni salvate; i nuovi clienti partiranno con questo gestore del servizio'); return reload()
+    }
     setBusy(false)
-    if (error) return setToast(error.message)
     setToast('Impostazioni salvate'); reload()
   }
 
@@ -310,6 +335,8 @@ export default function Settings({ client, reload }) {
             <div className="hint" style={{ marginTop: -4, marginBottom: 10 }}>A fine periodo il report viene creato in bozza nella pagina Report; con “Invio automatico” parte subito ai destinatari.</div>
             <ReportLayout settings={f.report_settings} onChange={(v) => set('report_settings', v)} />
             <ReportBrand client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast} />
+            <ReportManager client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast}
+              orgDefault={orgDefault} canSetDefault={isOrgAdmin && !!client.org_id} asDefault={asDefault} setAsDefault={setAsDefault} />
           </div>
         </div>
       </div>
@@ -335,7 +362,16 @@ function sectionsForm(saved) {
 function brandForm(rb) {
   const b = rb || {}
   const logos = Array.isArray(b.logos) ? b.logos : b.logo_url ? [{ url: b.logo_url, role: 'client', cover: true, footer: true }] : []
-  return { color: b.color || '', cover_url: b.cover_url || '', logos, use_org_manager: b.use_org_manager !== false }
+  const m = b.manager && typeof b.manager === 'object' ? b.manager : null
+  return {
+    color: b.color || '', cover_url: b.cover_url || '', logos, use_org_manager: b.use_org_manager !== false,
+    manager: { name: '', website: '', email: '', logo_url: '', ...(m || {}) }, managerOwn: !!m,
+  }
+}
+const MANAGER_FIELDS = [['name', 'Nome'], ['website', 'Sito'], ['email', 'Email di contatto'], ['logo_url', 'Logo']]
+/** Only the filled-in manager fields, trimmed. */
+function cleanManager(m) {
+  return Object.fromEntries(MANAGER_FIELDS.map(([k]) => [k, String(m?.[k] || '').trim()]).filter(([, v]) => v))
 }
 
 /** Format and sections of the report (wa_clients.report_settings, migration 0021). */
@@ -377,9 +413,8 @@ function ReportLayout({ settings, onChange }) {
 
 /**
  * Look of the report PDF and email (wa_clients.report_brand, migrations 0020 / 0021): the client's logos with their
- * role and position (cover, footer of every page), main colour, optional cover image; the service manager's logo comes
- * from the organisation (Team → Gestore del servizio) unless turned off here. PNG or JPG (what a PDF can embed),
- * stored in the public avatars bucket.
+ * role and position (cover, footer of every page), main colour, optional cover image. The service manager is in
+ * ReportManager below. PNG or JPG (what a PDF can embed), stored in the public avatars bucket.
  */
 function ReportBrand({ client, brand, onChange, setToast }) {
   const [uploading, setUploading] = useState(null)
@@ -439,12 +474,206 @@ function ReportBrand({ client, brand, onChange, setToast }) {
         </label>
         {color && <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, color: '' })}>Colore Sardesk</button>}
       </div>
-      <label className="row small" style={{ gap: 6, marginTop: 8 }}>
-        <input type="checkbox" className="checkbox" checked={brand.use_org_manager !== false} onChange={(e) => onChange({ ...brand, use_org_manager: e.target.checked })} />
-        Usa il logo e il nome del gestore del servizio impostati per l’organizzazione (Team → Gestore del servizio), se qui non c’è un logo “Gestore”
-      </label>
       <div className="hint">Loghi e immagine: PNG o JPG fino a 2 MB, anche con sfondo trasparente; i loghi orizzontali rendono meglio. Senza loghi e colore il report usa il marchio Sardesk. Un colore molto chiaro viene usato solo per barre e filetti, mai per il testo.</div>
     </div>
+  )
+}
+
+/**
+ * Who manages the service, in this client's reports (wa_clients.report_brand.manager, migration 0030): name, website,
+ * contact email, logo, on the cover and in the footer of the PDF. Can be left out of this client's reports, copied to
+ * other clients of the organisation (ApplyManager) and kept as the defaults for new clients (wa_organizations.report_brand).
+ */
+function ReportManager({ client, brand, onChange, setToast, orgDefault, canSetDefault, asDefault, setAsDefault }) {
+  const [busy, setBusy] = useState(false)
+  const [applying, setApplying] = useState(false)
+  if (!brand) return null
+  const m = brand.manager
+  const show = brand.use_org_manager !== false
+  const setM = (patch) => onChange({ ...brand, manager: { ...m, ...patch } })
+  const upload = async (e) => {
+    const file = e.target.files?.[0]; e.target.value = ''
+    if (!file) return
+    if (!['image/png', 'image/jpeg'].includes(file.type)) return setToast('Serve un logo PNG o JPG (anche con sfondo trasparente)')
+    if (file.size > 2 * 1024 * 1024) return setToast('Logo troppo grande (max 2 MB)')
+    setBusy(true)
+    const path = `${client.id}/report-manager-${Date.now()}.${file.type === 'image/png' ? 'png' : 'jpg'}`
+    const { error } = await supabase.storage.from('wa-avatars').upload(path, file, { contentType: file.type, cacheControl: '31536000', upsert: false })
+    setBusy(false)
+    if (error) return setToast(`Caricamento non riuscito: ${error.message}`)
+    setM({ logo_url: supabase.storage.from('wa-avatars').getPublicUrl(path).data.publicUrl })
+    setToast('Logo caricato: ricorda di salvare')
+  }
+  const mine = cleanManager(m)
+  const def = orgDefault ? cleanManager(orgDefault) : null
+  const same = def && JSON.stringify(def) === JSON.stringify(mine)
+  return (
+    <div className="field report-manager">
+      <span className="label">Gestore del servizio nei report</span>
+      <div className="hint" style={{ marginTop: 0, marginBottom: 10 }}>Chi gestisce l’assistente per questo cliente: nome e logo vanno nella copertina e nel piè di pagina del PDF, sito ed email in fondo al report.</div>
+      <label className="row small" style={{ gap: 6, marginBottom: 10 }}>
+        <input type="checkbox" className="checkbox" checked={show} onChange={(e) => onChange({ ...brand, use_org_manager: e.target.checked })} />
+        Mostra nome e logo del gestore nei report di questo cliente
+      </label>
+      <fieldset disabled={!show} style={{ border: 0, padding: 0, margin: 0, opacity: show ? 1 : 0.55 }}>
+        <div className="grid2">
+          <div className="field"><label className="label" htmlFor="mb-name">Nome</label><input id="mb-name" className="input" value={m.name} onChange={(e) => setM({ name: e.target.value })} /></div>
+          <div className="field"><label className="label" htmlFor="mb-web">Sito</label><input id="mb-web" className="input" placeholder="https://…" value={m.website} onChange={(e) => setM({ website: e.target.value })} /></div>
+          <div className="field"><label className="label" htmlFor="mb-email">Email di contatto</label><input id="mb-email" className="input" type="email" value={m.email} onChange={(e) => setM({ email: e.target.value })} /></div>
+          <div className="field">
+            <span className="label">Logo</span>
+            <div className="row wrap" style={{ gap: 10, alignItems: 'center' }}>
+              {m.logo_url && <div className="logo-box"><img src={m.logo_url} alt="Logo del gestore" /></div>}
+              <label className="btn sm" style={{ cursor: 'pointer' }}>{busy ? 'Caricamento…' : m.logo_url ? 'Cambia logo' : 'Carica logo'}<input type="file" accept="image/png,image/jpeg" hidden onChange={upload} disabled={busy || !show} /></label>
+              {m.logo_url && <button type="button" className="btn sm ghost" onClick={() => setM({ logo_url: '' })}>Togli</button>}
+            </div>
+          </div>
+        </div>
+        {brand.logos?.some((l) => l.role === 'manager') && <div className="hint">Nei loghi qui sopra c’è già un logo “Gestore del servizio”: nel report si usa quello.</div>}
+      </fieldset>
+      {client.org_id && (
+        <div className="report-manager-org">
+          <button type="button" className="btn sm" onClick={() => setApplying(true)}>Applica ad altri clienti…</button>
+          {canSetDefault && (
+            <label className="row small" style={{ gap: 6, alignItems: 'flex-start' }}>
+              <input type="checkbox" className="checkbox" checked={asDefault} onChange={(e) => setAsDefault(e.target.checked)} style={{ marginTop: 2 }} />
+              <span>Usa questi dati per i nuovi clienti dell’organizzazione <span className="secondary">
+                ({def === null ? 'si applica con Salva tutto' : same ? 'già così' : Object.keys(def).length ? `ora partono con ${def.name || 'un altro gestore'}` : 'ora partono senza gestore'}; vale con Salva tutto)
+              </span></span>
+            </label>
+          )}
+        </div>
+      )}
+      {applying && <ApplyManager client={client} manager={m} saved={brandForm(client.report_brand).manager} onClose={() => setApplying(false)} setToast={setToast} />}
+    </div>
+  )
+}
+
+/**
+ * "Applica ad altri clienti": copies this client's manager (all of it or only some fields, such as the logo) to the
+ * organisation's clients the user picks; a summary of what changes comes before the confirmation. Each client keeps
+ * the rest of its report look. Clients the user cannot change are reported, not hidden.
+ */
+function ApplyManager({ client, manager, saved, onClose, setToast }) {
+  const [others, setOthers] = useState(null)
+  const [fields, setFields] = useState(() => Object.fromEntries(MANAGER_FIELDS.map(([k]) => [k, true])))
+  const [picked, setPicked] = useState({})
+  const [step, setStep] = useState('pick')
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState([])
+  const src = cleanManager(manager)
+  useEffect(() => {
+    let live = true
+    Promise.all([
+      supabase.from('wa_clients').select('id,name,report_brand').eq('org_id', client.org_id).neq('id', client.id).order('name'),
+      supabase.from('wa_organizations').select('report_brand').eq('id', client.org_id).maybeSingle(),
+    ]).then(([{ data, error }, { data: o }]) => {
+      if (!live) return
+      if (error) { setToast(`Non riesco a leggere i clienti: ${error.message}`); return onClose() }
+      // a client without a manager of its own (before 0030) shows the organisation's, as its reports do
+      setOthers((data || []).map((c) => ({ ...c, cur: cleanManager(c.report_brand?.manager || o?.report_brand || {}) })))
+    })
+    return () => { live = false }
+  }, [client.id])
+  const keys = MANAGER_FIELDS.map(([k]) => k).filter((k) => fields[k])
+  const changesOf = (c) => keys.filter((k) => (c.cur[k] || '') !== (src[k] || ''))
+  const rows = (others || []).map((c) => ({ ...c, changes: changesOf(c) }))
+  const can = rows.filter((c) => c.changes.length)
+  const chosen = can.filter((c) => picked[c.id])
+  const allOn = can.length > 0 && chosen.length === can.length
+  const unsaved = JSON.stringify(cleanManager(saved)) !== JSON.stringify(src)
+  const label = (k) => MANAGER_FIELDS.find(([x]) => x === k)[1]
+  const val = (k, v) => (k === 'logo_url' ? (v ? <img src={v} alt="" className="apply-logo" /> : <i>nessuno</i>) : v || <i>vuoto</i>)
+
+  const apply = async () => {
+    setBusy(true)
+    const bad = []
+    await Promise.all(chosen.map(async (c) => {
+      const rb = c.report_brand || {}
+      const next = { ...c.cur }
+      for (const k of keys) { if (src[k]) next[k] = src[k]; else delete next[k] }
+      const { data, error } = await supabase.from('wa_clients').update({ report_brand: { ...rb, manager: next } }).eq('id', c.id).select('id')
+      if (error || !data?.length) bad.push(c.name)
+    }))
+    setBusy(false)
+    if (bad.length) { setFailed(bad); setStep('done'); return }
+    setToast(`Gestore del servizio applicato a ${chosen.length} ${chosen.length === 1 ? 'cliente' : 'clienti'}`); onClose()
+  }
+
+  return (
+    <Modal open title="Applica ad altri clienti" onClose={busy ? undefined : onClose} width={620}>
+      {others === null ? <p className="small secondary">Carico i clienti…</p> : step === 'done' ? (
+        <>
+          <div className="callout warn" role="alert">
+            <div className="small">{chosen.length - failed.length > 0 ? `Applicato a ${chosen.length - failed.length} clienti. ` : ''}Non applicato a: {failed.join(', ')}. Probabilmente non hai i permessi per modificarli: chiedi a un amministratore dell’organizzazione.</div>
+          </div>
+          <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}><button className="btn primary" onClick={onClose}>Chiudi</button></div>
+        </>
+      ) : step === 'pick' ? (
+        <>
+          {unsaved && <div className="callout" role="note" style={{ marginBottom: 12 }}><div className="small">Copio i dati come li vedi ora. Per questo cliente valgono solo dopo <b>Salva tutto</b>.</div></div>}
+          <fieldset className="apply-fieldset">
+            <legend className="label">Cosa copiare</legend>
+            <div className="row wrap" style={{ gap: 14 }}>
+              {MANAGER_FIELDS.map(([k, l]) => (
+                <label key={k} className="row small" style={{ gap: 6 }}>
+                  <input type="checkbox" className="checkbox" checked={fields[k]} onChange={(e) => setFields({ ...fields, [k]: e.target.checked })} />
+                  {l}{!src[k] && <span className="secondary"> (vuoto: lo toglie)</span>}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset className="apply-fieldset">
+            <legend className="label">A quali clienti</legend>
+            {rows.length === 0 ? <p className="small secondary">Non ci sono altri clienti nell’organizzazione.</p> : (
+              <>
+                <label className="row small apply-all">
+                  <input type="checkbox" className="checkbox" checked={allOn} disabled={!can.length}
+                    onChange={(e) => setPicked(e.target.checked ? Object.fromEntries(can.map((c) => [c.id, true])) : {})} />
+                  <b>Tutti quelli da aggiornare ({can.length})</b>
+                </label>
+                <ul className="apply-list">
+                  {rows.map((c) => (
+                    <li key={c.id}>
+                      <label className="row small" style={{ gap: 8, opacity: c.changes.length ? 1 : 0.6 }}>
+                        <input type="checkbox" className="checkbox" disabled={!c.changes.length} checked={!!picked[c.id] && c.changes.length > 0}
+                          onChange={(e) => setPicked({ ...picked, [c.id]: e.target.checked })} />
+                        <span className="apply-name">{c.name}</span>
+                        <span className="secondary">{c.changes.length ? `cambia: ${c.changes.map(label).join(', ').toLowerCase()}` : 'già uguale'}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </fieldset>
+          <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+            <button className="btn ghost" onClick={onClose}>Annulla</button>
+            <button className="btn primary" disabled={!chosen.length || !keys.length} onClick={() => setStep('review')}>Rivedi le modifiche ({chosen.length})</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="small" style={{ marginTop: 0 }}>Ecco cosa cambia. Il resto dell’aspetto dei report di ogni cliente resta com’è.</p>
+          <ul className="apply-review">
+            {chosen.map((c) => (
+              <li key={c.id}>
+                <div className="apply-name"><b>{c.name}</b></div>
+                <dl>
+                  {c.changes.map((k) => (
+                    <div key={k}><dt>{label(k)}</dt><dd><span className="apply-old">{val(k, c.cur[k])}</span> <span aria-hidden="true">→</span><span className="sr-only">diventa</span> {val(k, src[k])}</dd></div>
+                  ))}
+                </dl>
+              </li>
+            ))}
+          </ul>
+          <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+            <button className="btn ghost" disabled={busy} onClick={() => setStep('pick')}>Indietro</button>
+            <button className="btn primary" disabled={busy} onClick={apply}>{busy ? 'Applico…' : `Applica a ${chosen.length} ${chosen.length === 1 ? 'cliente' : 'clienti'}`}</button>
+          </div>
+        </>
+      )}
+    </Modal>
   )
 }
 

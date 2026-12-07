@@ -121,9 +121,17 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   Sezioni attivabili e riordinabili per cliente (`wa_clients.report_settings`). I report precedenti si aprono come
   prima.
 - **Loghi**: per cliente più loghi (cliente, gestore, altro), ognuno in copertina e/o nel piè di pagina, più colore e
-  immagine di copertina (`wa_clients.report_brand`). Per organizzazione, in *Team → Gestore del servizio nei report*,
-  nome, logo, sito ed email di chi gestisce il servizio (`wa_organizations.report_brand`), usati di default per tutti
-  i clienti. Il logo del gestore va in `wa-avatars/org/<org_id>/`, scrivibile solo dagli admin dell'organizzazione.
+  immagine di copertina (`wa_clients.report_brand`).
+- **Gestore del servizio** (migrazione 0030), per cliente in *Impostazioni → Report periodici*:
+  - nome, sito, email di contatto e logo di chi gestisce il servizio (`wa_clients.report_brand.manager`), usati nel PDF
+    e nei report di quel cliente; la casella "Mostra nome e logo del gestore" li toglie dai report del cliente
+    (`report_brand.use_org_manager`, nome storico). Un logo "Gestore del servizio" nell'elenco dei loghi ha la precedenza;
+  - "Applica ad altri clienti…": copia tutti i campi o solo alcuni (per esempio il logo) ai clienti dell'organizzazione
+    scelti con le caselle; quelli già uguali non sono selezionabili; un riepilogo "prima → dopo" precede la conferma;
+  - "Usa questi dati per i nuovi clienti dell'organizzazione" (solo admin): li salva in `wa_organizations.report_brand`;
+    un trigger li copia in ogni nuovo cliente dell'organizzazione;
+  - la migrazione copia i dati già impostati per l'organizzazione nei clienti che non ne hanno di propri; prima della
+    migrazione i report continuano a usare quelli dell'organizzazione. Il blocco non è più nella pagina Team.
 - **Testi per il cliente** (`_shared/report-text.ts`):
   - **Argomenti ammessi**: parlano solo del servizio, del sito e dei contenuti del cliente. Mai del report, delle sue
     sezioni, della piattaforma o di cosa dovrebbe fare il fornitore.

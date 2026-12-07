@@ -459,12 +459,13 @@ export const pdfFileName = (report: any, client: any) =>
 /**
  * Logos and look of a sectioned report: the client's logos (wa_clients.report_brand.logos, each with role and where it
  * goes: cover / footer; the older single logo_url counts as the client's logo), the cover image, the main colour, and
- * the service manager from the organisation (wa_organizations.report_brand) unless the client has its own manager logo
- * or turned it off (use_org_manager = false).
+ * the service manager: the client's own (report_brand.manager, migration 0030), or the organisation's defaults
+ * (wa_organizations.report_brand) before 0030; left out when the client turned it off (use_org_manager = false, which
+ * now means "show the manager"). A logo with role "manager" in the client's list wins over the manager's logo.
  */
 export async function brandV2(client: any, org: any) {
   const rb = client?.report_brand || {}
-  const ob = org?.report_brand || {}
+  const ob = rb.manager && typeof rb.manager === 'object' ? rb.manager : (org?.report_brand || {})
   const list: { url: string; role: string; cover: boolean; footer: boolean }[] = (Array.isArray(rb.logos) ? rb.logos : [])
     .filter((l: any) => l && typeof l.url === 'string' && l.url)
     .map((l: any) => ({ url: l.url, role: l.role || 'client', cover: l.cover !== false, footer: l.footer !== false }))

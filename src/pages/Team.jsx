@@ -214,7 +214,6 @@ export default function Team() {
             </div>
           </div>
         )}
-        {isOrgAdmin && <ManagerBrandCard org={org} setToast={setToast} onSaved={refresh} />}
       </div>
 
       <MembershipCard org={org} isOwner={isOwner} members={members} nextOwner={nextOwner} setNextOwner={setNextOwner} setConfirm={setConfirm} />
@@ -488,64 +487,5 @@ function LinkModal({ link, onClose, setToast }) {
         <button className="btn primary" onClick={copy}>Copia link</button>
       </div>
     </Modal>
-  )
-}
-
-/**
- * Who manages the service, for the clients' reports (wa_organizations.report_brand, migration 0021): name, logo,
- * website, email. Used by default on the cover and in the footer of every client's report (each client can turn it off).
- * The logo goes to the public avatars bucket under org/<org_id>/ (writable by the organisation's admins only).
- */
-function ManagerBrandCard({ org, setToast, onSaved }) {
-  const [b, setB] = useState(null)
-  const [missing, setMissing] = useState(false)
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    supabase.from('wa_organizations').select('report_brand').eq('id', org.id).maybeSingle().then(({ data, error }) => {
-      if (error) { setMissing(true); return }
-      setB({ name: '', logo_url: '', website: '', email: '', ...(data?.report_brand || {}) })
-    })
-  }, [org.id])
-  if (missing) return null
-  if (!b) return null
-  const upload = async (e) => {
-    const file = e.target.files?.[0]; e.target.value = ''
-    if (!file) return
-    if (!['image/png', 'image/jpeg'].includes(file.type)) return setToast('Serve un logo PNG o JPG (anche con sfondo trasparente)')
-    if (file.size > 2 * 1024 * 1024) return setToast('Logo troppo grande (max 2 MB)')
-    setBusy(true)
-    const path = `org/${org.id}/manager-logo-${Date.now()}.${file.type === 'image/png' ? 'png' : 'jpg'}`
-    const { error } = await supabase.storage.from('wa-avatars').upload(path, file, { contentType: file.type, cacheControl: '31536000', upsert: false })
-    setBusy(false)
-    if (error) return setToast(`Caricamento non riuscito: ${error.message}`)
-    setB({ ...b, logo_url: supabase.storage.from('wa-avatars').getPublicUrl(path).data.publicUrl })
-  }
-  const save = async () => {
-    setBusy(true)
-    const clean = Object.fromEntries(Object.entries(b).map(([k, v]) => [k, String(v || '').trim()]).filter(([, v]) => v))
-    const { error } = await supabase.from('wa_organizations').update({ report_brand: clean }).eq('id', org.id)
-    setBusy(false)
-    if (error) return setToast(errMsg(error))
-    setToast('Gestore del servizio salvato'); onSaved?.()
-  }
-  return (
-    <div className="card">
-      <div className="card-title">Gestore del servizio nei report</div>
-      <div className="hint" style={{ marginTop: 0, marginBottom: 10 }}>Chi gestisce l’assistente per i clienti: nome e logo compaiono nella copertina e nel piè di pagina dei report PDF di tutti i clienti dell’organizzazione (ogni cliente può toglierli in Impostazioni → Report).</div>
-      <div className="grid2">
-        <div className="field"><label className="label" htmlFor="mb-name">Nome</label><input id="mb-name" className="input" placeholder={org.name} value={b.name} onChange={(e) => setB({ ...b, name: e.target.value })} /></div>
-        <div className="field"><label className="label" htmlFor="mb-web">Sito</label><input id="mb-web" className="input" placeholder="https://…" value={b.website} onChange={(e) => setB({ ...b, website: e.target.value })} /></div>
-        <div className="field"><label className="label" htmlFor="mb-email">Email di contatto</label><input id="mb-email" className="input" type="email" value={b.email} onChange={(e) => setB({ ...b, email: e.target.value })} /></div>
-        <div className="field">
-          <span className="label">Logo</span>
-          <div className="row wrap" style={{ gap: 10, alignItems: 'center' }}>
-            {b.logo_url && <div style={{ width: 120, height: 44, border: '1px solid var(--border)', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fff' }}><img src={b.logo_url} alt="Logo del gestore" style={{ maxWidth: 108, maxHeight: 36 }} /></div>}
-            <label className="btn sm" style={{ cursor: 'pointer' }}>{busy ? 'Caricamento…' : b.logo_url ? 'Cambia logo' : 'Carica logo'}<input type="file" accept="image/png,image/jpeg" hidden onChange={upload} disabled={busy} /></label>
-            {b.logo_url && <button type="button" className="btn sm ghost" onClick={() => setB({ ...b, logo_url: '' })}>Togli</button>}
-          </div>
-        </div>
-      </div>
-      <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn primary" disabled={busy} onClick={save}>Salva</button></div>
-    </div>
   )
 }
