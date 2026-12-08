@@ -2,14 +2,16 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { Link } from 'react-router-dom'
 import { Logo, Mark } from '../components/Brand'
 import { supabase } from '../lib/supabase'
+import { PLANS as PLAN_DATA, planLines, planOption, COMPETITOR_UNBRAND_USD } from '../lib/plans'
 import '../styles/landing.css'
 
 /**
  * Public landing page at "/" for visitors who are not signed in (signed-in users go straight to the app, see App.jsx).
  * Copy fixed by the owner; the photos are in public/landing (WebP, three widths each).
  * Sign-up buttons: while wa_settings.public_signup is off they open the waiting-list form (wa_waitlist_join, migration
- * 0035) with the plan they name already chosen; when it is on they lead to /signup as before. "Avvisami quando è
- * pronto" (Business, not available yet) always opens the form. Plans and payments are not wired yet.
+ * 0035) with the plan they name already chosen; when it is on they lead to /signup as before. "Scegli Business" always
+ * opens the form: Business can be chosen now, through the waiting list. Plan numbers come from src/lib/plans.js;
+ * plans and payments are not wired yet.
  */
 
 const CONTACT = String(import.meta.env.VITE_CONTACT_EMAIL || 'ciao@sardesk.app')
@@ -35,14 +37,7 @@ function Cta({ intent, always = false, className, children }) {
   return <Link to="/signup" className={className} onClick={(e) => { if (open(intent, always)) e.preventDefault() }}>{children}</Link>
 }
 
-const PLAN_OPTS = [
-  ['', 'Non ho ancora deciso'],
-  ['free', 'Free · €0'],
-  ['business', 'Business · €10 (in arrivo)'],
-  ['agency-starter', 'Agency Starter · €15'],
-  ['agency-pro', 'Agency Pro · €39'],
-  ['agency-scale', 'Agency Scale · €99'],
-]
+const PLAN_OPTS = [['', 'Non ho ancora deciso'], ...PLAN_DATA.map((p) => [p.id, planOption(p)])]
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
 function Waitlist({ intent, onClose }) {
@@ -228,7 +223,7 @@ function Hero() {
         </div>
         <ul className="lp-trust">
           <li>Nessuna carta di credito</li>
-          <li>Nessun watermark, mai</li>
+          <li>Nessun “Powered by”, nemmeno gratis</li>
           <li>Da €0 al mese</li>
         </ul>
       </div>
@@ -389,6 +384,7 @@ function Agencies() {
         <p className="lp-when" aria-hidden="true"><span className="lp-when-dot" /><span className="tnum">21:40</span></p>
         <h2 id="lp-ag-t" className="lp-h2">Togliere un logo non dovrebbe costare $99&nbsp;al&nbsp;mese.</h2>
         <p className="lp-lead">Gli altri ti fanno pagare ogni assistente, ogni membro del team e perfino il diritto di non mostrare il loro marchio. Da noi è tutto incluso. Sempre.</p>
+        <p className="lp-nobrand"><b>Nessun “Powered by”, nemmeno sul piano gratuito.</b> Altrove, togliere il marchio costa tra ${COMPETITOR_UNBRAND_USD[0]} e ${COMPETITOR_UNBRAND_USD[1]} al mese.</p>
         <figure className="lp-compare">
           <figcaption>Un’agenzia con 10 clienti, senza marchio, al mese</figcaption>
           <ul>
@@ -407,13 +403,9 @@ function Agencies() {
   )
 }
 
-const PLANS = [
-  { id: 'free', kind: 'business', name: 'Free', price: '0', items: ['3 assistenti', '300 conversazioni al mese', '100 pagine per assistente', 'Sito, WhatsApp e Telegram'], cta: 'Inizia gratis' },
-  { id: 'business', kind: 'business', name: 'Business', price: '10', soon: true, items: ['Prenotazioni su Google Calendar', '1 assistente', '600 conversazioni al mese', '200 pagine', 'Avviso a ogni prenotazione'], cta: 'Avvisami quando è pronto', notify: true },
-  { id: 'agency-starter', kind: 'agency', name: 'Agency Starter', price: '15', items: ['10 assistenti', '1.000 conversazioni al mese', '500 pagine per assistente', 'Portale clienti e report PDF', '3 membri del team'], cta: 'Scegli Starter' },
-  { id: 'agency-pro', kind: 'agency', name: 'Agency Pro', price: '39', pick: true, items: ['30 assistenti', '4.000 conversazioni al mese', '2.000 pagine per assistente', 'Portale clienti e report PDF', 'Team illimitato'], cta: 'Scegli Pro' },
-  { id: 'agency-scale', kind: 'agency', name: 'Agency Scale', price: '99', items: ['100 assistenti', '12.000 conversazioni al mese', '5.000 pagine per assistente', 'Portale clienti e report PDF', 'Team illimitato'], cta: 'Scegli Scale' },
-]
+const CTA = { free: 'Inizia gratis', business: 'Scegli Business', 'agency-starter': 'Scegli Starter', 'agency-pro': 'Scegli Pro', 'agency-scale': 'Scegli Scale' }
+/* Business has no self-serve sign-up yet: it is chosen through the waiting list, always */
+const PLANS = PLAN_DATA.map((p) => ({ ...p, cta: CTA[p.id], viaList: p.id === 'business' }))
 function Pricing() {
   return (
     <section className="lp-sec" id="prezzi" aria-labelledby="lp-pr-t">
@@ -426,19 +418,25 @@ function Pricing() {
             <header>
               <h3>{p.name}</h3>
               {p.pick && <span className="lp-badge lp-badge-pick">Consigliato</span>}
-              {p.soon && <span className="lp-badge">In arrivo</span>}
+              {p.trialDays && <span className="lp-badge lp-badge-top">{p.trialDays} giorni gratis</span>}
             </header>
             <p className="lp-price"><span className="tnum">€{p.price}</span><small>/mese</small></p>
             <ul>
-              {p.items.map((it) => <li key={it}><Icon name="check" size={16} />{it}</li>)}
+              {planLines(p).map((it) => (
+                <li key={it.text} className={it.off ? 'is-off' : ''}>
+                  <Icon name={it.off ? 'close' : 'check'} size={16} />
+                  <span>{it.text}{it.soon && <> <em className="lp-soon">In arrivo</em></>}</span>
+                </li>
+              ))}
             </ul>
-            <Cta intent={{ kind: p.kind, plan: p.id, source: 'prezzi' }} always={!!p.notify} className={`lp-btn ${p.pick ? 'lp-btn-primary' : 'lp-btn-ghost'}`}>{p.cta}</Cta>
+            {p.note && <p className="lp-plan-note">{p.note}</p>}
+            <Cta intent={{ kind: p.kind, plan: p.id, source: 'prezzi' }} always={p.viaList} className={`lp-btn ${p.pick ? 'lp-btn-primary' : 'lp-btn-ghost'}`}>{p.cta}</Cta>
           </article>
         ))}
       </div>
       <ul className="lp-nos">
         <li><b>Niente crediti.</b></li>
-        <li><b>Niente watermark.</b></li>
+        <li><b>Niente “Powered by”,</b> nemmeno sul piano gratuito.</li>
         <li><b>Niente sorprese:</b> ti avvisiamo all’80%, le conversazioni extra si attivano solo se lo scegli tu.</li>
       </ul>
     </section>
@@ -447,7 +445,7 @@ function Pricing() {
 
 const FAQ = [
   ['Devo saper programmare?', 'No. Incolli il link del tuo sito, scegli come deve rispondere e lo pubblichi: sul sito basta copiare una riga, WhatsApp e Telegram si collegano dalle impostazioni.'],
-  ['Che cos’è una conversazione?', 'Tutti i messaggi che una persona ti scrive in una giornata contano una volta sola. Che faccia una domanda o venti, è una conversazione.'],
+  ['Che cos’è una conversazione?', 'Tutti i messaggi che una persona ti scrive in una giornata contano una volta sola. Che faccia una domanda o venti, è una conversazione. Le conversazioni del piano valgono per tutto l’account: con Free sono 100 al mese in tutto, da dividere tra i tuoi assistenti.'],
   ['Cosa succede se finisco le conversazioni?', 'Ti avvisiamo prima, all’80%. Puoi passare a un piano più grande o aggiungere 1.000 conversazioni a €8. Se non fai niente, l’assistente mostra un messaggio scelto da te fino all’inizio del mese dopo.'],
   ['E se l’assistente non sa rispondere?', 'Non inventa. Lo dice con onestà e indica come contattarti. Tu vedi la domanda tra le conversazioni e puoi aggiungere l’informazione che mancava.'],
   ['Posso disdire quando voglio?', 'Sì, quando vuoi. Nessun vincolo e nessuna penale.'],

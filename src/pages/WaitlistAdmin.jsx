@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase, callFunction } from '../lib/supabase'
 import { Spinner } from '../components/ui'
+import { PLAN_NAME } from '../lib/plans'
 
 /**
  * "Lista d'attesa" (account settings, platform admins only: wa_admins). Requests left on the landing page while sign-up
@@ -9,7 +10,7 @@ import { Spinner } from '../components/ui'
  * email can be sent the link is shown here to copy.
  */
 const KIND = { business: 'Attività', agency: 'Agenzia' }
-const PLAN = { free: 'Free', business: 'Business', 'agency-starter': 'Agency Starter', 'agency-pro': 'Agency Pro', 'agency-scale': 'Agency Scale' }
+const PLAN = PLAN_NAME
 const FILTERS = [['all', 'Tutte'], ['waiting', 'In attesa'], ['invited', 'Invitate'], ['joined', 'Registrate']]
 
 const fmt = (d) => (d ? new Date(d).toLocaleDateString('it-CH', { day: 'numeric', month: 'short', year: 'numeric' }) : '')

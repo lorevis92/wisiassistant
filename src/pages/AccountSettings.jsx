@@ -6,6 +6,7 @@ import { useTheme } from '../lib/theme'
 import { Toast, useToast, ConfirmModal } from '../components/ui'
 import { Avatar, signOut } from '../components/Account'
 import WaitlistAdmin from './WaitlistAdmin'
+import { PLANS, fmtNum } from '../lib/plans'
 
 const BASE_SECTIONS = [['profilo', 'Profilo'], ['piano', 'Piano'], ['aspetto', 'Aspetto']]
 const ADMIN_SECTIONS = [['lista-attesa', 'Lista d’attesa']]
@@ -249,7 +250,10 @@ function PasswordCard({ setToast }) {
 }
 
 // ---------------------------------------------------------------------------------------------------------- plan
-/** The user's plan. Plans are being defined: for now nothing is limited (the database enforces no limits, 0013). */
+/**
+ * The plans, with the same numbers as the landing page (src/lib/plans.js). Informative: nothing is limited yet (the
+ * database enforces no plan limit, 0013), conversations are not counted and there are no payments.
+ */
 function Plan() {
   return (
     <section className="card plan-card">
@@ -259,9 +263,28 @@ function Plan() {
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z" /></svg>
         </span>
         <div>
-          <p style={{ margin: 0, color: 'var(--heading)', fontWeight: 500 }}>Stiamo definendo i piani.</p>
-          <p className="secondary" style={{ margin: '4px 0 0' }}>Per ora puoi creare quante organizzazioni e quanti assistenti vuoi, senza limiti.</p>
+          <p style={{ margin: 0, color: 'var(--heading)', fontWeight: 500 }}>I limiti dei piani non sono ancora attivi.</p>
+          <p className="secondary" style={{ margin: '4px 0 0' }}>Per ora puoi creare quante organizzazioni e quanti assistenti vuoi. Quando i piani partiranno varranno questi numeri, e nessun piano mostra un “Powered by” sul tuo assistente.</p>
         </div>
+      </div>
+      <div className="table-scroll" style={{ marginTop: 16 }}>
+        <table className="table stack">
+          <thead><tr><th>Piano</th><th>Prezzo</th><th>Assistenti</th><th>Conversazioni al mese</th><th>Pagine per assistente</th></tr></thead>
+          <tbody>
+            {PLANS.map((p) => (
+              <tr key={p.id}>
+                <td className="cell-main"><span style={{ fontWeight: 600, color: 'var(--heading)' }}>{p.name}</span>
+                  {p.trialDays && <div className="small secondary">Prova di {p.trialDays} giorni · prenotazioni in arrivo, senza costi aggiuntivi</div>}
+                  {p.id === 'free' && <div className="small secondary">Conversazioni in tutto sull’account · senza prenotazioni</div>}
+                </td>
+                <td className="mono nowrap" data-label="Prezzo">€{p.price} al mese</td>
+                <td className="mono" data-label="Assistenti">{fmtNum(p.assistants)}</td>
+                <td className="mono" data-label="Conversazioni al mese">{fmtNum(p.conversations)}</td>
+                <td className="mono" data-label="Pagine per assistente">{fmtNum(p.pages)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </section>
   )

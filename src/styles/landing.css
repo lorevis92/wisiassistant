@@ -232,6 +232,8 @@
 .lp-agency-photo { margin: 0; border-radius: var(--lp-window); overflow: hidden; aspect-ratio: 3 / 4; box-shadow: var(--shadow-3); }
 .lp-agency-photo img { width: 100%; height: 100%; object-fit: cover; object-position: 30% 50%; display: block; }
 .lp-agency-body .lp-h2 { margin-bottom: 22px; max-width: 16ch; }
+.lp-nobrand { margin: 18px 0 0; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--primaryBorder); background: var(--primaryLight); font-size: 15.5px; line-height: 1.5; color: var(--text); }
+.lp-nobrand b { color: var(--heading); }
 .lp-compare { margin: 44px 0 0; padding: clamp(20px, 2.6vw, 30px); border-radius: 22px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--edge); }
 .lp-compare figcaption { font-size: 14px; font-weight: 600; color: var(--heading); margin-bottom: 20px; }
 .lp-compare ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 16px; }
@@ -258,6 +260,10 @@
 .lp-plan ul { list-style: none; padding: 0; margin: 0 0 26px; display: grid; gap: 10px; }
 .lp-plan li { display: flex; gap: 9px; align-items: flex-start; font-size: 14.5px; line-height: 1.4; color: var(--text); }
 .lp-plan li .lp-ic { color: var(--primary); margin-top: 1px; }
+.lp-plan li.is-off { color: var(--textMuted); }
+.lp-plan li.is-off .lp-ic { color: var(--textMuted); }
+.lp-plan li .lp-soon { margin-left: 4px; }
+.lp-plan-note { margin: -12px 0 20px; font-size: 12.5px; line-height: 1.45; color: var(--textSecondary); }
 .lp-plan li:first-child { color: var(--heading); font-weight: 600; }
 .lp-plan .lp-btn { margin-top: auto; width: 100%; white-space: nowrap; text-align: center; font-size: 13.5px; padding-inline: 10px; letter-spacing: -0.01em; }
 .lp-plan.is-pick {
@@ -267,6 +273,8 @@
 }
 .lp-badge { padding: 3px 9px; border-radius: var(--r-badge); background: rgba(139, 108, 255, 0.16); color: #C4B5FF; border: 1px solid rgba(139, 108, 255, 0.4); font-size: 12px; font-weight: 600; }
 .lp-badge-pick { border-color: transparent; position: absolute; top: -12px; right: 18px; }
+.lp-badge-top { position: absolute; top: -12px; right: 18px; background: #1A1530; }
+.lp-plan { position: relative; }
 .lp-badge-pick { background: var(--grad); color: var(--onGrad); }
 .lp-nos { list-style: none; padding: 0; margin: 40px 0 0; display: flex; flex-wrap: wrap; gap: 12px 36px; color: var(--textSecondary); font-size: 16px; }
 .lp-nos b { color: var(--heading); font-weight: 600; }
