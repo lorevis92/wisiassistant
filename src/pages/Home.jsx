@@ -8,6 +8,7 @@ import { OrgMark } from '../components/Account'
 import ReceivedInvites from '../components/ReceivedInvites'
 import { ATTENTION, attentionByClient, attentionSummary, loadAttentionItems, ATTENTION_DAYS } from '../lib/attention'
 import AttentionTags from '../components/AttentionTags'
+import ClientAvatar, { AVATAR_COLS } from '../components/ClientAvatar'
 
 
 function greeting() {
@@ -91,6 +92,7 @@ export default function Home() {
   const [creating, setCreating] = useState(false)
   const [expanded, setExpanded] = useState({}) // org_id → every client with something to see
   const [tries, setTries] = useState(0)
+  const [pics, setPics] = useState({}) // client id → picture fields (ClientAvatar)
   const nav = useNavigate()
   const verified = !!session?.user.email_confirmed_at
 
@@ -99,10 +101,10 @@ export default function Home() {
     let live = true
     setCounts(null); setItems(null)
     ;(async () => {
-      const [cl, att] = await Promise.all([supabase.from('wa_clients').select('org_id'), loadAttentionItems()])
+      const [cl, att] = await Promise.all([supabase.from('wa_clients').select(`id,org_id,${AVATAR_COLS}`), loadAttentionItems()])
       if (!live) return
       if (cl.error) setCounts(false)
-      else { const out = {}; for (const c of cl.data || []) out[c.org_id] = (out[c.org_id] || 0) + 1; setCounts(out) }
+      else { const out = {}, p = {}; for (const c of cl.data || []) { out[c.org_id] = (out[c.org_id] || 0) + 1; p[c.id] = c } setCounts(out); setPics(p) }
       setItems(att || false) // not loaded: say so with Riprova, never "Niente da vedere"
     })()
     return () => { live = false }
@@ -219,7 +221,7 @@ export default function Home() {
                     <ul className="org-signals">
                       {shown.map((g) => (
                         <li key={g.client_id}>
-                          <Link className="org-signal-client" to={`/clients/${g.client_id}`} onClick={go}>{g.client_name}</Link>
+                          <Link className="org-signal-client client-name-with-av" to={`/clients/${g.client_id}`} onClick={go}><ClientAvatar client={{ ...pics[g.client_id], name: g.client_name }} size={22} />{g.client_name}</Link>
                           <AttentionTags items={g.items} onGo={go} />
                         </li>
                       ))}

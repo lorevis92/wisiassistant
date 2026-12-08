@@ -5,6 +5,7 @@ import { supabase, realOnly } from '../../lib/supabase'
 import { useRecrawlRun, RecrawlRunButton, RecrawlRunStatus, recrawlMeaning } from '../../components/RecrawlRun'
 import { fmtDateTime } from '../../lib/utils'
 import { StatusBadge, Spinner, EmptyState } from '../../components/ui'
+import ClientAvatar from '../../components/ClientAvatar'
 import Overview from './Overview'
 import Crawling from './Crawling'
 import Knowledge from './Knowledge'
@@ -107,10 +108,10 @@ export default function ClientPage() {
         <div style={{ minWidth: 0 }}>
           <nav className="crumbs" aria-label="Percorso">
             {org?.name && <><Link to="/" title="Le tue organizzazioni">{org.name}</Link> <span aria-hidden="true">/</span> </>}
-            <Link to="/clients">Clienti</Link> <span aria-hidden="true">/</span> <span aria-current="page">{client.name}</span>
+            <Link to="/clients">Clienti</Link> <span aria-hidden="true">/</span> <span aria-current="page"><ClientAvatar client={client} size={18} />{client.name}</span>
           </nav>
           <div className="row wrap" style={{ gap: 12 }}>
-            <h1>{client.name}</h1>
+            <h1 className="client-name-with-av"><ClientAvatar client={client} size={38} />{client.name}</h1>
             <StatusBadge status={client.status === 'ready' && unused ? 'unused' : client.status} />
           </div>
           {client.domain && <a className="mono small" href={client.domain} target="_blank" rel="noopener" style={{ color: 'var(--textSecondary)', display: 'inline-block', marginTop: 6 }}>{client.domain.replace(/^https?:\/\//, '')}</a>}

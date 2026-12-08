@@ -8,6 +8,7 @@ import { useFeatures } from '../lib/features'
 import { useAuth } from '../lib/auth'
 import { loadAttentionItems, attentionByClient, ATTENTION } from '../lib/attention'
 import AttentionTags from '../components/AttentionTags'
+import ClientAvatar, { AVATAR_COLS } from '../components/ClientAvatar'
 
 export default function Clients() {
   const [clients, setClients] = useState(null)
@@ -23,7 +24,7 @@ export default function Clients() {
 
   // clients, their figures and "Da vedere" in parallel (they were one after the other); only the columns shown
   const load = async () => {
-    let q = supabase.from('wa_clients').select('id,name,domain,status,model,channels,created_at').order('created_at', { ascending: false })
+    let q = supabase.from('wa_clients').select(`id,name,domain,status,model,channels,created_at,${AVATAR_COLS}`).order('created_at', { ascending: false })
     if (!legacy && org?.id) q = q.eq('org_id', org.id)
     const [{ data }, { data: s }, att] = await Promise.all([
       q, supabase.from('wa_client_stats').select('client_id,conversations_30d,open_escalations,pages_indexed'), loadAttentionItems(),
@@ -105,7 +106,10 @@ export default function Clients() {
             return (
               <li key={c.id} className={`client-card ${urgent ? 'urgent' : ''}`}>
                 <div className="client-card-top">
-                  <Link to={`/clients/${c.id}`} className="client-card-name">{c.name}</Link>
+                  <span className="client-card-id">
+                    <ClientAvatar client={c} size={36} />
+                    <Link to={`/clients/${c.id}`} className="client-card-name">{c.name}</Link>
+                  </span>
                   <StatusBadge status={c.status === 'ready' && items?.some((x) => x.kind === 'install') ? 'unused' : c.status} />
                 </div>
                 {c.domain && <div className="client-card-domain mono small" title={c.domain}>{c.domain.replace(/^https?:\/\//, '').replace(/\/$/, '')}</div>}

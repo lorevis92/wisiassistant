@@ -503,6 +503,20 @@ label.chip:has(input:checked) { border-color: var(--primaryBorder); background: 
 .client-card-name:focus-visible::after { box-shadow: var(--focus); }
 .client-card .att-tag { position: relative; z-index: 1; }
 .client-card-top .badge { flex: none; white-space: nowrap; }
+/* client picture (ClientAvatar): initial on a soft tint of the assistant colour, image faded in on a neutral plate */
+.client-avatar { position: relative; flex: none; display: inline-grid; place-items: center; width: var(--av-size); height: var(--av-size); border-radius: 50%; overflow: hidden;
+  background: color-mix(in srgb, var(--av-color) 20%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--av-color) 18%, transparent); vertical-align: middle; }
+.client-avatar-initial { font-family: var(--font-display); font-weight: 600; font-size: calc(var(--av-size) * 0.44); line-height: 1; color: var(--heading); user-select: none; }
+.client-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .2s ease; }
+.client-avatar.has-img { background: #f3f4f6; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .06); }
+.client-avatar.has-img img { opacity: 1; }
+.client-avatar.has-img .client-avatar-initial { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .client-avatar img { transition: none; } }
+.client-card-id { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; }
+.client-name-with-av { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+/* in the card the picture overlaps the row padding: the card does not get taller */
+.client-card-top .client-avatar { margin: -7px 0; }
+.crumbs .client-avatar { margin-right: 5px; vertical-align: -5px; }
 .client-card-domain { color: var(--textSecondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: -4px; }
 .client-card-todo { flex: 1; display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--border); min-height: 64px; }
 .client-card-label, .client-card-facts dt { font-size: var(--fs-xs); font-weight: 600; color: var(--textSecondary); }

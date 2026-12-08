@@ -7,6 +7,7 @@ import Appearance from './Appearance'
 import { resolveAvatar } from '../../../widget/avatars.js'
 import { DEFAULT_DISCLAIMER } from '../../../widget/chat-ui.js'
 import { StatusBadge, Toast, useToast, Modal } from '../../components/ui'
+import ClientAvatar, { AVATAR_COLS } from '../../components/ClientAvatar'
 import { useAuth } from '../../lib/auth'
 import { MODELS, modelKey, supportsTemperature, CHANNELS, LANGS, SPEEDS, modelSpeed, DEFAULT_MODEL, modelLabel } from '../../lib/models'
 import { useFeatures, REPORT_EMAIL } from '../../lib/features'
@@ -811,7 +812,7 @@ function ApplyManager({ client, manager, saved, onClose, setToast }) {
   useEffect(() => {
     let live = true
     Promise.all([
-      supabase.from('wa_clients').select('id,name,report_brand').eq('org_id', client.org_id).neq('id', client.id).order('name'),
+      supabase.from('wa_clients').select(`id,name,report_brand,${AVATAR_COLS}`).eq('org_id', client.org_id).neq('id', client.id).order('name'),
       supabase.from('wa_organizations').select('report_brand').eq('id', client.org_id).maybeSingle(),
     ]).then(([{ data, error }, { data: o }]) => {
       if (!live) return
@@ -888,6 +889,7 @@ function ApplyManager({ client, manager, saved, onClose, setToast }) {
                       <label className="row small" style={{ gap: 8, opacity: c.changes.length ? 1 : 0.6 }}>
                         <input type="checkbox" className="checkbox" disabled={!c.changes.length} checked={!!picked[c.id] && c.changes.length > 0}
                           onChange={(e) => setPicked({ ...picked, [c.id]: e.target.checked })} />
+                        <ClientAvatar client={c} size={22} />
                         <span className="apply-name">{c.name}</span>
                         <span className="secondary">{c.changes.length ? `cambia: ${c.changes.map(label).join(', ').toLowerCase()}` : 'già uguale'}</span>
                       </label>

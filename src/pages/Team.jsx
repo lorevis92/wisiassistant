@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import ClientAvatar, { AVATAR_COLS } from '../components/ClientAvatar'
 import { Link, useNavigate } from 'react-router-dom'
 import { supabase, callFunction } from '../lib/supabase'
 import { useAuth, ROLE_LABEL } from '../lib/auth'
@@ -36,7 +37,7 @@ export default function Team() {
   const load = async () => {
     if (!org?.id) return
     const [{ data: cs }, { data: inv }] = await Promise.all([
-      supabase.from('wa_clients').select('id,name').eq('org_id', org.id).order('name'),
+      supabase.from('wa_clients').select(`id,name,${AVATAR_COLS}`).eq('org_id', org.id).order('name'),
       supabase.from('wa_invites').select('*').eq('org_id', org.id).order('created_at', { ascending: false }).limit(60),
     ])
     setClients(cs || []); setInvites(inv || [])
@@ -360,6 +361,7 @@ function ClientChecklist({ clients, value, onChange }) {
       {clients.map((c) => (
         <label key={c.id} className="row" style={{ gap: 10, padding: '7px 8px', cursor: 'pointer', borderRadius: 8 }}>
           <input type="checkbox" className="checkbox" checked={set.has(c.id)} onChange={() => { set.has(c.id) ? set.delete(c.id) : set.add(c.id); onChange([...set]) }} />
+          <ClientAvatar client={c} size={22} />
           <span>{c.name}</span>
         </label>
       ))}
