@@ -144,6 +144,7 @@ const I = {
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
   arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
+  globe: <><circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.3 3.5 8.5s-1.1 6.1-3.5 8.5c-2.4-2.4-3.5-5.3-3.5-8.5s1.1-6.1 3.5-8.5Z" /></>,
   phoneOff: <><path d="M5 4.5h3.5l2 5-2.5 1.5a11 11 0 0 0 5 5l1.5-2.5 5 2V19a1.5 1.5 0 0 1-1.6 1.5A16 16 0 0 1 3.5 6.1 1.5 1.5 0 0 1 5 4.5Z" /><path d="m16 3.5 4.5 4.5M20.5 3.5 16 8" /></>,
 }
 function Icon({ name, size = 20 }) {
@@ -191,7 +192,7 @@ function TopBar() {
 
 function PhoneChat() {
   return (
-    <div className="lp-phone" role="img" aria-label="Esempio di conversazione alle 22:47: una cliente chiede posto sabato mattina per taglio e colore, l’assistente propone le 9:30 o le 11:00, lei sceglie le 9:30 e riceve la conferma con un promemoria.">
+    <div className="lp-phone" role="img" aria-label="Esempio di conversazione alle 22:47 con l’assistente di un salone: una cliente chiede prezzo di taglio e colore e orari del sabato, riceve la risposta e lascia il suo numero per essere richiamata.">
       <div className="lp-phone-screen" aria-hidden="true">
         <div className="lp-phone-status"><span className="tnum">22:47</span><span className="lp-phone-sig"><i /><i /><i /><i /></span></div>
         <div className="lp-phone-head">
@@ -199,12 +200,12 @@ function PhoneChat() {
           <span><b>Salone Elisa</b><small><span className="lp-live" />Assistente · online</small></span>
         </div>
         <div className="lp-thread">
-          <p className="lp-b lp-b-in" style={{ '--d': '0.5s' }}>Avete posto sabato mattina per taglio e colore?</p>
+          <p className="lp-b lp-b-in" style={{ '--d': '0.5s' }}>Quanto costa taglio e colore? Sabato siete aperti?</p>
           <p className="lp-typing" style={{ '--d': '1.2s', '--o': '2.1s' }}><i /><i /><i /></p>
-          <p className="lp-b lp-b-out" style={{ '--d': '2.1s' }}>Sì! Sabato ho libero alle <b>9:30</b> o alle <b>11:00</b>. Quale preferisci?</p>
-          <p className="lp-b lp-b-in" style={{ '--d': '3.2s' }}>9:30 perfetto</p>
+          <p className="lp-b lp-b-out" style={{ '--d': '2.1s' }}>Taglio e colore da <b>€55</b>. Sabato siamo aperti dalle <b>9 alle 13</b>.</p>
+          <p className="lp-b lp-b-in" style={{ '--d': '3.2s' }}>Mi fate richiamare?</p>
           <p className="lp-typing" style={{ '--d': '3.7s', '--o': '4.5s' }}><i /><i /><i /></p>
-          <p className="lp-b lp-b-out" style={{ '--d': '4.5s' }}>Fatto: sabato alle 9:30, taglio e colore. Ti mando un promemoria il giorno prima.</p>
+          <p className="lp-b lp-b-out" style={{ '--d': '4.5s' }}>Certo! Ho lasciato il tuo numero a Elisa: ti richiama lunedì mattina.</p>
         </div>
         <div className="lp-phone-input"><span>Scrivi un messaggio…</span><span className="lp-phone-send"><Icon name="send" size={14} /></span></div>
       </div>
@@ -218,17 +219,17 @@ function Hero() {
     <section className="lp-hero" id="top">
       <div className="lp-hero-copy">
         <h1 className="lp-h1">Il tuo negozio non chiude&nbsp;più.</h1>
-        <p className="lp-lead">Sardesk è l’assistente AI che risponde ai clienti, prende gli appuntamenti e lavora mentre tu lavori. Gli dai il link di un sito: in pochi minuti sa tutto quello che sai tu. Per la tua attività, o per quelle dei tuoi clienti.</p>
+        <p className="lp-lead">Sardesk è la piattaforma per costruire il tuo assistente AI. Gli dai il tuo sito, i tuoi documenti e il tuo modo di parlare: lui risponde ai clienti, giorno e notte, come lo vuoi tu.</p>
         <nav className="lp-routes" aria-label="Scegli la tua strada">
           <a href="#prezzi" className="lp-route">
             <b>Per la tua attività</b>
-            <span>Un assistente che risponde al posto tuo, giorno e notte.</span>
+            <span>Costruisci il tuo assistente: risponde al posto tuo, come lo vuoi tu.</span>
             <small>Gratis fino a {PLAN_BY_ID.free.assistants} assistenti</small>
             <span className="lp-route-go"><Icon name="arrow" size={18} /></span>
           </a>
           <a href="#prezzi" className="lp-route lp-route-alt">
             <b>Per i tuoi clienti</b>
-            <span>Assistenti, portale e report da rivendere con il tuo marchio.</span>
+            <span>Costruisci un assistente su misura per ogni cliente, con portale e report a tuo marchio.</span>
             <small>Da €{PLAN_BY_ID['agency-starter'].price} al mese</small>
             <span className="lp-route-go"><Icon name="arrow" size={18} /></span>
           </a>
@@ -245,8 +246,8 @@ function Hero() {
         </figure>
         <PhoneChat />
         <div className="lp-notif" role="status">
-          <span className="lp-notif-ic"><Icon name="calendar" size={18} /></span>
-          <span><b>Nuovo appuntamento</b><small className="tnum">Sabato 9:30 · Taglio e colore</small></span>
+          <span className="lp-notif-ic"><Icon name="bell" size={18} /></span>
+          <span><b>Nuovo contatto</b><small>Giulia · da richiamare per taglio e colore</small></span>
         </div>
       </div>
     </section>
@@ -272,7 +273,7 @@ function Problem() {
           </li>
         ))}
       </ol>
-      <p className="lp-answer">Sardesk risponde a tutti. <span>Subito.</span> Con le tue informazioni, con il tuo tono, a qualsiasi ora.</p>
+      <p className="lp-answer">Il tuo assistente risponde a tutti. <span>Subito.</span> Con le tue informazioni, con il tuo tono, a qualsiasi ora.</p>
     </section>
   )
 }
@@ -292,14 +293,14 @@ function Paths() {
             <li><Icon name="calendar" /><span>Prende gli appuntamenti nel tuo Google Calendar <em className="lp-soon">In arrivo</em></span></li>
           </ul>
           <div className="lp-agenda" aria-hidden="true">
-            <div className="lp-agenda-row"><span className="tnum">9:30</span><b>Taglio e colore</b><small>prenotato dall’assistente</small></div>
-            <div className="lp-agenda-row is-dim"><span className="tnum">11:00</span><b>Piega</b><small>Giulia</small></div>
+            <div className="lp-agenda-row"><span className="tnum">22:47</span><b>Prezzo di taglio e colore</b><small>risposto dal tuo assistente</small></div>
+            <div className="lp-agenda-row is-dim"><span className="tnum">23:05</span><b>Orari di sabato</b><small>risposto dal tuo assistente</small></div>
           </div>
         </article>
         <article className="lp-path lp-path-agency" id="clienti">
-          <h3 className="lp-h3"><span className="lp-path-who">Per i tuoi clienti.</span> Rivendi assistenti AI con il tuo marchio. <span className="lp-nowrap">Da stasera.</span></h3>
+          <h3 className="lp-h3"><span className="lp-path-who">Per i tuoi clienti.</span> Costruisci un assistente per ognuno e rivendilo con il tuo marchio. <span className="lp-nowrap">Da stasera.</span></h3>
           <ul className="lp-points">
-            <li><Icon name="stack" /><span>Un assistente per ogni cliente, fino a {PLAN_DATA[PLAN_DATA.length - 1].assistants}</span></li>
+            <li><Icon name="stack" /><span>Un assistente diverso per ogni cliente, fino a {PLAN_DATA[PLAN_DATA.length - 1].assistants}</span></li>
             <li><Icon name="portal" /><span>Un portale per ogni cliente, con il suo logo o il tuo. Mai il nostro</span></li>
             <li><Icon name="file" /><span>Un report PDF ogni mese, pronto da consegnare</span></li>
             <li><Icon name="tag" /><span>Il prezzo per i tuoi clienti lo decidi tu</span></li>
@@ -317,11 +318,19 @@ function Paths() {
   )
 }
 
+/* what each owner decides about their assistant (all of it exists in the client settings) */
+const OWN = [
+  ['book', 'Cosa sa', 'Il tuo sito, i tuoi documenti e i tuoi PDF. Solo quelli: quello che non c’è, non lo inventa.'],
+  ['chat', 'Come parla', 'Il tono e le istruzioni li scrivi tu: cosa dire, cosa no, quando passarti la parola.'],
+  ['spark', 'Come appare', 'Il nome, l’avatar e i colori che scegli tu, sul tuo sito.'],
+  ['link', 'Dove vive', 'Sul tuo sito con una riga di codice, su Telegram e su WhatsApp.'],
+  ['globe', 'In che lingue', 'Nella lingua di chi scrive, oppure sempre in italiano, inglese, tedesco o francese.'],
+]
 function How() {
   return (
     <section className="lp-sec" id="come-funziona" aria-labelledby="lp-how-t">
       <p className="lp-when" aria-hidden="true"><span className="lp-when-dot" /><span className="tnum">08:31</span></p>
-      <h2 id="lp-how-t" className="lp-h2 lp-wide">Dal link del tuo sito a un assistente al lavoro. In pochi minuti.</h2>
+      <h2 id="lp-how-t" className="lp-h2 lp-wide">Dal link del tuo sito al tuo assistente, fatto come vuoi tu. In pochi minuti.</h2>
       <ol className="lp-steps">
         <li>
           <span className="lp-step-n tnum" aria-hidden="true">1</span>
@@ -352,13 +361,21 @@ function How() {
           </div>
         </li>
       </ol>
+      <div className="lp-own">
+        <p className="lp-own-t">Non è un chatbot uguale per tutti. <span>È il tuo:</span> sa solo quello che gli insegni, parla con il tuo tono, ha il tuo nome e i tuoi colori.</p>
+        <dl className="lp-own-list">
+          {OWN.map(([icon, k, v]) => (
+            <div key={k}><dt><Icon name={icon} size={18} />{k}</dt><dd>{v}</dd></div>
+          ))}
+        </dl>
+      </div>
     </section>
   )
 }
 
 function Gallery() {
   const items = [
-    ['barbiere', 'Martedì 10:40', 'Mentre tagli, lui prenota.', 'Un barbiere taglia i capelli di un cliente con il rasoio elettrico.'],
+    ['barbiere', 'Martedì 10:40', 'Mentre tagli, lui accoglie.', 'Un barbiere taglia i capelli di un cliente con il rasoio elettrico.'],
     ['trattoria', 'Martedì 23:15', 'Mentre chiudi, lui risponde.', 'Il titolare di una trattoria, in grembiule, nella sala vuota dopo la chiusura.'],
     ['fiorista', 'Sabato 17:05', 'Mentre componi, lui consiglia.', 'Una fiorista porge un mazzo di fiori a un cliente sulla porta del negozio.'],
   ]
@@ -448,8 +465,8 @@ function Reports() {
 
 /* ---------------------------------------------------------------- use cases */
 const CASES = [
-  { who: 'Parrucchiere, barbiere, estetista', t: '22:47', q: 'Avete posto sabato mattina per un colore?', h: 'L’agenda si riempie anche quando hai le forbici in mano.',
-    p: 'Risponde su servizi, prezzi e orari del listino mentre lavori. Con le prenotazioni, in arrivo, fissa anche l’appuntamento nel tuo calendario.', plan: 'free' },
+  { who: 'Parrucchiere, barbiere, estetista', t: '22:47', q: 'Avete posto sabato mattina per un colore?', h: 'Risponde anche quando hai le forbici in mano.',
+    p: 'Dà prezzi, orari e servizi del tuo listino mentre lavori e, se serve, prende il numero per farti richiamare.', plan: 'free' },
   { who: 'Ristorante, trattoria, bar', t: '11:52', q: 'Nel menù del pranzo ci sono piatti senza glutine?', h: 'Il menù lo sa a memoria. Anche quello di oggi.',
     p: 'Legge il menù dal sito o dal PDF e risponde su piatti, allergeni, orari e giorni di chiusura. Cambi il menù e lui si aggiorna da solo.', plan: 'free' },
   { who: 'Negozio, anche online', t: 'Domenica', q: 'Spedite anche in Sardegna? In quanti giorni arriva?', h: 'Le domande di sempre, senza rispondere sempre tu.',
@@ -464,7 +481,7 @@ function UseCases() {
   return (
     <section className="lp-sec lp-cases-sec" id="casi" aria-labelledby="lp-cases-t">
       <h2 id="lp-cases-t" className="lp-h2">Cosa puoi farci</h2>
-      <p className="lp-lead lp-sub">Un assistente che conosce la tua attività come la conosci tu. Ecco cosa fa, il giorno dopo.</p>
+      <p className="lp-lead lp-sub">Ognuno costruisce l’assistente che gli serve, con quello che sa della sua attività. Ecco cosa fa, il giorno dopo.</p>
       <div className="lp-cases">
         {CASES.map((c) => (
           <article key={c.who} className="lp-case">
@@ -566,7 +583,7 @@ function Pricing() {
 }
 
 const FAQ = [
-  ['Devo saper programmare?', 'No. Incolli il link del tuo sito, scegli come deve rispondere e lo pubblichi: sul sito basta copiare una riga, WhatsApp e Telegram si collegano dalle impostazioni.'],
+  ['Che cos’è Sardesk, esattamente?', 'La piattaforma per costruire il tuo assistente AI. Non è un chatbot uguale per tutti: gli dai il tuo sito e i tuoi documenti, scegli come parla, come si chiama, che colori ha e dove risponde. Non serve saper programmare: sul sito basta copiare una riga, WhatsApp e Telegram si collegano dalle impostazioni.'],
   ['Che cos’è una conversazione?', 'Tutti i messaggi che una persona ti scrive in una giornata contano una volta sola. Che faccia una domanda o venti, è una conversazione. Le conversazioni del piano valgono per tutto l’account: con Free sono 100 al mese in tutto, da dividere tra i tuoi assistenti.'],
   ['Lo posso usare per i miei clienti?', `Sì. Da ${PLAN_BY_ID['agency-starter'].name} ogni cliente ha il suo assistente e il suo portale, con il suo logo e i suoi colori o con i tuoi; da ${PICK.name} il portale sta su un tuo dominio e il report parte da solo ogni mese. Il prezzo che fai ai tuoi clienti lo decidi tu, e sul loro assistente non compare nessun “Powered by”.`],
   ['Cosa c’è nel report mensile?', `Quante conversazioni ci sono state e su quali canali, di cosa si è parlato, quante domande hanno avuto risposta e cosa conviene aggiungere al sito. È un PDF con il logo e i colori del cliente; gli esempi di conversazioni sono anonimizzati. Report inclusi: ${PLAN_DATA.map((p) => `${p.name} ${p.reports == null ? 'senza limiti' : `${p.reports} al mese`}`).join(', ').replace(/, ([^,]*)$/, ' e $1')}.`],
@@ -595,9 +612,10 @@ function Closing() {
     <section className="lp-close" aria-labelledby="lp-close-t">
       <img {...img('strada', [960, 1600, 2048])} sizes="100vw" width="2048" height="1152" alt="" loading="lazy" decoding="async" />
       <div className="lp-close-in">
-        <h2 id="lp-close-t" className="lp-h1 lp-close-t">Stasera chiudi il negozio. <span>Sardesk no.</span></h2>
+        <h2 id="lp-close-t" className="lp-h1 lp-close-t">Stasera chiudi il negozio. <span>Il tuo assistente no.</span></h2>
+        <p className="lp-lead lp-close-lead">Costruiscilo stasera con il tuo sito e il tuo modo di parlare. Domattina avrà già risposto ai primi clienti.</p>
         <div className="lp-cta">
-          <Cta intent={{ kind: 'business', plan: 'free', source: 'chiusura' }} className="lp-btn lp-btn-primary lp-btn-lg">Crea il tuo assistente gratis <Icon name="arrow" size={18} /></Cta>
+          <Cta intent={{ kind: 'business', plan: 'free', source: 'chiusura' }} className="lp-btn lp-btn-primary lp-btn-lg">Costruisci il tuo assistente gratis <Icon name="arrow" size={18} /></Cta>
           <Cta intent={{ kind: 'agency', plan: 'agency-starter', source: 'chiusura' }} className="lp-btn lp-btn-glass lp-btn-lg">Lo voglio per i miei clienti</Cta>
         </div>
       </div>

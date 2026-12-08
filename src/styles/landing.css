@@ -230,6 +230,15 @@
 .lp-bar-track span { display: block; height: 100%; width: 100%; border-radius: inherit; background: var(--grad); box-shadow: var(--glow-soft); }
 .lp-mock-note { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--textSecondary); }
 .lp-code { display: block; padding: 11px 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); font: 400 12px/1.5 var(--font-mono); color: var(--primary); overflow-wrap: anywhere; }
+.lp-own { margin-top: 20px; padding: clamp(26px, 3.4vw, 44px); border-radius: 24px; border: 1px solid var(--border); box-shadow: var(--edge);
+  background: radial-gradient(520px 260px at 0% 0%, rgba(34, 230, 214, 0.10), transparent 70%), radial-gradient(520px 260px at 100% 100%, rgba(139, 108, 255, 0.14), transparent 70%), var(--surface); }
+.lp-own-t { margin: 0 0 clamp(26px, 3vw, 36px); max-width: 34ch; font-family: var(--font-display); font-weight: 600; font-size: clamp(22px, 2.4vw, 32px); line-height: 1.18; letter-spacing: -0.035em; color: var(--textSecondary); text-wrap: balance; }
+.lp-own-t span { color: var(--heading); }
+.lp-own-list { margin: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 18px; }
+.lp-own-list > div { padding-top: 16px; border-top: 1px solid var(--borderStrong); }
+.lp-own-list dt { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; font-size: 16px; font-weight: 600; color: var(--heading); }
+.lp-own-list dt .lp-ic { color: var(--primary); }
+.lp-own-list dd { margin: 0; font-size: 14.5px; line-height: 1.5; color: var(--textSecondary); }
 
 /* ------------------------------------------------------------------ gallery */
 .lp-photos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: start; }
@@ -314,6 +323,7 @@
 .lp-close-in { width: 100%; max-width: var(--lp-max); margin: 0 auto; padding: 0 var(--lp-pad) clamp(56px, 8vw, 104px); }
 .lp-close-t { max-width: 14ch; text-shadow: 0 2px 30px rgba(0, 0, 0, 0.5); }
 .lp-close-t span { color: var(--primary); }
+.lp-close-lead { margin-top: 22px; color: var(--text); text-shadow: 0 1px 18px rgba(0, 0, 0, 0.6); }
 
 /* ------------------------------------------------------------------ footer */
 .lp-foot { max-width: var(--lp-max); margin: 0 auto; padding: 32px var(--lp-pad) 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px; border-top: 1px solid var(--border); }
@@ -427,6 +437,7 @@ html:has(.lp-dialog[open]) { overflow: hidden; }
 
 /* ------------------------------------------------------------------ responsive */
 @media (max-width: 1120px) {
+  .lp-own-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .lp-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lp-report-grid { grid-template-columns: minmax(0, 1fr); }
   .lp-report-copy { max-width: 640px; }
@@ -459,6 +470,7 @@ html:has(.lp-dialog[open]) { overflow: hidden; }
   .lp-photo:nth-child(2) { margin-top: 0; }
   .lp-plans { grid-template-columns: 1fr; }
   .lp-routes { grid-template-columns: 1fr; }
+  .lp-own-list { grid-template-columns: minmax(0, 1fr); }
   .lp-report-art { padding: 0 0 150px; }
   .lp-pages { width: min(300px, 74%); left: 6px; }
   .lp-portal-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
