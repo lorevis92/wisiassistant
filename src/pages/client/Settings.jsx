@@ -7,6 +7,7 @@ import Appearance from './Appearance'
 import { resolveAvatar } from '../../../widget/avatars.js'
 import { DEFAULT_DISCLAIMER } from '../../../widget/chat-ui.js'
 import { StatusBadge, Toast, useToast, Modal } from '../../components/ui'
+import { JobMessage } from '../../components/CrawlErrors'
 import ClientAvatar, { AVATAR_COLS } from '../../components/ClientAvatar'
 import { useAuth } from '../../lib/auth'
 import { MODELS, modelKey, supportsTemperature, CHANNELS, LANGS, SPEEDS, modelSpeed, DEFAULT_MODEL, modelLabel } from '../../lib/models'
@@ -352,7 +353,7 @@ export default function Settings({ client, reload }) {
           </span>
           <button className="btn sm" disabled={!client.domain} onClick={recrawlNow}>Esegui ora</button>
         </div>
-        {['error', 'review'].includes(client.last_recrawl_status) && client.last_recrawl_error && <div className="hint" style={{ color: client.last_recrawl_status === 'error' ? 'var(--danger)' : 'var(--yellow)' }}>{client.last_recrawl_error}</div>}
+        {['error', 'review'].includes(client.last_recrawl_status) && client.last_recrawl_error && <JobMessage msg={client.last_recrawl_error} className="hint" color={client.last_recrawl_status === 'error' ? 'var(--danger)' : 'var(--yellow)'} />}
       </Section>
 
       <Section {...sec('report')} summary={REPORT_EMAIL

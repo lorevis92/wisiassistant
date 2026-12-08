@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { standaloneUrl, BRAND } from '../../lib/brand'
 import { supabase, realOnly } from '../../lib/supabase'
-import { useRecrawlRun, RecrawlRunButton, RecrawlRunStatus, recrawlMeaning } from '../../components/RecrawlRun'
+import { useRecrawlRun, RecrawlRunButton, RecrawlRunStatus, recrawlMeaning, AckRecrawlButton } from '../../components/RecrawlRun'
 import { fmtDateTime } from '../../lib/utils'
+import { jobMessage } from '../../lib/crawlErrors'
+import { TechDetails } from '../../components/CrawlErrors'
 import { StatusBadge, Spinner, EmptyState } from '../../components/ui'
 import ClientAvatar from '../../components/ClientAvatar'
 import Overview from './Overview'
@@ -123,7 +125,7 @@ export default function ClientPage() {
       </div>
 
       {/* on the Panoramica the same thing is the first lines of "Da vedere" */}
-      {['review', 'error'].includes(client.last_recrawl_status) && here !== `/clients/${id}` && <RecrawlNotice client={client} />}
+      {['review', 'error'].includes(client.last_recrawl_status) && here !== `/clients/${id}` && <RecrawlNotice client={client} reload={reload} />}
 
       <nav className="subnav" aria-label="Sezioni del cliente" ref={subnav} data-more={more || undefined} onScroll={edges}>
         {TABS.filter(([, , flag]) => !flag || features[flag]).map(([path, label]) => (
@@ -138,7 +140,7 @@ export default function ClientPage() {
       </nav>
 
       <Routes>
-        <Route index element={<Overview client={client} />} />
+        <Route index element={<Overview client={client} reload={reload} />} />
         <Route path="crawling" element={<Crawling client={client} reload={reload} />} />
         <Route path="knowledge" element={<Knowledge client={client} />} />
         <Route path="conversations" element={<Conversations client={client} />} />
@@ -184,7 +186,7 @@ function SettingsTabs({ client, reload }) {
  * The last automatic update needs a look (too many errors: nothing was changed) or failed. Says what happened in one
  * line, what it means for the assistant, and offers both ways forward: see the history, or run it again now.
  */
-function RecrawlNotice({ client }) {
+function RecrawlNotice({ client, reload }) {
   const { state, run } = useRecrawlRun(client.id)
   const review = client.last_recrawl_status === 'review'
   return (
@@ -194,13 +196,15 @@ function RecrawlNotice({ client }) {
         {client.last_recrawl_at ? <span className="secondary"> · {fmtDateTime(client.last_recrawl_at)}</span> : null}
         <div className="secondary" style={{ marginTop: 2 }}>
           {recrawlMeaning(review)}
-          {client.last_recrawl_error ? <> Dettaglio: {client.last_recrawl_error}</> : null}
+          {client.last_recrawl_error && jobMessage(client.last_recrawl_error).text ? <> {jobMessage(client.last_recrawl_error).text}</> : null}
+          <TechDetails tech={jobMessage(client.last_recrawl_error).tech} />
         </div>
         <RecrawlRunStatus state={state} />
       </div>
       <div className="row wrap" style={{ gap: 8 }}>
         <NavLink className="btn sm" to={`/clients/${client.id}/crawling`}>Vedi cosa è successo</NavLink>
         <RecrawlRunButton state={state} run={run} />
+        <AckRecrawlButton clientId={client.id} onDone={reload} />
       </div>
     </div>
   )

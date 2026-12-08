@@ -49,6 +49,7 @@ export function StatusBadge({ status }) {
     queued: ['muted', 'In coda'],
     skipped: ['muted', 'Saltato'],
     review: ['yellow', 'Da verificare'],
+    verified: ['muted', 'Verificato'],
     draft: ['yellow', 'Bozza'],
     approved: ['blue', 'Approvato'],
     scheduled: ['blue', 'Programmato'],

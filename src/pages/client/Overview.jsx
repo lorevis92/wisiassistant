@@ -9,7 +9,7 @@ import { daysAgo, fmtDate, fmtDateTime, fmtInt } from '../../lib/utils'
 import { widgetSnippet } from '../../lib/brand'
 import { useFeatures } from '../../lib/features'
 import { ATTENTION, ATTENTION_DAYS, attentionSummary, loadAttentionItems, questionKey } from '../../lib/attention'
-import { useRecrawlRun, RecrawlRunButton, RecrawlRunStatus, recrawlMeaning } from '../../components/RecrawlRun'
+import { useRecrawlRun, RecrawlRunButton, RecrawlRunStatus, recrawlMeaning, AckRecrawlButton } from '../../components/RecrawlRun'
 
 const DAYS = 30
 
@@ -93,7 +93,7 @@ async function loadAttention(clientId) {
   }
 }
 
-export default function Overview({ client }) {
+export default function Overview({ client, reload }) {
   const [s, setS] = useState(null)
   const [att, setAtt] = useState(null)
   const [items, setItems] = useState(null) // "Da vedere" (wa_attention, 0028) · false = not available
@@ -182,6 +182,7 @@ export default function Overview({ client }) {
 
       {/* 1 · what to do */}
       <Attention client={client} items={items} att={att} neverUsed={neverUsed} loading={items === null}
+        onAck={() => { setItems((cur) => (Array.isArray(cur) ? cur.filter((x) => !String(x.kind).startsWith('recrawl_')) : cur)); reload?.() }}
         retry={() => setTodoTries((t) => t + 1)} setToast={setToast} />
 
       {/* 2 · numbers */}
@@ -250,7 +251,7 @@ export default function Overview({ client }) {
  * 1 · "Da vedere": the same items, in the same words, as the home and the Clienti table (wa_attention). A client that
  * never had a conversation always shows the install step first, even when the list could not be loaded.
  */
-function Attention({ client, items, att, neverUsed, loading, retry, setToast }) {
+function Attention({ client, items, att, neverUsed, loading, retry, setToast, onAck }) {
   const copy = async () => {
     try { await navigator.clipboard.writeText(widgetSnippet(client.slug)); setToast('Codice copiato: incollalo prima di </body> in ogni pagina del sito') } catch { setToast('Copia non riuscita: apri Impostazioni › Installazione nel sito e copialo da lì') }
   }
@@ -280,7 +281,7 @@ function Attention({ client, items, att, neverUsed, loading, retry, setToast }) 
                     <button type="button" className="btn sm primary" onClick={copy}>Copia il codice</button>
                     <Link className="btn sm ghost" to={k.to(client.id)}>Istruzioni</Link>
                   </span>
-                ) : recrawl ? <RecrawlActions client={client} to={k.to(client.id)} action={k.action} />
+                ) : recrawl ? <RecrawlActions client={client} to={k.to(client.id)} action={k.action} onAck={onAck} />
                   : <Link className="btn sm" to={k.to(client.id)}>{k.action}</Link>}
               </li>
             )
@@ -312,13 +313,14 @@ function RecrawlDetail({ client, review }) {
   )
 }
 
-function RecrawlActions({ client, to, action }) {
+function RecrawlActions({ client, to, action, onAck }) {
   const { state, run } = useRecrawlRun(client.id)
   return (
     <span className="attention-actions">
       <span className="row wrap" style={{ gap: 6 }}>
         <Link className="btn sm" to={to}>{action}</Link>
         <RecrawlRunButton state={state} run={run} />
+        <AckRecrawlButton clientId={client.id} onDone={onAck} />
       </span>
       <span className="small"><RecrawlRunStatus state={state} /></span>
     </span>

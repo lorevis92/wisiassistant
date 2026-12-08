@@ -287,6 +287,15 @@ AUTO_RULES: list[dict] = [
          (_rx(r"(^|/)[a-z0-9_-]*sitemap[a-z0-9_-]*(\.(xml|html?))?$|/(mappa-del-sito|mappa-sito|site-map)$"), "mappa del sito (solo link)"),
      ]},
 ]
+# files that are not web pages (Word, Excel, PowerPoint, archives, images, audio, video, programs…): never readable as a
+# page, so never proposed nor requested. PDFs and the documents the crawler already handles are not here (SKIP_EXT).
+FILE_EXT = re.compile(
+    r"\.(rtf|odt|ods|odp|odg|docx?|docm|dotx?|xlsx?|xlsm|xlsb|xltx?|csv|tsv|pptx?|ppsx?|potx?|key|pages|numbers|"
+    r"zip|rar|7z|gz|tgz|tar|bz2|xz|jpe?g|png|gif|webp|svg|bmp|tiff?|heic|heif|avif|ico|psd|ai|eps|indd|"
+    r"mp3|mp4|m4a|m4v|wav|ogg|oga|opus|flac|webm|avi|mov|wmv|flv|mkv|mpe?g|exe|msi|dmg|pkg|apk|iso|bin|ics|vcf|epub|mobi|"
+    r"woff2?|ttf|otf|eot|dwg|dxf|stl|kmz?|gpx)$", re.I)
+AUTO_RULES.append({"id": "files", "label": "File che non sono pagine (Word, Excel, PowerPoint, archivi, immagini…)",
+                   "params": {}, "paths": [(FILE_EXT, "file, non una pagina web")]})
 AUTO_RULE_IDS = {r["id"] for r in AUTO_RULES}
 
 
@@ -1543,6 +1552,8 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
             st["done"] += 1
             return
         try:
+            if FILE_EXT.search(urlparse(u).path or ""):
+                raise RuntimeError("File, non una pagina web: non viene letto come pagina")
             res, ferr = await fetch(crawler, u)
             if ferr:
                 raise RuntimeError(ferr)
@@ -1641,7 +1652,7 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
             st["done"] += 1
         except Exception as e:  # noqa: BLE001
             st["errors"] += 1
-            reason = failure_reason((str(e) or type(e).__name__).strip())
+            reason = failure_reason((str(e) or type(e).__name__).strip(), u)
             reasons[reason[:200]] += 1
             page_state(u, "error", reason)
             log.warning("crawl page FAILED job=%s url=%s error=%s", job_id, u, reason[:500])
@@ -1657,7 +1668,8 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
 
     async def finish(status: str, error: str | None) -> dict:
         if not error and st.get("browser_error"):
-            error = f"Attenzione: il browser del crawler non si è avviato ({st['browser_error']}); le pagine sono state lette senza browser."
+            error = ("Attenzione: le pagine sono state lette in modo semplificato perché il browser del servizio di lettura non si è avviato. "
+                     f"Motivo principale: {st['browser_error']}")
         fields = {"status": status, "finished_at": now(), "current_url": None, "error": error[:500] if error else None,
                   "duration_s": int(elapsed()), **count_fields()}
         if plan.get("discover"):
@@ -1666,6 +1678,12 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
         await drop_state(job_id)
         if trigger != "manual" and (not plan.get("multi") or resumed):  # several sources: recrawl_client sums them up at the end
             await patch_client(cid, {"last_recrawl_status": status, "last_recrawl_error": error[:500] if error else None})
+        elif trigger == "manual" and status == "done":
+            # a manual crawl that went well also closes the "Aggiornamento automatico da verificare / non riuscito"
+            # notice (only that: the other states of the automatic update stay as they are)
+            with contextlib.suppress(Exception):
+                await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}", "last_recrawl_status": "in.(review,error)"},
+                         json={"last_recrawl_status": "done", "last_recrawl_error": None})
         return {"status": status, "error": error, "summary": summary_text()}
 
     restore = "paused" if prev_status == "paused" else "ready"
@@ -1714,8 +1732,9 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
         log.info("crawl PREFLIGHT job=%s sample=%d failed=%d", job_id, len(sample), len(fails))
         if len(fails) > FAIL_RATIO * len(sample):
             top, n = Counter(fails).most_common(1)[0]
-            return (f"Controllo iniziale: {len(fails)} pagine su {len(sample)} già indicizzate non leggibili (motivo principale, {n}: {top}). "
-                    "Il sito potrebbe essere irraggiungibile, bloccare il crawler o aver cambiato struttura: nessuna modifica alla base di conoscenza.")
+            return (f"Controllo iniziale: {len(fails)} pagine su {len(sample)} già indicizzate non leggibili. Il sito potrebbe essere "
+                    "irraggiungibile, bloccare il crawler o aver cambiato struttura: nessuna modifica alla base di conoscenza. "
+                    f"Motivo principale ({n}/{len(fails)}): {top}")
         return None
 
     try:
@@ -1736,7 +1755,7 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                 st["browser_error"] = (str(e) or type(e).__name__).strip().splitlines()[0][:200]
                 log.error("crawl BROWSER START FAILED job=%s: %s — this batch is read without browser (plain HTTP)", job_id, st["browser_error"])
                 with contextlib.suppress(Exception):
-                    await patch_job(job_id, {"error": f"Il browser del crawler non si avvia: {st['browser_error']}. Pagine lette senza browser."})
+                    await patch_job(job_id, {"error": f"Il browser del servizio di lettura non si avvia: pagine lette in modo semplificato. Motivo principale: {st['browser_error']}"})
             try:
                 await asyncio.gather(*(one(crawler, u) for u in batch))
             finally:
@@ -1798,15 +1817,19 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                         await upsert_page(cid, url, {"error": "Non più collegata dal sito (assente da sitemap e link), ma ancora online"})
 
         log_end = f"{summary_text()} in {elapsed():.1f}s (batches of {BATCH_SIZE})"
-        if errors and done and errors >= done:
+        # a few pages in error next to the ones read: "done" with pages to check (error_count), never a red "Errore"
+        if errors and done and errors > done:
             top, n = reasons.most_common(1)[0]
-            msg = f"{errors} pagine su {errors + done} non riuscite: il contenuto già indicizzato resta attivo. Motivo principale ({n}/{errors}): {top}"
+            msg = (f"{errors} pagine su {errors + done} non hanno dato risultati: il contenuto già indicizzato resta attivo. "
+                   f"Motivo principale ({n}/{errors}): {top}")
             log.error("crawl END job=%s status=error (majority failed) %s: %s", job_id, log_end, msg)
             await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": restore, "last_crawl_at": now()})
             return await finish("error", msg)
         if done == 0 and errors > 0:
             top, n = reasons.most_common(1)[0] if reasons else ("errore sconosciuto", errors)
-            msg = f"Tutte le {errors} pagine sono fallite. Motivo principale ({n}/{errors}): {top}"
+            msg = (("La pagina non ha dato risultati: non si apre o non è una pagina leggibile." if errors == 1 else
+                    f"Nessuna delle {errors} pagine ha dato risultati: non si aprono o non sono pagine leggibili.")
+                   + f" Motivo principale ({n}/{errors}): {top}")
             log.error("crawl END job=%s status=error done=0 %s: %s", job_id, log_end, msg)
             # the previous content stays active: the client keeps answering; manual crawls of a new client are flagged
             had_content = any((r.get("chunk_count") or 0) > 0 for r in existing.values())
@@ -1818,7 +1841,7 @@ async def _run_job(client: dict, job_id: str, plan: dict, *, resumed: bool) -> d
                  f" (top error: {reasons.most_common(1)[0][0]})" if reasons else "")
         return await finish(status, held)
     except Exception as e:  # noqa: BLE001
-        msg = (str(e) or type(e).__name__)[:500]
+        msg = f"Il crawling si è fermato per un problema tecnico del servizio di lettura: riprova tra qualche minuto. Motivo principale: {(str(e) or type(e).__name__)[:400]}"
         log.exception("crawl END job=%s status=error (crash) done=%d errors=%d in %.1fs", job_id, st["done"], st["errors"], elapsed())
         with contextlib.suppress(Exception):
             await sb("PATCH", "wa_clients", params={"id": f"eq.{cid}"}, json={"status": "error" if trigger == "manual" else restore})
@@ -2225,11 +2248,18 @@ NETWORK = re.compile(r"err_name_not_resolved|err_connection|err_timed_out|err_in
                      r"timeout|timed out|connecterror|connect error|readtimeout|getaddrinfo|econnreset|econnrefused|network", re.I)
 
 
-def failure_reason(err: str) -> str:
-    """Readable cause of a page that could not be indexed: browser, blocked by the site, network, extraction."""
+DOWNLOAD = re.compile(r"err_aborted|download (is )?starting|download_|net::err_blocked_by_response|content-disposition", re.I)
+
+
+def failure_reason(err: str, url: str | None = None) -> str:
+    """Cause of a page that could not be indexed: browser, blocked by the site, network, extraction, file. Stored as the
+    technical detail; the dashboard shows a plain sentence and keeps this behind "Dettagli tecnici". A file that is not a
+    web page starts with "File, non una pagina web" (the dashboard says so)."""
     first = (err or "errore sconosciuto").strip().splitlines()[0][:220]
-    if first.startswith(("Estrazione fallita", "Browser del crawler", "Bloccata", "Errore di rete")):
+    if first.startswith(("Estrazione fallita", "Browser del crawler", "Bloccata", "Errore di rete", "File, non una pagina web")):
         return first
+    if (url and FILE_EXT.search(urlparse(url).path or "")) or DOWNLOAD.search(err or ""):
+        return f"File, non una pagina web: {first}"
     if BROWSER_DOWN.search(err or ""):
         return f"Browser del crawler non disponibile: {first}"
     if BLOCKED.search(err or ""):

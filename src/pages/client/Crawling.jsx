@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase, callCrawler, fetchAll } from '../../lib/supabase'
 import { StatusBadge, Toast, useToast, Modal, EmptyState, ConfirmModal, RowMenu } from '../../components/ui'
 import CrawlNews from '../../components/CrawlNews'
-import { excludeForever, restoreExcluded, loadExclusions } from '../../lib/crawlExclusions'
+import { excludeForever, restoreExcluded, loadExclusions, discardPages } from '../../lib/crawlExclusions'
+import { jobOutcome, toCheckLabel, jobMessage, pageError } from '../../lib/crawlErrors'
+import { TechDetails, JobOutcomeBadge, JobMessage, FailedActions, FailedReason, FailedPagesList, UndoToast } from '../../components/CrawlErrors'
 import { fmtDateTime, matchesPattern, staleYear, urlPathPrefixes, batched } from '../../lib/utils'
 import LastCrawl, { jobDuration } from '../../components/LastCrawl'
 import { AUTO_RULES, AUTO_RULE_LABEL } from '../../lib/crawlRules'
@@ -15,7 +17,9 @@ const StaleBadge = ({ year }) => (year ? <span className="badge yellow" title={`
  *  1. Trova le pagine   → mapping (sitemaps + links, live progress), rules shown in a compact box
  *  2. Scegli le pagine  → filters and quick selection (all, none, new, modified, by site section), live counts
  *  3. Avvia il crawling → the sticky action bar's main button (light confirmation only for very large crawls)
- *  4. Risultato         → summary, "Vedi le pagine indicizzate", retry the errors
+ *  4. Risultato         → summary, "Vedi le pagine indicizzate"; every failed page with Riprova / Scarta (and "Scarta tutte"),
+ *                         in plain words ("Dettagli tecnici" folded away). A few failures next to the pages read are
+ *                         "Completato, 1 pagina da controllare", not "Errore" (lib/crawlErrors.js → jobOutcome).
  * While a crawl runs, a panel at the top shows progress, speed, remaining time and live counters, with Pausa/Riprendi
  * and Interrompi (crawler: POST /crawl/control); every page of the crawl shows its own state (GET /crawl/status).
  * The crawl runs on the crawler: leaving the page or closing the browser does not stop it, coming back shows it again.
@@ -77,21 +81,59 @@ export default function Crawling({ client, reload }) {
   const control = async (action) => {
     try { await callCrawler('/crawl/control', { client_id: client.id, action }) } catch (e) { setToast(e.message) }
   }
-  const retryErrors = async () => {
-    let urls = Object.entries(live).filter(([, s]) => s[0] === 'error').map(([u]) => u)
-    if (!urls.length && job?.started_at) {
-      const { data } = await supabase.from('wa_pages').select('url').eq('client_id', client.id).eq('kind', 'page').gte('last_failed_at', job.started_at).limit(2000)
-      urls = (data || []).map((p) => p.url)
-    }
-    if (!urls.length) return setToast('Nessuna pagina con errore da riprovare')
-    try { await callCrawler('/crawl', { client_id: client.id, urls }); setToast(`Nuovo tentativo su ${urls.length} pagine`); closeSummary() } catch (e) { setToast(e.message) }
+
+  // the failed pages of the last crawl: live states of the crawler, else (after a restart of the crawler) the pages
+  // whose last attempt failed during that job. "Scarta" hides them at once; "Annulla" brings them back.
+  const [discarded, setDiscarded] = useState(new Set())
+  const [dbFailed, setDbFailed] = useState([])
+  const [undo, setUndo] = useState(null)
+  const [acting, setActing] = useState(false)
+  const [exclTick, setExclTick] = useState(0) // exclusions changed here: the lists that show them read them again
+  useEffect(() => {
+    setDbFailed([])
+    if (!job || active || !(job.error_count > 0) || !job.started_at) return
+    supabase.from('wa_pages').select('url,error,last_error').eq('client_id', client.id).eq('kind', 'page').gte('last_failed_at', job.started_at).limit(2000)
+      .then(({ data, error }) => { if (!error) setDbFailed((data || []).map((p) => ({ url: p.url, detail: p.last_error || p.error || '' }))) })
+  }, [job?.id, job?.status])
+  const liveFailed = Object.entries(live).filter(([, s]) => s[0] === 'error').map(([url, s]) => ({ url, detail: s[1] || '' }))
+  const failed = (liveFailed.length ? liveFailed : dbFailed).filter((p) => !discarded.has(p.url))
+
+  const retry = async (urls) => {
+    const list = urls.filter((u) => !discarded.has(u))
+    if (!list.length) return setToast('Nessuna pagina con errore da riprovare')
+    setActing(true)
+    try { await callCrawler('/crawl', { client_id: client.id, urls: list }); setToast(list.length === 1 ? 'Nuovo tentativo sulla pagina' : `Nuovo tentativo su ${list.length} pagine`); closeSummary() } catch (e) { setToast(e.message) }
+    setActing(false)
+  }
+  const discard = async (urls) => {
+    if (!urls.length) return
+    setActing(true)
+    try {
+      const r = await discardPages(client.id, urls)
+      setDiscarded((cur) => new Set([...cur, ...urls])); setExclTick((n) => n + 1)
+      setUndo({
+        msg: urls.length === 1 ? 'Pagina scartata: nessun crawling la richiederà più.' : `${urls.length} pagine scartate: nessun crawling le richiederà più.`,
+        run: async () => {
+          try {
+            if (r.ids.length) await restoreExcluded(r.ids)
+            setDiscarded((cur) => { const n = new Set(cur); urls.forEach((u) => n.delete(u)); return n }); setExclTick((n) => n + 1)
+            if (r.refill.length) {
+              // pages that had content: indexed again, so nothing is lost
+              try { await callCrawler('/crawl', { client_id: client.id, urls: r.refill }); setToast('Ripristinate: le pagine che avevano contenuto vengono indicizzate di nuovo') } catch { setToast('Ripristinate. Per rimettere il loro contenuto usa “Riprova” quando il crawling in corso finisce') }
+            } else setToast(urls.length === 1 ? 'Pagina ripristinata' : 'Pagine ripristinate')
+          } catch (e) { setToast(e.message) }
+        },
+      })
+    } catch (e) { setToast(e.message) }
+    setActing(false)
   }
 
   return (
     <div className="col" style={{ gap: 16 }}>
-      <Toast msg={toast} />
+      <Toast msg={undo ? '' : toast} />
+      <UndoToast undo={undo} onClose={() => setUndo(null)} />
       {active && <CrawlPanel job={job} onControl={control} />}
-      {!active && summaryFor && <CrawlSummary job={summaryFor} live={live} onPages={() => { setTab('pages'); closeSummary() }} onRetry={retryErrors} onClose={closeSummary} />}
+      {!active && summaryFor && <CrawlSummary job={summaryFor} failed={failed} busy={acting} onPages={() => { setTab('pages'); closeSummary() }} onRetry={retry} onDiscard={discard} onClose={closeSummary} />}
       {!active && !summaryFor && <LastCrawl client={client} />}
       <CrawlNews client={client} setToast={setToast} onChange={reload} />
       <div className="tabs" role="tablist" aria-label="Sezioni del crawling">
@@ -99,10 +141,11 @@ export default function Crawling({ client, reload }) {
         <button type="button" role="tab" aria-selected={tab === 'pages'} className={`tab ${tab === 'pages' ? 'active' : ''}`} onClick={() => setTab('pages')}>Pagine indicizzate</button>
       </div>
       {tab === 'crawl'
-        ? <><SourcesCard client={client} reload={reload} setToast={setToast} active={active} /><CrawlFlow client={client} reload={reload} setToast={setToast} job={job} active={active} live={live} lastDone={lastDone} finished={!!summaryFor} /></>
+        ? <><SourcesCard client={client} reload={reload} setToast={setToast} active={active} /><CrawlFlow client={client} reload={reload} setToast={setToast} job={job} active={active} live={live} lastDone={lastDone} finished={!!summaryFor}
+            discarded={discarded} onRetry={retry} onDiscard={discard} acting={acting} exclTick={exclTick} /></>
         : <IndexedPages client={client} setToast={setToast} />}
       <CrawlHistory client={client} />
-      <ExcludedPages client={client} setToast={setToast} />
+      <ExcludedPages client={client} setToast={setToast} tick={exclTick} />
       <div className="card tight row between wrap" style={{ gap: 8 }}>
         <span className="small"><b style={{ color: 'var(--heading)' }}>Regole include/exclude{(client.crawl_sources || []).length ? ' del sito principale' : ''}</b> <span className="secondary">· valgono per il mapping, il crawling e i re-crawl automatici</span></span>
         <RulesEditor client={client} reload={reload} setToast={setToast} />
@@ -406,27 +449,31 @@ function CrawlPanel({ job, onControl }) {
   )
 }
 
-/** Step 4: what the finished crawl did. */
-function CrawlSummary({ job, live, onPages, onRetry, onClose }) {
+/** Step 4: what the finished crawl did, and the pages to check (Riprova / Scarta). */
+function CrawlSummary({ job, failed, busy, onPages, onRetry, onDiscard, onClose }) {
   const errors = job.error_count || 0
-  const items = [['Nuove', job.new_count], ['Aggiornate', job.updated_count], ['Invariate', job.unchanged_count], ['Rimosse', job.removed_count], ['Vuote', job.empty_count], ['Errori', errors]]
-  const failedLive = Object.values(live || {}).filter((s) => s[0] === 'error').length
-  const warn = job.status === 'done' && job.error
+  const o = jobOutcome(job)
+  const items = [['Nuove', job.new_count], ['Aggiornate', job.updated_count], ['Invariate', job.unchanged_count], ['Rimosse', job.removed_count], ['Vuote', job.empty_count], ['Da controllare', errors]]
+  const title = o.kind === 'check' ? `Completato, ${toCheckLabel(o.toCheck)}` : o.kind === 'done' ? 'Crawling completato' : o.kind === 'cancelled' ? 'Crawling interrotto' : o.kind === 'review' ? 'Aggiornamento da verificare' : 'Crawling non riuscito'
+  const msg = jobMessage(job.error)
   return (
     <div className="card crawl-panel" aria-live="polite">
       <div className="row between wrap" style={{ gap: 8 }}>
         <span className="row wrap" style={{ gap: 8 }}>
-          {job.status === 'done' ? <StatusBadge status="done" /> : job.status === 'cancelled' ? <span className="badge yellow">Interrotto</span> : <StatusBadge status={job.status === 'review' ? 'review' : 'failed'} />}
-          <b style={{ color: 'var(--heading)' }}>{job.status === 'done' ? 'Crawling completato' : job.status === 'cancelled' ? 'Crawling interrotto' : job.status === 'review' ? 'Aggiornamento da verificare' : 'Crawling terminato con errori'}</b>
+          {o.kind === 'check' || o.kind === 'done' ? <StatusBadge status="done" /> : <JobOutcomeBadge job={job} />}
+          <b style={{ color: 'var(--heading)' }}>{title}</b>
           <span className="small secondary">{job.finished_at ? fmtDateTime(job.finished_at) : ''}{job.duration_s != null ? ` · durata ${clock(job.duration_s)}` : ''}</span>
         </span>
         <button type="button" className="btn sm ghost" onClick={onClose}>Chiudi</button>
       </div>
       <dl className="crawl-stats">{items.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v ?? 0}</dd></div>)}</dl>
-      {(warn || (job.status !== 'done' && job.error)) && <div className={`callout ${job.status === 'error' ? 'danger' : 'warn'} small`} style={{ margin: '10px 0 0' }}>{job.error}</div>}
+      {/* a job counted as "da controllare" says it in its title and list: its old sentence stays in the details */}
+      {o.legacy ? <TechDetails tech={job.error} /> : (msg.text || msg.tech) && (
+        <div className={`callout ${o.kind === 'error' ? 'danger' : 'warn'} small`} style={{ margin: '10px 0 0' }}>{msg.text}<TechDetails tech={msg.tech} /></div>
+      )}
+      <FailedPagesList pages={failed} onRetry={onRetry} onDiscard={onDiscard} busy={busy} />
       <div className="row wrap" style={{ gap: 8, marginTop: 12 }}>
         <button type="button" className="btn primary" onClick={onPages}>Vedi le pagine indicizzate</button>
-        {(errors > 0 || failedLive > 0) && <button type="button" className="btn" onClick={onRetry}>Riprova le pagine con errore ({Math.max(errors, failedLive)})</button>}
       </div>
     </div>
   )
@@ -439,10 +486,10 @@ const PAGE_STATE = {
 function LiveState({ s }) {
   if (!s) return null
   const [cls, label] = PAGE_STATE[s[0]] || ['muted', s[0]]
-  return <span className={`badge ${cls}`} title={s[1] || undefined}>{label}{s[0] === 'done' && s[1] ? ` · ${s[1]}` : ''}</span>
+  return <span className={`badge ${cls}`} title={s[0] !== 'error' && s[1] ? s[1] : undefined}>{label}{s[0] === 'done' && s[1] ? ` · ${s[1]}` : ''}</span>
 }
 
-function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, finished }) {
+function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, finished, discarded, onRetry, onDiscard, acting, exclTick }) {
   const sources = useMemo(() => clientSources(client), [client.domain, client.crawl_sources, client.include_patterns, client.exclude_patterns])
   const [sourceId, setSourceId] = useState('main') // the source being searched: its own address and exclusion rules
   const source = sources.find((x) => x.id === sourceId) || sources[0]
@@ -463,7 +510,7 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
   const [starting, setStarting] = useState(false)
   const [stateFilter, setStateFilter] = useState('') // live list filter while crawling
   const [manualEx, setManualEx] = useState(new Set()) // "Elimina e non reindicizzare più": never selectable, never "Nuova"
-  useEffect(() => { loadExclusions(client.id).then(({ rows }) => setManualEx(new Set(rows.map((r) => r.url)))) }, [client.id, job?.id])
+  useEffect(() => { loadExclusions(client.id).then(({ rows }) => setManualEx(new Set(rows.map((r) => r.url)))) }, [client.id, job?.id, exclTick])
   useEffect(() => { if (manualEx.size) setSelected((cur) => { const s = new Set(cur); manualEx.forEach((u) => s.delete(u)); return s.size === cur.size ? cur : s }) }, [manualEx])
 
   useEffect(() => {
@@ -613,7 +660,7 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
       : !selected.size ? 'Seleziona almeno una pagina nell’elenco.' : ''
 
   const step = active ? 3 : finished ? 4 : mapping || !urls.length ? 1 : 2
-  const livePages = Object.entries(live || {})
+  const livePages = Object.entries(live || {}).filter(([u]) => !discarded.has(u)) // "Scarta" takes them out of the view
   const liveCounts = livePages.reduce((c, [, s]) => { c[s[0]] = (c[s[0]] || 0) + 1; return c }, {})
   const liveVisible = livePages.filter(([, s]) => !stateFilter || s[0] === stateFilter)
 
@@ -652,10 +699,15 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
         <div className="card">
           <div className="row between wrap" style={{ gap: 8, marginBottom: 8 }}>
             <div className="card-title" style={{ margin: 0 }}>{active ? '3. Pagine del crawling in corso' : '4. Pagine dell’ultimo crawling'}</div>
-            <select className="select" style={{ width: 'auto' }} aria-label="Filtra per stato" value={stateFilter} onChange={(e) => setStateFilter(e.target.value)}>
-              <option value="">Tutte ({livePages.length})</option>
-              {Object.entries(PAGE_STATE).map(([k, [, l]]) => <option key={k} value={k}>{l} ({liveCounts[k] || 0})</option>)}
-            </select>
+            <span className="row wrap" style={{ gap: 6 }}>
+              {(liveCounts.error || 0) > 1 && (
+                <button type="button" className="btn sm ghost" disabled={acting} onClick={() => onDiscard(livePages.filter(([, s]) => s[0] === 'error').map(([u]) => u))}>Scarta tutte le pagine con errore ({liveCounts.error})</button>
+              )}
+              <select className="select" style={{ width: 'auto' }} aria-label="Filtra per stato" value={stateFilter} onChange={(e) => setStateFilter(e.target.value)}>
+                <option value="">Tutte ({livePages.length})</option>
+                {Object.entries(PAGE_STATE).map(([k, [, l]]) => <option key={k} value={k}>{l} ({liveCounts[k] || 0})</option>)}
+              </select>
+            </span>
           </div>
           <div className="table-wrap" style={{ maxHeight: 360 }}>
             <table className="table stack">
@@ -663,8 +715,15 @@ function CrawlFlow({ client, reload, setToast, job, active, live, lastDone, fini
               <tbody>
                 {liveVisible.slice(0, 1500).map(([u, s]) => (
                   <tr key={u}>
-                    <td className="mono cell-main"><span className="truncate" style={{ maxWidth: 'min(720px, 58vw)' }} title={u}>{u}</span>{s[0] === 'error' && s[1] && <div className="small" style={{ color: 'var(--danger)', fontFamily: 'var(--font-ui)' }}>{s[1]}</div>}</td>
-                    <td data-label="Stato"><LiveState s={s} /></td>
+                    <td className="mono cell-main"><span className="truncate" style={{ maxWidth: 'min(720px, 58vw)' }} title={u}>{u}</span>{s[0] === 'error' && <FailedReason url={u} detail={s[1]} />}</td>
+                    <td data-label="Stato">
+                      <span className="col" style={{ gap: 6, alignItems: 'flex-start' }}>
+                        <LiveState s={s} />
+                        {s[0] === 'error' && (active
+                          ? <button type="button" className="btn sm ghost" disabled={acting} onClick={() => onDiscard([u])}>Scarta</button>
+                          : <FailedActions url={u} onRetry={onRetry} onDiscard={onDiscard} busy={acting} />)}
+                      </span>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1008,10 +1067,12 @@ function IndexedPages({ client, setToast }) {
                   <td><input type="checkbox" className="checkbox" checked={sel.has(p.id)} onChange={() => toggle(p.id)} /></td>
                   <td className="cell-main">
                     <a className="mono truncate" href={p.url} title={p.url} target="_blank" rel="noopener" style={{ maxWidth: 'min(480px, 24vw)', color: 'var(--text)' }}>{p.url}</a>
-                    <div className="small secondary truncate" style={{ maxWidth: 'min(480px, 24vw)' }}>{multi && srcOf[p.id] ? <><span className="badge muted" title={srcOf[p.id].url}>{sourceName(srcOf[p.id])}</span>{' '}</> : null}{staleById[p.id] ? <><StaleBadge year={staleById[p.id]} />{' '}</> : null}{p.title || ''}{p.error ? ` · ${p.error}` : ''}</div>
+                    <div className="small secondary truncate" style={{ maxWidth: 'min(480px, 24vw)' }}>{multi && srcOf[p.id] ? <><span className="badge muted" title={srcOf[p.id].url}>{sourceName(srcOf[p.id])}</span>{' '}</> : null}{staleById[p.id] ? <><StaleBadge year={staleById[p.id]} />{' '}</> : null}{p.title || ''}{p.error && p.status !== 'failed' && !/^Ultimo tentativo fallito/.test(p.error) ? ` · ${p.error}` : ''}</div>
+                    {p.status === 'failed' && <div style={{ maxWidth: 520 }}><FailedReason url={p.url} detail={p.error || p.last_error} /></div>}
                     {p.last_error && p.status !== 'failed' && (
                       <div className="small" style={{ color: 'var(--yellow)', maxWidth: 520 }}>
-                        Ultimo tentativo fallito{p.last_failed_at ? ` (${fmtDateTime(p.last_failed_at)})` : ''}: {p.last_error}. Il contenuto indicizzato resta attivo.
+                        Ultimo tentativo fallito{p.last_failed_at ? ` (${fmtDateTime(p.last_failed_at)})` : ''}: {/^Non trovata/.test(p.last_error) ? p.last_error : pageError(p.url, p.last_error).file ? 'è un file, non una pagina web' : 'la pagina non si è aperta'}. Il contenuto indicizzato resta attivo.
+                        {!/^Non trovata/.test(p.last_error) && <TechDetails tech={p.last_error} />}
                       </div>
                     )}
                   </td>
@@ -1074,12 +1135,12 @@ function CrawlHistory({ client }) {
                 <tr key={j.id} className={detail ? 'has-detail' : ''}>
                   <td className="mono small nowrap cell-main">{fmtDateTime(j.started_at || j.created_at)}</td>
                   <td className="small nowrap" data-label="Tipo">{TRIGGER_LABEL[j.trigger] || 'Manuale'}</td>
-                  <td className="nowrap" data-label="Esito">{j.status === 'cancelled' ? <span className="badge yellow">Interrotto</span> : <StatusBadge status={JOB_BADGE[j.status] || j.status} />}</td>
+                  <td className="nowrap" data-label="Esito">{FINISHED.includes(j.status) ? <JobOutcomeBadge job={j} /> : <StatusBadge status={JOB_BADGE[j.status] || j.status} />}</td>
                   <td className="num" data-label="Nuove">{n(j, 'new_count')}</td>
                   <td className="num" data-label="Aggiornate">{n(j, 'updated_count')}</td>
                   <td className="num" data-label="Invariate">{n(j, 'unchanged_count')}</td>
                   <td className="num" data-label="Rimosse">{n(j, 'removed_count')}</td>
-                  <td className="num" data-label="Errori" style={j.error_count > 0 ? { color: 'var(--danger)' } : undefined}>{n(j, 'error_count')}</td>
+                  <td className="num" data-label="Errori" style={j.error_count > 0 ? { color: jobOutcome(j).kind === 'error' ? 'var(--danger)' : 'var(--yellow)' } : undefined}>{n(j, 'error_count')}</td>
                   <td className="mono small nowrap" data-label="Durata">{FINISHED.includes(j.status) && j.status !== 'skipped' ? jobDuration(j) : ''}</td>
                 </tr>,
                 detail ? (
@@ -1089,7 +1150,8 @@ function CrawlHistory({ client }) {
                       {j.mapped_count != null ? <span className="secondary">{j.mapped_count} URL {FINISHED.includes(j.status) ? 'trovati' : 'nella sitemap'}</span> : null}
                       {j.resumed_count > 0 ? <span className="secondary"> · ripreso dopo un riavvio</span> : null}
                       {missing ? <span className="secondary">{j.mapped_count != null ? ' · ' : ''}{missing}</span> : null}
-                      {j.error ? <div style={{ color: j.status === 'error' ? 'var(--danger)' : j.status === 'review' ? 'var(--yellow)' : 'var(--textSecondary)' }}>{j.error}</div> : null}
+                      {j.error ? (jobOutcome(j).legacy ? <TechDetails tech={j.error} />
+                        : <JobMessage msg={j.error} className="" color={j.status === 'error' ? 'var(--danger)' : j.status === 'review' ? 'var(--yellow)' : 'var(--textSecondary)'} />) : null}
                     </td>
                   </tr>
                 ) : null,
@@ -1104,13 +1166,13 @@ function CrawlHistory({ client }) {
 
 /* ------------------------------ EXCLUDED PAGES ------------------------------ */
 /** Pages deleted with "Elimina e non reindicizzare più": never indexed again until "Ripristina". */
-function ExcludedPages({ client, setToast }) {
+function ExcludedPages({ client, setToast, tick }) {
   const [rows, setRows] = useState(null)
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState('')
   const load = () => loadExclusions(client.id).then(({ rows: r }) => setRows(r))
-  useEffect(() => { load() }, [client.id])
+  useEffect(() => { load() }, [client.id, tick])
   useEffect(() => {
     const ch = supabase.channel(`excl-${client.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'wa_crawl_exclusions', filter: `client_id=eq.${client.id}` }, () => load())
@@ -1137,7 +1199,7 @@ function ExcludedPages({ client, setToast }) {
         <div>
           <div className="card-title" style={{ margin: 0 }}>Pagine escluse <span className="badge muted">{rows.length}</span></div>
           <div className="small secondary" style={{ marginTop: 4 }}>
-            Eliminate con “Elimina e non reindicizzare più”: nessun crawling o aggiornamento le richiede di nuovo e non tornano mai come nuove.
+            Eliminate con “Elimina e non reindicizzare più” o scartate dopo un errore: nessun crawling o aggiornamento le richiede di nuovo e non tornano mai come nuove.
             Quelle escluse dalle regole si gestiscono in “Regole include/exclude”.
           </div>
         </div>
@@ -1152,7 +1214,7 @@ function ExcludedPages({ client, setToast }) {
               <tbody>
                 {visible.map((r) => (
                   <tr key={r.id}>
-                    <td className="cell-main"><span className="mono truncate" style={{ maxWidth: 'min(560px, 50vw)' }} title={r.url}>{r.url}</span>{r.title && <div className="small secondary truncate" style={{ maxWidth: 'min(560px, 50vw)' }}>{r.title}</div>}</td>
+                    <td className="cell-main"><span className="mono truncate" style={{ maxWidth: 'min(560px, 50vw)' }} title={r.url}>{r.url}</span>{(r.title || r.reason === 'error') && <div className="small secondary truncate" style={{ maxWidth: 'min(560px, 50vw)' }}>{r.reason === 'error' ? 'Scartata dopo un errore' : ''}{r.reason === 'error' && r.title ? ' · ' : ''}{r.title || ''}</div>}</td>
                     <td className="mono small nowrap" data-label="Esclusa il">{fmtDateTime(r.created_at)}</td>
                     <td className="col-actions"><span className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
                       <button type="button" className="btn sm" disabled={busy === r.id} onClick={() => restore(r, false)}>Ripristina</button>

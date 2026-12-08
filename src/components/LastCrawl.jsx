@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { StatusBadge } from './ui'
 import { fmtDateTime } from '../lib/utils'
+import { jobOutcome } from '../lib/crawlErrors'
+import { JobOutcomeBadge, JobMessage, TechDetails } from './CrawlErrors'
 
 const BASE = 'id,status,trigger,created_at,started_at,finished_at,total_count,done_count,error_count,new_count,updated_count,unchanged_count,removed_count,error,current_url'
 const EXTRA = ',empty_count,duration_s,resumed_count' // migration 0015
@@ -75,7 +77,7 @@ export default function LastCrawl({ client, pagesIndexed, compact = false }) {
     ['Aggiornate', last.updated_count],
     ['Invariate', last.unchanged_count],
     ['Rimosse', last.removed_count],
-    ['Errori', last.error_count, last.error_count > 0],
+    ['Da controllare', last.error_count, last.error_count > 0 && jobOutcome(last).kind === 'error'],
     ['Durata', jobDuration(last)],
   ] : []
 
@@ -86,7 +88,7 @@ export default function LastCrawl({ client, pagesIndexed, compact = false }) {
         {last && (
           <span className="row small secondary" style={{ gap: 8 }}>
             {fmtDateTime(last.finished_at || last.started_at || last.created_at)} · {TRIGGER[last.trigger] || 'manuale'}
-            <StatusBadge status={last.status === 'error' ? 'failed' : last.status === 'review' ? 'review' : 'done'} />
+            <JobOutcomeBadge job={last} />
           </span>
         )}
       </div>
@@ -116,7 +118,8 @@ export default function LastCrawl({ client, pagesIndexed, compact = false }) {
               Lette {read} pagine, indicizzate {pagesIndexed}: {notIndexed === 1 ? 'una pagina non è indicizzata perché' : `${notIndexed} pagine non sono indicizzate perché`} senza testo utile, escluse o disattivate dopo la lettura.
             </div>
           )}
-          {last.error && <div className="small" style={{ marginTop: 8, color: last.status === 'error' ? 'var(--danger)' : 'var(--yellow)' }}>{last.error}</div>}
+          {last.error && (jobOutcome(last).legacy ? <TechDetails tech={last.error} />
+            : <JobMessage msg={last.error} style={{ marginTop: 8 }} color={last.status === 'error' ? 'var(--danger)' : 'var(--yellow)'} />)}
         </>
       )}
       <div className="row between wrap small" style={{ gap: 8, marginTop: 12 }}>

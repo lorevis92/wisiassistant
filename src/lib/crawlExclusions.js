@@ -22,6 +22,32 @@ export async function excludeForever(clientId, pages, reason = 'manual') {
   return list.length
 }
 
+/**
+ * "Scarta" on pages that failed in a crawl, by URL: they go in the exclusions (reason 'error') like "Elimina e non
+ * reindicizzare più", and their row (a failed attempt, or an indexed page whose last attempt failed) is deleted.
+ * Returns what "Annulla" needs: the exclusions just added and the URLs that had content (indexed again on undo).
+ */
+export async function discardPages(clientId, urls) {
+  const list = Array.from(new Set((urls || []).filter(Boolean)))
+  if (!list.length) return { ids: [], refill: [] }
+  const rows = []
+  for (let i = 0; i < list.length; i += 50) {
+    const { data } = await supabase.from('wa_pages').select('id,url,title,chunk_count').eq('client_id', clientId).eq('kind', 'page').in('url', list.slice(i, i + 50))
+    rows.push(...(data || []))
+  }
+  const byUrl = Object.fromEntries(rows.map((r) => [r.url, r]))
+  const ins = list.map((u) => ({ client_id: clientId, url: u, title: byUrl[u]?.title || null, reason: 'error' }))
+  // already excluded URLs are left as they are and not returned: "Annulla" only takes back what this call added
+  const { data: added, error } = await supabase.from('wa_crawl_exclusions').upsert(ins, { onConflict: 'client_id,url', ignoreDuplicates: true }).select('id,url')
+  if (error) throw new Error(missingMigration(error) ? 'Per scartare le pagine esegui la migrazione 0025_robust_recrawl.sql' : error.message)
+  const ids = rows.map((r) => r.id)
+  for (let i = 0; i < ids.length; i += 200) {
+    const { error: e2 } = await supabase.from('wa_pages').delete().in('id', ids.slice(i, i + 200))
+    if (e2) throw new Error(e2.message)
+  }
+  return { ids: (added || []).map((r) => r.id), refill: rows.filter((r) => (r.chunk_count || 0) > 0).map((r) => r.url) }
+}
+
 export async function restoreExcluded(ids) {
   const { error } = await supabase.from('wa_crawl_exclusions').delete().in('id', ids)
   if (error) throw new Error(error.message)

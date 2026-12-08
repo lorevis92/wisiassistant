@@ -40,6 +40,12 @@ export const AUTO_RULES = [
     desc: 'Amministrazione, feed, ricerca interna, anteprime, newsletter e mappe del sito (contengono solo link).',
     examples: ['/wp-admin', '/wp-login.php', '/feed', '?s=', '?preview=', '/sitemap.html', '/mappa-del-sito', '?action='],
   },
+  {
+    id: 'files',
+    label: 'File che non sono pagine',
+    desc: 'Documenti Word, Excel e PowerPoint, archivi, immagini, audio e video: non si leggono come pagine. I PDF restano come prima.',
+    examples: ['.rtf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.odt', '.zip', '.jpg', '.png', '.mp4'],
+  },
 ]
 
 export const AUTO_RULE_LABEL = Object.fromEntries(AUTO_RULES.map((r) => [r.id, r.label]))
