@@ -111,7 +111,7 @@ export function fastModelFor(modelKey: string) {
   const provider = modelKey.split('/')[0]
   const fast: Record<string, string> = {
     anthropic: 'anthropic/claude-haiku-5-5',
-    openai: 'openai/gpt-5-nano',
+    openai: 'openai/gpt-5-mini', // gpt-5-nano is retired on 11 December 2026
     google: 'google/gemini-2.5-flash-lite',
     mistral: 'mistral/mistral-small-latest',
     xai: 'xai/grok-4-fast-non-reasoning',

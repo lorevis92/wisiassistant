@@ -123,8 +123,8 @@ tabella e per cliente.
 | Clienti con `model = 'openai/gpt-5-nano'` impostato a mano | | da controllare con la query 5 (dalla dashboard non si può scegliere) | passarli ad `anthropic/claude-haiku-5-5` (predefinito dell'app) o `openai/gpt-5-mini` |
 | Altri modelli dell'elenco (Gemini 2.5, Mistral `-latest`, Grok 4 Fast, Llama 3.3 su Groq) | | nessuna data nota nel codice: **da verificare** sulle pagine di dismissione dei provider | – |
 
-Non ho cambiato il codice (analisi in sola lettura): la modifica di `fastModelFor` è una riga e va fatta prima dell'11
-dicembre.
+Aggiornamento 8 dicembre 2026: `fastModelFor` ora usa `openai/gpt-5-mini`. Il cambio vale dopo aver ripubblicato le
+funzioni che rispondono ai visitatori (`chat`, `telegram-webhook`, `whatsapp-webhook`), prima dell'11 dicembre.
 
 Tre interventi possibili sui costi (non applicati):
 - **Prompt caching** sulle parti fisse (regole + istruzioni, ~1.900 token): oggi la data e l'ora sono scritte prima delle
