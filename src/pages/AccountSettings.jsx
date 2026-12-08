@@ -5,14 +5,27 @@ import { useAuth, nameMetadata } from '../lib/auth'
 import { useTheme } from '../lib/theme'
 import { Toast, useToast, ConfirmModal } from '../components/ui'
 import { Avatar, signOut } from '../components/Account'
+import WaitlistAdmin from './WaitlistAdmin'
 
-const SECTIONS = [['profilo', 'Profilo'], ['piano', 'Piano'], ['aspetto', 'Aspetto']]
+const BASE_SECTIONS = [['profilo', 'Profilo'], ['piano', 'Piano'], ['aspetto', 'Aspetto']]
+const ADMIN_SECTIONS = [['lista-attesa', 'Lista d’attesa']]
 
-/** Account settings, from the account menu: Profilo, Piano, Aspetto, Esci. */
+/** Platform administrator (wa_admins): null while checking. */
+function usePlatformAdmin() {
+  const [on, setOn] = useState(null)
+  useEffect(() => { supabase.rpc('wa_is_admin').then(({ data, error }) => setOn(!error && data === true), () => setOn(false)) }, [])
+  return on
+}
+
+/** Account settings, from the account menu: Profilo, Piano, Aspetto, Esci; Lista d’attesa for platform admins. */
 export default function AccountSettings() {
   const { section = 'profilo' } = useParams()
   const nav = useNavigate()
   const [toast, setToast] = useToast()
+  const platformAdmin = usePlatformAdmin()
+  const SECTIONS = platformAdmin ? [...BASE_SECTIONS, ...ADMIN_SECTIONS] : BASE_SECTIONS
+  const adminOnly = ADMIN_SECTIONS.some(([k]) => k === section)
+  if (adminOnly && platformAdmin === null) return null
   if (!SECTIONS.some(([k]) => k === section)) return <Navigate to="/settings" replace />
   return (
     <div className="page settings-page">
@@ -34,6 +47,7 @@ export default function AccountSettings() {
           {section === 'profilo' && <Profile setToast={setToast} />}
           {section === 'piano' && <Plan />}
           {section === 'aspetto' && <Appearance />}
+          {section === 'lista-attesa' && <WaitlistAdmin setToast={setToast} />}
         </div>
       </div>
     </div>

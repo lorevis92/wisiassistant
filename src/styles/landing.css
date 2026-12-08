@@ -184,14 +184,17 @@
 .lp-agenda-row b { font-size: 14.5px; color: var(--heading); }
 .lp-agenda-row small { font-size: 12.5px; color: var(--textSecondary); }
 .lp-agenda-row.is-dim { opacity: 0.6; }
-.lp-clients { margin-top: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.lp-clients-note { width: 100%; margin: 0 0 4px; font-size: 13px; color: var(--textSecondary); }
+.lp-clients { margin-top: auto; display: grid; gap: 8px; }
+.lp-clients-note { margin: 0 0 2px; font-size: 13px; color: var(--textSecondary); }
+.lp-client-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; column-gap: 12px; align-items: center; min-height: 54px; padding: 10px 14px; border-radius: 14px; background: var(--surfaceAlt); border: 1px solid var(--borderStrong); }
+.lp-client-row i { width: 28px; height: 28px; }
+.lp-client-row small { text-align: right; }
+.lp-client-row b { font-size: 14.5px; color: var(--heading); white-space: nowrap; }
+.lp-client-row small { font-size: 12.5px; color: var(--textSecondary); }
+.lp-client-row:nth-of-type(2) i { background: rgba(34, 230, 214, 0.24); }
+.lp-client-row.is-dim { opacity: 0.6; }
 
-.lp-clients > span { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: var(--r-pill); background: var(--surfaceAlt); border: 1px solid var(--borderStrong); font-size: 13.5px; color: var(--text); }
 .lp-clients i { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 600 11px/1 var(--font-display); font-style: normal; color: var(--heading); background: rgba(139, 108, 255, 0.28); }
-.lp-clients > span:nth-child(3) i { background: rgba(34, 230, 214, 0.24); }
-.lp-clients > span:nth-child(4) i { background: rgba(95, 168, 242, 0.28); }
-.lp-clients > span:last-child { color: var(--textSecondary); }
 
 /* ------------------------------------------------------------------ how it works */
 .lp-steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; counter-reset: none; }
@@ -218,8 +221,11 @@
 .lp-photo:nth-child(2) { margin-top: 64px; }
 .lp-photo img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: calc(var(--lp-window) - 1px); transition: transform 1.2s var(--ease); }
 .lp-photo:hover img { transform: scale(1.03); }
-.lp-photo::after { content: ''; position: absolute; inset: 45% 0 0; border-radius: 0 0 calc(var(--lp-window) - 1px) calc(var(--lp-window) - 1px); background: linear-gradient(transparent, rgba(5, 7, 11, 0.9)); pointer-events: none; }
-.lp-photo figcaption { position: absolute; left: 22px; right: 22px; bottom: 20px; z-index: 1; font-family: var(--font-display); font-weight: 600; font-size: clamp(19px, 1.9vw, 24px); line-height: 1.15; letter-spacing: -0.035em; color: #FFFFFF; text-wrap: balance; }
+.lp-photo::after { content: ''; position: absolute; inset: 38% 0 0; border-radius: 0 0 calc(var(--lp-window) - 1px) calc(var(--lp-window) - 1px); background: linear-gradient(rgba(5, 7, 11, 0), rgba(5, 7, 11, 0.55) 45%, rgba(5, 7, 11, 0.94)); pointer-events: none; }
+.lp-photo figcaption { position: absolute; left: 22px; right: 22px; bottom: 20px; z-index: 1; font-family: var(--font-display); font-weight: 600; font-size: clamp(20px, 1.9vw, 24px); line-height: 1.15; letter-spacing: -0.035em; color: #FFFFFF; text-wrap: balance; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6), 0 2px 18px rgba(0, 0, 0, 0.45); }
+/* the trattoria was shot after closing, in a dim room: lifted a little so the owner reads */
+.lp-photo-trattoria img { filter: brightness(1.32) contrast(1.06) saturate(1.06); }
+.lp-photo-when { position: absolute; top: 16px; left: 16px; z-index: 1; padding: 5px 10px; border-radius: var(--r-pill); font: 500 12.5px/1 var(--font-mono); color: #FFFFFF; background: rgba(5, 7, 11, 0.62); border: 1px solid rgba(255, 255, 255, 0.14); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 
 /* ------------------------------------------------------------------ agencies */
 .lp-agency { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: clamp(32px, 6vw, 88px); align-items: center; }
@@ -229,11 +235,11 @@
 .lp-compare { margin: 44px 0 0; padding: clamp(20px, 2.6vw, 30px); border-radius: 22px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--edge); }
 .lp-compare figcaption { font-size: 14px; font-weight: 600; color: var(--heading); margin-bottom: 20px; }
 .lp-compare ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 16px; }
-.lp-compare li { display: grid; grid-template-columns: 148px minmax(0, 1fr) 96px; gap: 14px; align-items: center; }
+.lp-compare li { display: grid; grid-template-columns: 148px minmax(0, 1fr) 128px; gap: 14px; align-items: center; }
 .lp-compare-name { font-size: 14.5px; color: var(--textSecondary); }
 .lp-compare-track { height: 14px; border-radius: var(--r-pill); background: var(--surfaceAlt); }
 .lp-compare-track span { display: block; height: 100%; width: var(--w); border-radius: inherit; background: rgba(163, 174, 194, 0.34); }
-.lp-compare li b { justify-self: end; font: 600 20px/1 var(--font-display); letter-spacing: -0.03em; color: var(--textSecondary); }
+.lp-compare li b { justify-self: end; white-space: nowrap; font: 600 20px/1 var(--font-display); letter-spacing: -0.03em; color: var(--textSecondary); }
 .lp-compare li b small { font: 500 12px/1 var(--font-ui); letter-spacing: 0; margin-left: 2px; color: var(--textMuted); }
 .lp-compare li.is-us .lp-compare-name { color: var(--heading); font-weight: 600; }
 .lp-compare li.is-us .lp-compare-track span { background: var(--grad); box-shadow: var(--glow-soft); }
@@ -243,7 +249,7 @@
 /* ------------------------------------------------------------------ pricing */
 .lp-sub { margin: -28px 0 clamp(36px, 5vw, 56px); }
 .lp-plans { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
-.lp-plan { display: flex; flex-direction: column; padding: 24px 22px; border-radius: 22px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--edge); }
+.lp-plan { display: flex; flex-direction: column; padding: 24px 20px; border-radius: 22px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--edge); }
 .lp-plan header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-height: 26px; }
 .lp-plan h3 { font: 600 15px/1.2 var(--font-ui); color: var(--heading); margin: 0; }
 .lp-price { margin: 18px 0 22px; display: flex; align-items: baseline; gap: 4px; }
@@ -253,7 +259,7 @@
 .lp-plan li { display: flex; gap: 9px; align-items: flex-start; font-size: 14.5px; line-height: 1.4; color: var(--text); }
 .lp-plan li .lp-ic { color: var(--primary); margin-top: 1px; }
 .lp-plan li:first-child { color: var(--heading); font-weight: 600; }
-.lp-plan .lp-btn { margin-top: auto; width: 100%; white-space: normal; text-align: center; font-size: 14.5px; }
+.lp-plan .lp-btn { margin-top: auto; width: 100%; white-space: nowrap; text-align: center; font-size: 13.5px; padding-inline: 10px; letter-spacing: -0.01em; }
 .lp-plan.is-pick {
   border-color: transparent; position: relative;
   background: radial-gradient(260px 180px at 100% 0%, rgba(139, 108, 255, 0.18), transparent 70%) padding-box, linear-gradient(var(--surface), var(--surface)) padding-box, var(--grad) border-box;
@@ -293,11 +299,44 @@
 .lp-foot small { margin-left: auto; color: var(--textMuted); font-size: 13px; }
 
 /* ------------------------------------------------------------------ legal placeholder */
+/* ------------------------------------------------------------------ the day, as a thread through the page */
+.lp-when { display: flex; align-items: center; gap: 10px; margin: 0 0 18px; font: 500 14px/1 var(--font-mono); color: var(--textSecondary); }
+.lp-when::after { content: ''; width: 64px; height: 1px; background: linear-gradient(90deg, var(--borderStrong), transparent); }
+.lp-when-dot { width: 11px; height: 11px; border-radius: 50%; background: var(--bg); border: 1px solid var(--borderStrong); }
+
+/* ------------------------------------------------------------------ waiting list */
+html:has(.lp-dialog[open]) { overflow: hidden; }
+.lp-dialog { width: min(480px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 1px solid transparent; border-radius: 24px; color: var(--text); background: linear-gradient(var(--surface), var(--surface)) padding-box, linear-gradient(140deg, rgba(34, 230, 214, 0.45), rgba(255, 255, 255, 0.06) 45%, rgba(139, 108, 255, 0.5)) border-box; box-shadow: var(--shadow-2); overflow: auto; }
+.lp-dialog::backdrop { background: rgba(3, 4, 8, 0.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.lp-dialog-in { position: relative; padding: 30px 28px 26px; }
+.lp-dialog-x { position: absolute; top: 14px; right: 14px; width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 12px; background: transparent; color: var(--textSecondary); cursor: pointer; }
+.lp-dialog-x:hover { background: var(--surfaceAlt); color: var(--heading); }
+.lp-dialog form { display: grid; gap: 16px; }
+.lp-dialog .lp-h3 { margin: 0; padding-right: 40px; }
+.lp-wl-lead { margin: -6px 0 4px; font-size: 15px; line-height: 1.5; color: var(--textSecondary); }
+.lp-wl-field { display: grid; gap: 7px; font-size: 14px; font-weight: 600; color: var(--heading); }
+.lp-wl-field small { font-weight: 400; color: var(--textMuted); }
+.lp-wl-field input, .lp-wl-field select { width: 100%; min-height: 48px; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--borderStrong); background: var(--surfaceAlt); color: var(--heading); font: 400 16px/1.3 var(--font-ui); }
+.lp-wl-field input:focus-visible, .lp-wl-field select:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; border-color: transparent; }
+.lp-wl-kind { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; padding: 0; border: 0; }
+.lp-wl-kind legend { padding: 0; margin-bottom: 7px; font-size: 14px; font-weight: 600; color: var(--heading); }
+.lp-wl-kind label { position: relative; display: flex; align-items: center; justify-content: center; min-height: 46px; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--borderStrong); background: var(--surfaceAlt); font-size: 14.5px; font-weight: 500; color: var(--textSecondary); cursor: pointer; text-align: center; }
+.lp-wl-kind label.is-on { border-color: var(--primaryBorder); background: var(--primaryLight); color: var(--heading); }
+.lp-wl-kind input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.lp-wl-kind label:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.lp-wl-trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.lp-wl-err { margin: 0; padding: 10px 12px; border-radius: 12px; font-size: 14px; color: var(--coral, #FF7A7A); background: rgba(255, 107, 107, 0.1); border: 1px solid rgba(255, 107, 107, 0.3); }
+.lp-dialog form .lp-btn { width: 100%; margin-top: 4px; }
+.lp-wl-fine { margin: -4px 0 0; font-size: 12.5px; color: var(--textMuted); text-align: center; }
+.lp-wl-done { display: grid; justify-items: center; gap: 12px; padding: 18px 0 6px; text-align: center; }
+.lp-wl-done p { margin: 0 0 10px; color: var(--textSecondary); font-size: 16px; }
+.lp-wl-ok { width: 56px; height: 56px; display: grid; place-items: center; border-radius: 50%; color: var(--primary); background: var(--primaryLight); border: 1px solid var(--primaryBorder); }
+
 .lp-legal { max-width: 720px; margin: 0 auto; padding: 32px var(--lp-pad) 80px; display: grid; gap: 28px; justify-items: start; }
 .lp-legal .lp-h2 { margin: 40px 0 0; }
 
 /* ------------------------------------------------------------------ responsive */
-@media (max-width: 1180px) {
+@media (max-width: 1320px) {
   .lp-plans { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 1040px) {

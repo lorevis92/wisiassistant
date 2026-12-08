@@ -13,6 +13,13 @@ import { emailHtml, emailText, escHtml, p, type EmailParts } from '../_shared/em
  *       in the app ("Inviti ricevuti") with Accept / Decline.
  *     If the Supabase invite fails (e.g. an unconfirmed account already exists) Resend is used when configured.
  *
+ *  { mode: 'waitlist', id, token } → invitation for someone on the waiting list (migration 0035), platform admins only:
+ *     - Resend configured: email with a link to /signup?invito=… (or to the sign-in page if the address already has an
+ *       account; that account can now create its organization).
+ *     - no Resend and no account yet: Supabase Auth invite (inviteUserByEmail → /welcome, then "Crea la tua
+ *       organizzazione" on the home page).
+ *     - otherwise not sent: the admin copies the link from the page.
+ *
  * Security: the caller must see the invite through RLS (org owner/admin, or the collaborator who created it) and the
  * token must match the stored hash (only who just created / renewed it has it). Links are built server side.
  */
@@ -39,6 +46,61 @@ function inviteEmail(org: string, role: string, link: string, expires: string, e
   }
 }
 
+/** "Your place is ready" email for the waiting list. */
+function waitlistEmail(link: string, expires: string, existing: boolean): EmailParts {
+  return {
+    preheader: 'Il tuo posto su Sardesk è pronto.',
+    title: 'Il tuo posto è pronto',
+    body: [
+      p('Ciao, grazie per l’attesa: puoi entrare in Sardesk e creare il tuo assistente.'),
+      p(existing
+        ? 'Accedi con il tuo account: nella pagina iniziale trovi “Crea la tua organizzazione”.'
+        : 'Crea il tuo account con questo indirizzo email. Dopo la conferma, crei la tua organizzazione e il primo assistente.'),
+    ],
+    button: { label: existing ? 'Accedi a Sardesk' : 'Crea il tuo account', url: escHtml(link) },
+    note: `Il link vale fino al ${escHtml(expires)}.`,
+    footer: 'Hai ricevuto questa email perché ti sei messo in lista d’attesa su Sardesk. Se non sei stato tu, puoi ignorarla.',
+  }
+}
+
+async function sendWaitlist(req: Request, b: any) {
+  const { data: isAdmin } = await userClient(req).rpc('wa_is_admin')
+  if (isAdmin !== true) return err('Solo per gli amministratori di Sardesk', 403)
+  const sb = admin()
+  const { data: w } = await sb.from('wa_waitlist').select('id,email,invite_token_hash,invite_expires_at,invite_target_existed').eq('id', b.id).maybeSingle()
+  if (!w || !w.invite_token_hash) return err('Richiesta non trovata', 404)
+  if (new Date(w.invite_expires_at) <= new Date()) return err('Invito scaduto: crealo di nuovo', 400)
+  if (typeof b.token !== 'string' || (await sha256(b.token)) !== w.invite_token_hash) return err('Link non valido', 403)
+  const origin = req.headers.get('Origin') || ''
+  const base = (Deno.env.get('PUBLIC_APP_URL') || (/^https?:\/\/[^\s/]+$/i.test(origin) ? origin : '')).replace(/\/+$/, '')
+  const existing = w.invite_target_existed === true
+  const link = existing ? `${base}/login` : `${base}/signup?invito=${b.token}`
+  const expires = new Date(w.invite_expires_at).toLocaleDateString('it-CH')
+  const record = (patch: Record<string, unknown>) => sb.from('wa_waitlist').update(patch).eq('id', w.id)
+  try {
+    if (hasResend()) {
+      const mail = waitlistEmail(link, expires, existing)
+      await sendEmail([w.email], 'Il tuo posto su Sardesk è pronto', emailHtml(mail), emailText(mail))
+      await record({ invite_sent_at: new Date().toISOString(), invite_channel: 'resend', invite_error: null })
+      return json({ sent: true, channel: 'resend' })
+    }
+    if (!existing) {
+      const { error } = await sb.auth.admin.inviteUserByEmail(w.email, { redirectTo: base ? `${base}/welcome` : undefined, data: { invited_by_app: 'sardesk', waitlist: true } })
+      if (!error) {
+        await record({ invite_sent_at: new Date().toISOString(), invite_channel: 'supabase', invite_error: null })
+        return json({ sent: true, channel: 'supabase' })
+      }
+      await record({ invite_error: error.message })
+      return json({ sent: false, reason: error.message })
+    }
+    await record({ invite_error: 'Resend non configurato' })
+    return json({ sent: false, reason: 'Resend non configurato' })
+  } catch (e) {
+    await record({ invite_error: (e as Error).message })
+    return json({ sent: false, reason: (e as Error).message })
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
   let b: any
@@ -46,6 +108,7 @@ Deno.serve(async (req) => {
   const user = await getUser(req)
   if (!user) return err('Non autorizzato', 401)
   if (b.mode === 'status') return json({ resend: hasResend() })
+  if (b.mode === 'waitlist') return await sendWaitlist(req, b)
 
   const { data: inv } = await userClient(req).from('wa_invites')
     .select('id,email,role,token_hash,expires_at,accepted_at,revoked_at,declined_at,target_existed,org:wa_organizations(name)')

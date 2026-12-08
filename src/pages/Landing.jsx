@@ -1,16 +1,127 @@
-import { useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Logo, Mark } from '../components/Brand'
+import { supabase } from '../lib/supabase'
 import '../styles/landing.css'
 
 /**
  * Public landing page at "/" for visitors who are not signed in (signed-in users go straight to the app, see App.jsx).
  * Copy fixed by the owner; the photos are in public/landing (WebP, three widths each).
- * Sign-up buttons lead to the existing /signup; plans and payments are not wired yet.
+ * Sign-up buttons: while wa_settings.public_signup is off they open the waiting-list form (wa_waitlist_join, migration
+ * 0035) with the plan they name already chosen; when it is on they lead to /signup as before. "Avvisami quando è
+ * pronto" (Business, not available yet) always opens the form. Plans and payments are not wired yet.
  */
 
 const CONTACT = String(import.meta.env.VITE_CONTACT_EMAIL || 'ciao@sardesk.app')
-const notifyHref = `mailto:${CONTACT}?subject=${encodeURIComponent('Avvisami quando Sardesk Business è pronto')}`
+
+/* ---------------------------------------------------------------- sign-up buttons and waiting list */
+const CtaCtx = createContext(() => false)
+
+/** true / false once wa_settings.public_signup is read; null while loading (treated as closed). */
+function usePublicSignupOn() {
+  const [on, setOn] = useState(null)
+  useEffect(() => {
+    let live = true
+    supabase.from('wa_settings').select('value').eq('key', 'public_signup').maybeSingle()
+      .then(({ data, error }) => { if (live) setOn(!error && data?.value === true) }, () => { if (live) setOn(false) })
+    return () => { live = false }
+  }, [])
+  return on
+}
+
+/** A sign-up button: /signup when registration is open, otherwise the waiting-list form for this intent. */
+function Cta({ intent, always = false, className, children }) {
+  const open = useContext(CtaCtx)
+  return <Link to="/signup" className={className} onClick={(e) => { if (open(intent, always)) e.preventDefault() }}>{children}</Link>
+}
+
+const PLAN_OPTS = [
+  ['', 'Non ho ancora deciso'],
+  ['free', 'Free · €0'],
+  ['business', 'Business · €10 (in arrivo)'],
+  ['agency-starter', 'Agency Starter · €15'],
+  ['agency-pro', 'Agency Pro · €39'],
+  ['agency-scale', 'Agency Scale · €99'],
+]
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+
+function Waitlist({ intent, onClose }) {
+  const ref = useRef(null)
+  const emailRef = useRef(null)
+  const started = useRef(Date.now())
+  const [f, setF] = useState({ email: '', kind: intent.kind || 'business', name: '', plan: intent.plan || '', trap: '' })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [done, setDone] = useState(false)
+  useEffect(() => {
+    const d = ref.current
+    if (d && !d.open) d.showModal()
+    emailRef.current?.focus() // showModal focuses the first control (the close button): start from the email
+    started.current = Date.now()
+  }, [])
+  const close = () => ref.current?.close()
+  const submit = async (e) => {
+    e.preventDefault()
+    const email = f.email.trim().toLowerCase()
+    if (!EMAIL_RE.test(email)) return setErr('Controlla l’email: sembra incompleta.')
+    setBusy(true); setErr('')
+    const { error } = await supabase.rpc('wa_waitlist_join', {
+      p_email: email, p_kind: f.kind, p_business_name: f.name.trim() || null, p_plan: f.plan || null,
+      p_source: intent.source || null, p_trap: f.trap || null, p_elapsed_ms: Date.now() - started.current,
+    })
+    setBusy(false)
+    if (error) {
+      return setErr(/troppe|email/i.test(error.message || '') ? error.message : `Non siamo riusciti a salvare la richiesta. Riprova tra poco o scrivici a ${CONTACT}.`)
+    }
+    setDone(true)
+  }
+  return (
+    <dialog ref={ref} className="lp-dialog" aria-labelledby="lp-wl-t" onClose={onClose} onClick={(e) => { if (e.target === ref.current) close() }}>
+      <div className="lp-dialog-in">
+        <button type="button" className="lp-dialog-x" aria-label="Chiudi" onClick={close}><Icon name="close" size={20} /></button>
+        {done ? (
+          <div className="lp-wl-done" role="status">
+            <span className="lp-wl-ok" aria-hidden="true"><Icon name="check" size={26} /></span>
+            <h2 id="lp-wl-t" className="lp-h3">Sei in lista.</h2>
+            <p>Ti scriviamo appena il tuo posto è pronto.</p>
+            <button type="button" className="lp-btn lp-btn-ghost" onClick={close} autoFocus>Chiudi</button>
+          </div>
+        ) : (
+          <form onSubmit={submit} noValidate>
+            <h2 id="lp-wl-t" className="lp-h3">Entra in lista d’attesa</h2>
+            <p className="lp-wl-lead">Stiamo aprendo Sardesk un po’ alla volta. Lasciaci la tua email: ti scriviamo appena il tuo posto è pronto.</p>
+            <label className="lp-wl-field">
+              <span>Email</span>
+              <input ref={emailRef} type="email" required autoComplete="email" inputMode="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} aria-invalid={!!err && /email/i.test(err)} />
+            </label>
+            <fieldset className="lp-wl-kind">
+              <legend>Chi sei</legend>
+              {[['business', 'Sono un’attività'], ['agency', 'Sono un’agenzia']].map(([k, t]) => (
+                <label key={k} className={f.kind === k ? 'is-on' : ''}>
+                  <input type="radio" name="lp-wl-kind" value={k} checked={f.kind === k} onChange={() => setF({ ...f, kind: k })} />{t}
+                </label>
+              ))}
+            </fieldset>
+            <label className="lp-wl-field">
+              <span>Nome dell’attività <small>(facoltativo)</small></span>
+              <input type="text" maxLength={80} autoComplete="organization" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+            </label>
+            <label className="lp-wl-field">
+              <span>Piano</span>
+              <select value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value })}>
+                {PLAN_OPTS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+              </select>
+            </label>
+            <label className="lp-wl-trap" aria-hidden="true">Sito web<input tabIndex={-1} autoComplete="off" value={f.trap} onChange={(e) => setF({ ...f, trap: e.target.value })} /></label>
+            {err && <p className="lp-wl-err" role="alert">{err}</p>}
+            <button className="lp-btn lp-btn-primary lp-btn-lg" disabled={busy}>{busy ? 'Un momento…' : 'Mettimi in lista'}</button>
+            <p className="lp-wl-fine">Usiamo la tua email solo per avvisarti. Niente newsletter.</p>
+          </form>
+        )}
+      </div>
+    </dialog>
+  )
+}
 
 const img = (name, widths) => ({
   src: `/landing/${name}-${widths[1]}.webp`,
@@ -67,7 +178,7 @@ function TopBar() {
         </nav>
         <div className="lp-bar-act">
           <Link to="/login" className="lp-login">Accedi</Link>
-          <Link to="/signup" className="lp-btn lp-btn-primary lp-btn-sm">Prova gratis</Link>
+          <Cta intent={{ kind: 'business', plan: 'free', source: 'barra' }} className="lp-btn lp-btn-primary lp-btn-sm">Prova gratis</Cta>
           <button type="button" className="lp-menu-btn" aria-expanded={open} aria-controls="lp-sheet" aria-label={open ? 'Chiudi il menu' : 'Apri il menu'} onClick={() => setOpen((v) => !v)}>
             <Icon name={open ? 'close' : 'menu'} size={22} />
           </button>
@@ -112,7 +223,7 @@ function Hero() {
         <h1 className="lp-h1">Il tuo negozio non chiude&nbsp;più.</h1>
         <p className="lp-lead">Sardesk è l’assistente AI che risponde ai tuoi clienti, prende gli appuntamenti e lavora mentre tu lavori. Gli dai il link del tuo sito: in pochi minuti sa tutto quello che sai tu.</p>
         <div className="lp-cta">
-          <Link to="/signup" className="lp-btn lp-btn-primary lp-btn-lg">Crea il tuo assistente gratis <Icon name="arrow" size={18} /></Link>
+          <Cta intent={{ kind: 'business', plan: 'free', source: 'hero' }} className="lp-btn lp-btn-primary lp-btn-lg">Crea il tuo assistente gratis <Icon name="arrow" size={18} /></Cta>
           <a href="#come-funziona" className="lp-btn lp-btn-ghost lp-btn-lg">Guarda come funziona</a>
         </div>
         <ul className="lp-trust">
@@ -162,6 +273,7 @@ function Problem() {
 function Paths() {
   return (
     <section className="lp-sec" aria-labelledby="lp-paths-t">
+      <p className="lp-when" aria-hidden="true"><span className="lp-when-dot" /><span className="tnum">08:30</span></p>
       <h2 id="lp-paths-t" className="lp-h2">Un motore. Due modi per vincere.</h2>
       <div className="lp-paths">
         <article className="lp-path" id="attivita">
@@ -187,9 +299,10 @@ function Paths() {
           </ul>
           <div className="lp-clients" aria-hidden="true">
             <p className="lp-clients-note">Per esempio, i clienti di un’agenzia:</p>
-            {[['O', 'Ottica Sole'], ['B', 'B&B Le Saline'], ['P', 'Palestra Nove'], ['+', '27 altri']].map(([i, n]) => (
-              <span key={n}><i>{i}</i>{n}</span>
+            {[['O', 'Ottica Sole', '412'], ['B', 'B&B Le Saline', '198']].map(([i, n, c]) => (
+              <div key={n} className="lp-client-row"><i>{i}</i><b>{n}</b><small className="tnum">{c} conversazioni</small></div>
             ))}
+            <div className="lp-client-row is-dim"><i>+</i><b>28 altri clienti</b><small>ognuno con il suo portale</small></div>
           </div>
         </article>
       </div>
@@ -200,6 +313,7 @@ function Paths() {
 function How() {
   return (
     <section className="lp-sec" id="come-funziona" aria-labelledby="lp-how-t">
+      <p className="lp-when" aria-hidden="true"><span className="lp-when-dot" /><span className="tnum">08:31</span></p>
       <h2 id="lp-how-t" className="lp-h2 lp-wide">Dal link del tuo sito a un assistente al lavoro. In pochi minuti.</h2>
       <ol className="lp-steps">
         <li>
@@ -237,16 +351,17 @@ function How() {
 
 function Gallery() {
   const items = [
-    ['barbiere', 'Mentre tagli, lui prenota.', 'Un barbiere taglia i capelli di un cliente con il rasoio elettrico.'],
-    ['trattoria', 'Mentre chiudi, lui risponde.', 'Il titolare di una trattoria, in grembiule, nella sala vuota dopo la chiusura.'],
-    ['fiorista', 'Mentre componi, lui consiglia.', 'Una fiorista porge un mazzo di fiori a un cliente sulla porta del negozio.'],
+    ['barbiere', 'Martedì 10:40', 'Mentre tagli, lui prenota.', 'Un barbiere taglia i capelli di un cliente con il rasoio elettrico.'],
+    ['trattoria', 'Martedì 23:15', 'Mentre chiudi, lui risponde.', 'Il titolare di una trattoria, in grembiule, nella sala vuota dopo la chiusura.'],
+    ['fiorista', 'Sabato 17:05', 'Mentre componi, lui consiglia.', 'Una fiorista porge un mazzo di fiori a un cliente sulla porta del negozio.'],
   ]
   return (
     <section className="lp-sec lp-gallery" aria-labelledby="lp-gal-t">
       <h2 id="lp-gal-t" className="lp-h2 lp-wide">Tu fai il tuo lavoro. Lui fa tutto il resto.</h2>
       <div className="lp-photos">
-        {items.map(([n, cap, alt]) => (
-          <figure key={n} className="lp-photo">
+        {items.map(([n, when, cap, alt]) => (
+          <figure key={n} className={`lp-photo lp-photo-${n}`}>
+            <span className="lp-photo-when tnum" aria-hidden="true">{when}</span>
             <img {...img(n, PORTRAIT)} sizes="(max-width: 760px) 86vw, 32vw" width="1400" height="1867" alt={alt} loading="lazy" decoding="async" />
             <figcaption>{cap}</figcaption>
           </figure>
@@ -256,11 +371,14 @@ function Gallery() {
   )
 }
 
+/* competitors' public prices are in dollars: shown in euro at an indicative rate (USD_EUR), stated in the note */
+const USD_EUR = 0.86
 const BARS = [
-  { name: 'Chatbase', price: '$444', v: 444 },
-  { name: 'Chatling', price: '$125', v: 125 },
-  { name: 'Sardesk Agency Pro', price: '€39', v: 39, us: true },
-]
+  { name: 'Chatbase', usd: 444 },
+  { name: 'Chatling', usd: 125 },
+  { name: 'Sardesk Agency Pro', eur: 39, us: true },
+].map((b) => ({ ...b, eur: b.eur ?? Math.round(b.usd * USD_EUR) }))
+const MAX_EUR = Math.max(...BARS.map((b) => b.eur))
 function Agencies() {
   return (
     <section className="lp-sec lp-agency" aria-labelledby="lp-ag-t">
@@ -268,6 +386,7 @@ function Agencies() {
         <img {...img('agenzia', [640, 1100, 1536])} sizes="(max-width: 900px) 100vw, 40vw" width="1536" height="2048" alt="Una freelance sorride alla sua scrivania, con il portatile aperto e un caffè." loading="lazy" decoding="async" />
       </figure>
       <div className="lp-agency-body">
+        <p className="lp-when" aria-hidden="true"><span className="lp-when-dot" /><span className="tnum">21:40</span></p>
         <h2 id="lp-ag-t" className="lp-h2">Togliere un logo non dovrebbe costare $99&nbsp;al&nbsp;mese.</h2>
         <p className="lp-lead">Gli altri ti fanno pagare ogni assistente, ogni membro del team e perfino il diritto di non mostrare il loro marchio. Da noi è tutto incluso. Sempre.</p>
         <figure className="lp-compare">
@@ -276,12 +395,12 @@ function Agencies() {
             {BARS.map((b) => (
               <li key={b.name} className={b.us ? 'is-us' : ''}>
                 <span className="lp-compare-name">{b.name}</span>
-                <span className="lp-compare-track"><span style={{ '--w': `${Math.max(9, (b.v / 444) * 100)}%` }} /></span>
-                <b className="tnum">{b.price}<small>/mese</small></b>
+                <span className="lp-compare-track"><span style={{ '--w': `${Math.max(9, (b.eur / MAX_EUR) * 100)}%` }} /></span>
+                <b className="tnum">{b.usd ? '≈ ' : ''}€{b.eur}<small>/mese</small></b>
               </li>
             ))}
           </ul>
-          <p className="lp-fine">Prezzi pubblici a dicembre 2026. Chatbase: piano Basic annuale, 9 agenti extra e rimozione del marchio. Chatling: piano Growth, 5 agenti extra e rimozione del marchio. Sardesk: 30 assistenti e 4.000 conversazioni inclusi.</p>
+          <p className="lp-fine">Prezzi pubblici a dicembre 2026. Chatbase: piano Basic annuale, 9 agenti extra e rimozione del marchio. Chatling: piano Growth, 5 agenti extra e rimozione del marchio. Sardesk: 30 assistenti e 4.000 conversazioni inclusi. Chatbase e Chatling indicano i prezzi in dollari ($444 e $125 al mese): li abbiamo convertiti in euro con un cambio indicativo (1 $ ≈ 0,86 €).</p>
         </figure>
       </div>
     </section>
@@ -289,15 +408,16 @@ function Agencies() {
 }
 
 const PLANS = [
-  { name: 'Free', price: '0', items: ['3 assistenti', '300 conversazioni al mese', '100 pagine per assistente', 'Sito, WhatsApp e Telegram'], cta: 'Inizia gratis' },
-  { name: 'Business', price: '10', soon: true, items: ['Prenotazioni su Google Calendar', '1 assistente', '600 conversazioni al mese', '200 pagine', 'Avviso a ogni prenotazione'], cta: 'Avvisami quando è pronto', notify: true },
-  { name: 'Agency Starter', price: '15', items: ['10 assistenti', '1.000 conversazioni al mese', '500 pagine per assistente', 'Portale clienti e report PDF', '3 membri del team'], cta: 'Scegli Starter' },
-  { name: 'Agency Pro', price: '39', pick: true, items: ['30 assistenti', '4.000 conversazioni al mese', '2.000 pagine per assistente', 'Portale clienti e report PDF', 'Team illimitato'], cta: 'Scegli Pro' },
-  { name: 'Agency Scale', price: '99', items: ['100 assistenti', '12.000 conversazioni al mese', '5.000 pagine per assistente', 'Portale clienti e report PDF', 'Team illimitato'], cta: 'Scegli Scale' },
+  { id: 'free', kind: 'business', name: 'Free', price: '0', items: ['3 assistenti', '300 conversazioni al mese', '100 pagine per assistente', 'Sito, WhatsApp e Telegram'], cta: 'Inizia gratis' },
+  { id: 'business', kind: 'business', name: 'Business', price: '10', soon: true, items: ['Prenotazioni su Google Calendar', '1 assistente', '600 conversazioni al mese', '200 pagine', 'Avviso a ogni prenotazione'], cta: 'Avvisami quando è pronto', notify: true },
+  { id: 'agency-starter', kind: 'agency', name: 'Agency Starter', price: '15', items: ['10 assistenti', '1.000 conversazioni al mese', '500 pagine per assistente', 'Portale clienti e report PDF', '3 membri del team'], cta: 'Scegli Starter' },
+  { id: 'agency-pro', kind: 'agency', name: 'Agency Pro', price: '39', pick: true, items: ['30 assistenti', '4.000 conversazioni al mese', '2.000 pagine per assistente', 'Portale clienti e report PDF', 'Team illimitato'], cta: 'Scegli Pro' },
+  { id: 'agency-scale', kind: 'agency', name: 'Agency Scale', price: '99', items: ['100 assistenti', '12.000 conversazioni al mese', '5.000 pagine per assistente', 'Portale clienti e report PDF', 'Team illimitato'], cta: 'Scegli Scale' },
 ]
 function Pricing() {
   return (
     <section className="lp-sec" id="prezzi" aria-labelledby="lp-pr-t">
+      <p className="lp-when" aria-hidden="true"><span className="lp-when-dot" /><span className="tnum">21:45</span></p>
       <h2 id="lp-pr-t" className="lp-h2 lp-wide">Prezzi che sembrano un errore. Non lo sono.</h2>
       <p className="lp-lead lp-sub">Paghi le conversazioni, non i crediti. Watermark mai, in nessun piano. Con l’annuale due mesi sono gratis.</p>
       <div className="lp-plans">
@@ -312,9 +432,7 @@ function Pricing() {
             <ul>
               {p.items.map((it) => <li key={it}><Icon name="check" size={16} />{it}</li>)}
             </ul>
-            {p.notify
-              ? <a href={notifyHref} className="lp-btn lp-btn-ghost">{p.cta}</a>
-              : <Link to="/signup" className={`lp-btn ${p.pick ? 'lp-btn-primary' : 'lp-btn-ghost'}`}>{p.cta}</Link>}
+            <Cta intent={{ kind: p.kind, plan: p.id, source: 'prezzi' }} always={!!p.notify} className={`lp-btn ${p.pick ? 'lp-btn-primary' : 'lp-btn-ghost'}`}>{p.cta}</Cta>
           </article>
         ))}
       </div>
@@ -357,8 +475,8 @@ function Closing() {
       <div className="lp-close-in">
         <h2 id="lp-close-t" className="lp-h1 lp-close-t">Stasera chiudi il negozio. <span>Sardesk no.</span></h2>
         <div className="lp-cta">
-          <Link to="/signup" className="lp-btn lp-btn-primary lp-btn-lg">Crea il tuo assistente gratis <Icon name="arrow" size={18} /></Link>
-          <Link to="/signup" className="lp-btn lp-btn-glass lp-btn-lg">Sono un’agenzia</Link>
+          <Cta intent={{ kind: 'business', plan: 'free', source: 'chiusura' }} className="lp-btn lp-btn-primary lp-btn-lg">Crea il tuo assistente gratis <Icon name="arrow" size={18} /></Cta>
+          <Cta intent={{ kind: 'agency', plan: '', source: 'chiusura' }} className="lp-btn lp-btn-glass lp-btn-lg">Sono un’agenzia</Cta>
         </div>
       </div>
     </section>
@@ -392,7 +510,18 @@ function useDarkPage() {
 export default function Landing() {
   useDarkPage()
   useEffect(() => { document.title = 'Sardesk · Il tuo negozio non chiude più' }, [])
+  const signupOn = usePublicSignupOn()
+  const [wl, setWl] = useState(null) // intent of the open waiting-list form
+  const openCta = useCallback((intent, always) => {
+    if (!always && signupOn === true) return false
+    setWl(intent); return true
+  }, [signupOn])
+  // /?lista opens the form (link from the "Accesso su invito" page)
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has('lista')) setWl({ kind: 'business', plan: '', source: 'link' })
+  }, [])
   return (
+    <CtaCtx.Provider value={openCta}>
     <div className="lp">
       <a href="#lp-main" className="lp-skip">Vai al contenuto</a>
       <TopBar />
@@ -408,7 +537,9 @@ export default function Landing() {
         <Closing />
       </main>
       <Footer />
+      {wl && <Waitlist intent={wl} onClose={() => setWl(null)} />}
     </div>
+    </CtaCtx.Provider>
   )
 }
 

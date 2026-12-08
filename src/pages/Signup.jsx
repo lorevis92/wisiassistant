@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase, callFunction } from '../lib/supabase'
 import { useAuth, nameMetadata } from '../lib/auth'
 import { BRAND } from '../lib/brand'
@@ -69,12 +69,25 @@ async function emailHasAccount(email) {
  * signing in, the person sees their invitations and, if they want, "Crea la tua organizzazione".
  * An address that already has an account is caught before signing up (check-email) with "Accedi" and
  * "Password dimenticata?" instead of a silent no-op.
+ * With ?invito=<token> (email "Il tuo posto è pronto" for the waiting list, migration 0035) the page works even when
+ * sign-up is closed: the email of the invitation is filled in and fixed; once confirmed, that account can create its
+ * organization (wa_can_create_org).
  */
 export default function Signup() {
-  const on = usePublicSignup()
+  const open = usePublicSignup()
+  const [params] = useSearchParams()
+  const token = params.get('invito')
+  const [invited, setInvited] = useState(token ? undefined : null) // undefined = checking, null = none / not valid, string = email
+  useEffect(() => {
+    if (!token) return
+    supabase.rpc('wa_waitlist_invite_email', { p_token: token })
+      .then(({ data, error }) => setInvited(!error && typeof data === 'string' && data ? data : null), () => setInvited(null))
+  }, [token])
+  const on = open === null || invited === undefined ? null : open || !!invited
   const { session } = useAuth()
   const nav = useNavigate()
   const [f, setF] = useState({ email: '', password: '', first: '', last: '' })
+  useEffect(() => { if (invited) setF((v) => ({ ...v, email: invited })) }, [invited])
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState(null)
   const [check, setCheck] = useState({ email: '', state: null }) // state: checking | exists | free | unknown
@@ -128,9 +141,14 @@ export default function Signup() {
   if (!on) {
     return (
       <AuthFrame>
-        <h2>Accesso su invito</h2>
-        <p className="secondary">Per ora {BRAND} si usa solo su invito. Se hai ricevuto un’email d’invito, segui il link che contiene.</p>
-        <Link className="btn" to="/login">Vai all’accesso</Link>
+        <h2>{token ? 'Link non più valido' : 'Accesso su invito'}</h2>
+        <p className="secondary">{token
+          ? 'Questo invito è scaduto o non è valido. Rimettiti in lista: ti mandiamo un nuovo link appena possibile.'
+          : `Per ora ${BRAND} si usa solo su invito. Se hai ricevuto un’email d’invito, segui il link che contiene. Altrimenti mettiti in lista d’attesa: ti scriviamo appena il tuo posto è pronto.`}</p>
+        <div className="row wrap" style={{ gap: 8 }}>
+          <Link className="btn primary" to="/?lista">Entra in lista d’attesa</Link>
+          <Link className="btn" to="/login">Vai all’accesso</Link>
+        </div>
       </AuthFrame>
     )
   }
@@ -152,8 +170,10 @@ export default function Signup() {
   const exists = check.state === 'exists' && check.email === f.email.trim().toLowerCase()
   return (
     <AuthFrame>
-      <h2>Registrati</h2>
-      <p className="secondary" style={{ margin: '10px 0 22px', fontWeight: 300 }}>Dopo la conferma dell’email potrai accettare gli inviti ricevuti o creare la tua organizzazione.</p>
+      <h2>{invited ? 'Il tuo posto è pronto' : 'Registrati'}</h2>
+      <p className="secondary" style={{ margin: '10px 0 22px', fontWeight: 300 }}>{invited
+        ? 'Crea il tuo account con l’email con cui ti sei messo in lista. Dopo la conferma crei la tua organizzazione e il primo assistente.'
+        : 'Dopo la conferma dell’email potrai accettare gli inviti ricevuti o creare la tua organizzazione.'}</p>
       {msg && <div className={`callout ${msg.kind}`} role={msg.kind === 'danger' ? 'alert' : 'status'} style={{ marginBottom: 16 }}>{msg.text}</div>}
       <form onSubmit={submit}>
         <div className="name-row">
@@ -164,7 +184,7 @@ export default function Signup() {
         </div>
         <div className="field"><label className="label" htmlFor="su-mail">Email</label>
           <input id="su-mail" className="input" type="email" required autoComplete="email" value={f.email}
-            onChange={(e) => onEmail(e.target.value)} onBlur={(e) => { clearTimeout(timer.current); runCheck(e.target.value) }} aria-describedby="su-mail-state" />
+            readOnly={!!invited} onChange={(e) => onEmail(e.target.value)} onBlur={(e) => { clearTimeout(timer.current); runCheck(e.target.value) }} aria-describedby="su-mail-state" />
           <div id="su-mail-state" aria-live="polite">
             {check.state === 'checking' && check.email === f.email.trim().toLowerCase() && <div className="hint">Controllo dell’email…</div>}
           </div>
