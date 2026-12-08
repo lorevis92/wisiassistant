@@ -8,6 +8,7 @@ import { resolveAvatar } from '../../../widget/avatars.js'
 import { DEFAULT_DISCLAIMER } from '../../../widget/chat-ui.js'
 import { StatusBadge, Toast, useToast, Modal } from '../../components/ui'
 import { JobMessage } from '../../components/CrawlErrors'
+import { DangerZone } from './DeleteClient'
 import ClientAvatar, { AVATAR_COLS } from '../../components/ClientAvatar'
 import { useAuth } from '../../lib/auth'
 import { MODELS, modelKey, supportsTemperature, CHANNELS, LANGS, SPEEDS, modelSpeed, DEFAULT_MODEL, modelLabel } from '../../lib/models'
@@ -379,6 +380,7 @@ export default function Settings({ client, reload }) {
         <ReportManager client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast}
           orgDefault={orgDefault} canSetDefault={isOrgAdmin && !!client.org_id} asDefault={asDefault} setAsDefault={setAsDefault} />
       </Section>
+      <DangerZone client={client} reload={reload} setToast={setToast} />
     </div>
   )
 }

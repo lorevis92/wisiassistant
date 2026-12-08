@@ -14,6 +14,11 @@ import { admin, json, err, CORS, getUser, userClient } from '../_shared/common.t
  *     Owner only, with the exact organization name: wa_delete_org() checks the rules and deletes clients (with
  *     documents, pages, conversations…), members, invites and the organization. Then the clients' files are removed
  *     from the wa-documents and wa-avatars buckets.
+ *
+ *  { action: 'delete_client', client_id, confirm }
+ *     Owner or admin of the client's organization, with the exact client name: wa_delete_client() (migration 0034)
+ *     deletes the client and everything about it (conversations, pages, documents, reports, portal…). Then its files
+ *     are removed from the buckets and its Telegram bot stops sending messages here (webhook removed).
  */
 const BUCKETS = ['wa-documents', 'wa-avatars']
 
@@ -82,6 +87,26 @@ Deno.serve(async (req) => {
     const clientIds: string[] = Array.isArray(ids) ? ids : []
     const files = await removeClientFiles(clientIds)
     return json({ ok: true, clients: clientIds.length, files })
+  }
+
+  if (b.action === 'delete_client') {
+    if (typeof b.client_id !== 'string' || !b.client_id) return err('Cliente mancante')
+    // read before deleting: the bot token is needed afterwards (used only once the deletion is allowed and done)
+    const { data: before } = await admin().from('wa_clients').select('telegram_bot_token').eq('id', b.client_id).maybeSingle()
+    const { data: done, error } = await userClient(req).rpc('wa_delete_client', { p_client: b.client_id, p_confirm: String(b.confirm || '') })
+    if (error) {
+      if (/function .*wa_delete_client|does not exist|schema cache/i.test(error.message)) return err('Eliminazione non disponibile: esegui la migrazione 0034_client_deletion.sql', 500)
+      return err(error.message || 'Eliminazione non riuscita', /titolari|amministratori|42501/i.test(`${error.message} ${error.code}`) ? 403 : 400)
+    }
+    const files = await removeClientFiles([b.client_id])
+    let telegram = false
+    if (before?.telegram_bot_token) {
+      try {
+        const r = await fetch(`https://api.telegram.org/bot${before.telegram_bot_token}/deleteWebhook`)
+        telegram = r.ok
+      } catch (e) { console.error('telegram deleteWebhook:', (e as Error).message) }
+    }
+    return json({ ok: true, name: done?.name, files, telegram })
   }
 
   return err('Azione non valida')

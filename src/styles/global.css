@@ -958,3 +958,12 @@ html.portal-plain body { background: var(--bg); }
 .report-actions { justify-content: flex-end; gap: 8px; }
 .report-plan { padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
 @media (max-width: 600px) { .report-actions .btn { flex: 1 1 100%; } }
+
+/* client settings: "Zona pericolosa" and the deletion dialog (what goes, alternatives) */
+.danger-zone { margin-top: 28px; padding: var(--s-4) var(--s-4); border: 1px solid var(--dangerBorder); border-radius: var(--r-section); }
+.danger-zone h3 { margin: 0 0 8px; font-size: var(--fs-base, 1rem); color: var(--danger); }
+.delete-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); }
+.delete-alts { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.delete-alts > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--fs-sm); }
+.delete-alts b { color: var(--heading); }
+@media (max-width: 560px) { .delete-alts { flex-direction: column; align-items: flex-start; } }

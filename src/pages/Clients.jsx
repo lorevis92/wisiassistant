@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { Modal, StatusBadge, Toast, useToast, Stat, EmptyState } from '../components/ui'
 import { fmtDate, slugify } from '../lib/utils'
@@ -19,6 +19,13 @@ export default function Clients() {
   const [form, setForm] = useState({ name: '', domain: '', slug: '' })
   const [toast, setToast] = useToast()
   const nav = useNavigate()
+  // back here after "Elimina cliente": its confirmation, shown once (the history entry forgets it)
+  const location = useLocation()
+  useEffect(() => {
+    if (!location.state?.toast) return
+    setToast(location.state.toast)
+    nav(location.pathname, { replace: true, state: null })
+  }, [location.state])
   // the database returns only the clients this user can access (RLS); here we narrow to the organization in use
   const { org, isOrgAdmin, legacy } = useAuth()
 
