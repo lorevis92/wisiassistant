@@ -1,0 +1,426 @@
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Logo, Mark } from '../components/Brand'
+import '../styles/landing.css'
+
+/**
+ * Public landing page at "/" for visitors who are not signed in (signed-in users go straight to the app, see App.jsx).
+ * Copy fixed by the owner; the photos are in public/landing (WebP, three widths each).
+ * Sign-up buttons lead to the existing /signup; plans and payments are not wired yet.
+ */
+
+const CONTACT = String(import.meta.env.VITE_CONTACT_EMAIL || 'ciao@sardesk.app')
+const notifyHref = `mailto:${CONTACT}?subject=${encodeURIComponent('Avvisami quando Sardesk Business è pronto')}`
+
+const img = (name, widths) => ({
+  src: `/landing/${name}-${widths[1]}.webp`,
+  srcSet: widths.map((w) => `/landing/${name}-${w}.webp ${w}w`).join(', '),
+})
+const PORTRAIT = [600, 1000, 1400]
+
+/* one stroke icon set, 24 grid, 1.7 stroke */
+const I = {
+  calendar: <><rect x="3.5" y="5" width="17" height="15" rx="3" /><path d="M3.5 10h17M8 3v4M16 3v4" /><path d="m9.5 15 1.8 1.8 3.4-3.6" /></>,
+  book: <><path d="M5 4.5h10.5a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3Z" /><path d="M5 17a3 3 0 0 1 3-3h10.5M9 8.5h6" /></>,
+  chat: <><path d="M4 6.5a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-6l-4.5 4v-4H7a3 3 0 0 1-3-3Z" /><path d="M8.5 9.5h7M8.5 12.5h4" /></>,
+  bell: <><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15Z" /><path d="M10 21h4" /></>,
+  stack: <><rect x="3.5" y="4" width="17" height="6" rx="2" /><rect x="3.5" y="14" width="17" height="6" rx="2" /><path d="M7 7h.01M7 17h.01" /></>,
+  portal: <><rect x="3.5" y="4" width="17" height="16" rx="3" /><path d="M3.5 9h17" /><circle cx="8.5" cy="14.5" r="2" /><path d="M13 13.5h4M13 16h2.5" /></>,
+  file: <><path d="M7 3.5h7l4.5 4.5v11a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5Z" /><path d="M14 3.5V8h4.5M9 13h6M9 16.5h4" /></>,
+  tag: <><path d="M3.5 12.5V5a1.5 1.5 0 0 1 1.5-1.5h7.5l8 8a1.5 1.5 0 0 1 0 2.1l-6.4 6.4a1.5 1.5 0 0 1-2.1 0Z" /><circle cx="8" cy="8" r="1.4" /></>,
+  link: <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>,
+  spark: <><path d="M12 3.5v4M12 16.5v4M3.5 12h4M16.5 12h4" /><path d="m6.5 6.5 2.3 2.3M15.2 15.2l2.3 2.3M6.5 17.5l2.3-2.3M15.2 8.8l2.3-2.3" /></>,
+  send: <><path d="M20.5 3.5 10 14" /><path d="m20.5 3.5-6.5 17-4-6.5-6.5-4Z" /></>,
+  check: <path d="m5 12.5 4.2 4.2L19 7" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  close: <path d="M6 6l12 12M18 6 6 18" />,
+  arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
+  phoneOff: <><path d="M5 4.5h3.5l2 5-2.5 1.5a11 11 0 0 0 5 5l1.5-2.5 5 2V19a1.5 1.5 0 0 1-1.6 1.5A16 16 0 0 1 3.5 6.1 1.5 1.5 0 0 1 5 4.5Z" /><path d="m16 3.5 4.5 4.5M20.5 3.5 16 8" /></>,
+}
+function Icon({ name, size = 20 }) {
+  return <svg className="lp-ic" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{I[name]}</svg>
+}
+
+const NAV = [['#attivita', 'Per le attività'], ['#agenzie', 'Per le agenzie'], ['#prezzi', 'Prezzi'], ['#domande', 'Domande']]
+
+function TopBar() {
+  const [open, setOpen] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
+  useEffect(() => {
+    const on = () => setScrolled(window.scrollY > 8)
+    on(); window.addEventListener('scroll', on, { passive: true })
+    return () => window.removeEventListener('scroll', on)
+  }, [])
+  useEffect(() => {
+    if (!open) return
+    const k = (e) => { if (e.key === 'Escape') setOpen(false) }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [open])
+  return (
+    <header className={`lp-bar${scrolled || open ? ' is-solid' : ''}`}>
+      <div className="lp-bar-in">
+        <a href="#top" className="lp-logo" aria-label="Sardesk, torna all’inizio"><Logo size={26} /></a>
+        <nav className="lp-nav" aria-label="Sezioni">
+          {NAV.map(([h, t]) => <a key={h} href={h}>{t}</a>)}
+        </nav>
+        <div className="lp-bar-act">
+          <Link to="/login" className="lp-login">Accedi</Link>
+          <Link to="/signup" className="lp-btn lp-btn-primary lp-btn-sm">Prova gratis</Link>
+          <button type="button" className="lp-menu-btn" aria-expanded={open} aria-controls="lp-sheet" aria-label={open ? 'Chiudi il menu' : 'Apri il menu'} onClick={() => setOpen((v) => !v)}>
+            <Icon name={open ? 'close' : 'menu'} size={22} />
+          </button>
+        </div>
+      </div>
+      <div id="lp-sheet" className="lp-sheet" hidden={!open}>
+        {NAV.map(([h, t]) => <a key={h} href={h} onClick={() => setOpen(false)}>{t}</a>)}
+        <Link to="/login" onClick={() => setOpen(false)}>Accedi</Link>
+      </div>
+    </header>
+  )
+}
+
+function PhoneChat() {
+  return (
+    <div className="lp-phone" role="img" aria-label="Esempio di conversazione alle 22:47: una cliente chiede posto sabato mattina per taglio e colore, l’assistente propone le 9:30 o le 11:00, lei sceglie le 9:30 e riceve la conferma con un promemoria.">
+      <div className="lp-phone-screen" aria-hidden="true">
+        <div className="lp-phone-status"><span className="tnum">22:47</span><span className="lp-phone-sig"><i /><i /><i /><i /></span></div>
+        <div className="lp-phone-head">
+          <span className="lp-phone-av"><Mark size={18} flat /></span>
+          <span><b>Salone Elisa</b><small><span className="lp-live" />Assistente · online</small></span>
+        </div>
+        <div className="lp-thread">
+          <p className="lp-b lp-b-in" style={{ '--d': '0.5s' }}>Avete posto sabato mattina per taglio e colore?</p>
+          <p className="lp-typing" style={{ '--d': '1.2s', '--o': '2.1s' }}><i /><i /><i /></p>
+          <p className="lp-b lp-b-out" style={{ '--d': '2.1s' }}>Sì! Sabato ho libero alle <b>9:30</b> o alle <b>11:00</b>. Quale preferisci?</p>
+          <p className="lp-b lp-b-in" style={{ '--d': '3.2s' }}>9:30 perfetto</p>
+          <p className="lp-typing" style={{ '--d': '3.7s', '--o': '4.5s' }}><i /><i /><i /></p>
+          <p className="lp-b lp-b-out" style={{ '--d': '4.5s' }}>Fatto: sabato alle 9:30, taglio e colore. Ti mando un promemoria il giorno prima.</p>
+        </div>
+        <div className="lp-phone-input"><span>Scrivi un messaggio…</span><span className="lp-phone-send"><Icon name="send" size={14} /></span></div>
+      </div>
+    </div>
+  )
+}
+
+function Hero() {
+  const h = img('hero', [640, 1100, 1600])
+  return (
+    <section className="lp-hero" id="top">
+      <div className="lp-hero-copy">
+        <h1 className="lp-h1">Il tuo negozio non chiude&nbsp;più.</h1>
+        <p className="lp-lead">Sardesk è l’assistente AI che risponde ai tuoi clienti, prende gli appuntamenti e lavora mentre tu lavori. Gli dai il link del tuo sito: in pochi minuti sa tutto quello che sai tu.</p>
+        <div className="lp-cta">
+          <Link to="/signup" className="lp-btn lp-btn-primary lp-btn-lg">Crea il tuo assistente gratis <Icon name="arrow" size={18} /></Link>
+          <a href="#come-funziona" className="lp-btn lp-btn-ghost lp-btn-lg">Guarda come funziona</a>
+        </div>
+        <ul className="lp-trust">
+          <li>Nessuna carta di credito</li>
+          <li>Nessun watermark, mai</li>
+          <li>Da €0 al mese</li>
+        </ul>
+      </div>
+      <div className="lp-hero-art">
+        <figure className="lp-window">
+          <img {...h} sizes="(max-width: 900px) 100vw, 46vw" width="1600" height="900" alt="Una parrucchiera asciuga i capelli di un cliente nel suo salone." fetchpriority="high" />
+        </figure>
+        <PhoneChat />
+        <div className="lp-notif" role="status">
+          <span className="lp-notif-ic"><Icon name="calendar" size={18} /></span>
+          <span><b>Nuovo appuntamento</b><small className="tnum">Sabato 9:30 · Taglio e colore</small></span>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+const MOMENTS = [
+  { t: '10:15', tag: <><Icon name="phoneOff" size={15} /> 1 chiamata persa</>, text: 'Hai le mani nei capelli di una cliente, il telefono squilla.' },
+  { t: '23:10', tag: <>1 messaggio non letto</>, text: 'Hai appena chiuso, qualcuno vuole un tavolo per domani.' },
+  { t: 'Domenica', tag: <>4 messaggi non letti</>, text: 'Sei a pranzo con la famiglia e arrivano messaggi su prezzi e orari.' },
+]
+function Problem() {
+  return (
+    <section className="lp-sec lp-problem" aria-labelledby="lp-problem-t">
+      <h2 id="lp-problem-t" className="lp-h2 lp-wide">Ogni messaggio senza risposta è un cliente che prenota da un altro.</h2>
+      <ol className="lp-day">
+        {MOMENTS.map((m) => (
+          <li key={m.t}>
+            <span className="lp-day-dot" aria-hidden="true" />
+            <span className="lp-day-time tnum">{m.t}</span>
+            <span className="lp-missed">{m.tag}</span>
+            <p>{m.text}</p>
+          </li>
+        ))}
+      </ol>
+      <p className="lp-answer">Sardesk risponde a tutti. <span>Subito.</span> Con le tue informazioni, con il tuo tono, a qualsiasi ora.</p>
+    </section>
+  )
+}
+
+function Paths() {
+  return (
+    <section className="lp-sec" aria-labelledby="lp-paths-t">
+      <h2 id="lp-paths-t" className="lp-h2">Un motore. Due modi per vincere.</h2>
+      <div className="lp-paths">
+        <article className="lp-path" id="attivita">
+          <h3 className="lp-h3"><span className="lp-path-who">Per le attività.</span> Il collaboratore più affidabile che avrai mai. <span className="lp-nowrap">Per €10 al mese.</span></h3>
+          <ul className="lp-points">
+            <li><Icon name="calendar" /><span>Prende gli appuntamenti nel tuo Google Calendar <em className="lp-soon">In arrivo</em></span></li>
+            <li><Icon name="book" /><span>Conosce prezzi, orari e servizi dal tuo sito</span></li>
+            <li><Icon name="chat" /><span>Risponde su sito, WhatsApp e Telegram, giorno e notte</span></li>
+            <li><Icon name="bell" /><span>Ti avvisa a ogni nuova prenotazione</span></li>
+          </ul>
+          <div className="lp-agenda" aria-hidden="true">
+            <div className="lp-agenda-row"><span className="tnum">9:30</span><b>Taglio e colore</b><small>prenotato dall’assistente</small></div>
+            <div className="lp-agenda-row is-dim"><span className="tnum">11:00</span><b>Piega</b><small>Giulia</small></div>
+          </div>
+        </article>
+        <article className="lp-path lp-path-agency" id="agenzie">
+          <h3 className="lp-h3"><span className="lp-path-who">Per le agenzie.</span> Lancia la tua agenzia di assistenti AI. <span className="lp-nowrap">Stasera.</span></h3>
+          <ul className="lp-points">
+            <li><Icon name="stack" /><span>Fino a 100 assistenti</span></li>
+            <li><Icon name="portal" /><span>Un portale per ogni cliente con il tuo logo, e senza il nostro</span></li>
+            <li><Icon name="file" /><span>Report PDF pronti da consegnare</span></li>
+            <li><Icon name="tag" /><span>Il prezzo per i tuoi clienti lo decidi tu</span></li>
+          </ul>
+          <div className="lp-clients" aria-hidden="true">
+            <p className="lp-clients-note">Per esempio, i clienti di un’agenzia:</p>
+            {[['O', 'Ottica Sole'], ['B', 'B&B Le Saline'], ['P', 'Palestra Nove'], ['+', '27 altri']].map(([i, n]) => (
+              <span key={n}><i>{i}</i>{n}</span>
+            ))}
+          </div>
+        </article>
+      </div>
+    </section>
+  )
+}
+
+function How() {
+  return (
+    <section className="lp-sec" id="come-funziona" aria-labelledby="lp-how-t">
+      <h2 id="lp-how-t" className="lp-h2 lp-wide">Dal link del tuo sito a un assistente al lavoro. In pochi minuti.</h2>
+      <ol className="lp-steps">
+        <li>
+          <span className="lp-step-n tnum" aria-hidden="true">1</span>
+          <h3 className="lp-h4">Incolli il link</h3>
+          <p>Anche più siti, PDF e documenti.</p>
+          <div className="lp-mock" aria-hidden="true">
+            <div className="lp-field"><Icon name="link" size={16} /><span>salone-elisa.it</span></div>
+            <div className="lp-chips"><span><Icon name="plus" size={13} />listino-2027.pdf</span><span><Icon name="plus" size={13} />servizi.docx</span></div>
+          </div>
+        </li>
+        <li>
+          <span className="lp-step-n tnum" aria-hidden="true">2</span>
+          <h3 className="lp-h4">Sardesk legge tutto</h3>
+          <p>E si aggiorna da solo quando cambi qualcosa.</p>
+          <div className="lp-mock" aria-hidden="true">
+            <div className="lp-read"><span>Pagine lette</span><b className="tnum">42 / 42</b></div>
+            <div className="lp-bar-track"><span /></div>
+            <small className="lp-mock-note"><span className="lp-live" />Aggiornamento automatico attivo</small>
+          </div>
+        </li>
+        <li>
+          <span className="lp-step-n tnum" aria-hidden="true">3</span>
+          <h3 className="lp-h4">Risponde dove ti scrivono</h3>
+          <p>Sul sito con una riga di codice, su WhatsApp e su Telegram.</p>
+          <div className="lp-mock" aria-hidden="true">
+            <code className="lp-code">&lt;script src="sardesk.app/widget.js" async&gt;&lt;/script&gt;</code>
+            <div className="lp-chips lp-chips-label"><span>Sito</span><span>WhatsApp</span><span>Telegram</span></div>
+          </div>
+        </li>
+      </ol>
+    </section>
+  )
+}
+
+function Gallery() {
+  const items = [
+    ['barbiere', 'Mentre tagli, lui prenota.', 'Un barbiere taglia i capelli di un cliente con il rasoio elettrico.'],
+    ['trattoria', 'Mentre chiudi, lui risponde.', 'Il titolare di una trattoria, in grembiule, nella sala vuota dopo la chiusura.'],
+    ['fiorista', 'Mentre componi, lui consiglia.', 'Una fiorista porge un mazzo di fiori a un cliente sulla porta del negozio.'],
+  ]
+  return (
+    <section className="lp-sec lp-gallery" aria-labelledby="lp-gal-t">
+      <h2 id="lp-gal-t" className="lp-h2 lp-wide">Tu fai il tuo lavoro. Lui fa tutto il resto.</h2>
+      <div className="lp-photos">
+        {items.map(([n, cap, alt]) => (
+          <figure key={n} className="lp-photo">
+            <img {...img(n, PORTRAIT)} sizes="(max-width: 760px) 86vw, 32vw" width="1400" height="1867" alt={alt} loading="lazy" decoding="async" />
+            <figcaption>{cap}</figcaption>
+          </figure>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+const BARS = [
+  { name: 'Chatbase', price: '$444', v: 444 },
+  { name: 'Chatling', price: '$125', v: 125 },
+  { name: 'Sardesk Agency Pro', price: '€39', v: 39, us: true },
+]
+function Agencies() {
+  return (
+    <section className="lp-sec lp-agency" aria-labelledby="lp-ag-t">
+      <figure className="lp-agency-photo">
+        <img {...img('agenzia', [640, 1100, 1536])} sizes="(max-width: 900px) 100vw, 40vw" width="1536" height="2048" alt="Una freelance sorride alla sua scrivania, con il portatile aperto e un caffè." loading="lazy" decoding="async" />
+      </figure>
+      <div className="lp-agency-body">
+        <h2 id="lp-ag-t" className="lp-h2">Togliere un logo non dovrebbe costare $99&nbsp;al&nbsp;mese.</h2>
+        <p className="lp-lead">Gli altri ti fanno pagare ogni assistente, ogni membro del team e perfino il diritto di non mostrare il loro marchio. Da noi è tutto incluso. Sempre.</p>
+        <figure className="lp-compare">
+          <figcaption>Un’agenzia con 10 clienti, senza marchio, al mese</figcaption>
+          <ul>
+            {BARS.map((b) => (
+              <li key={b.name} className={b.us ? 'is-us' : ''}>
+                <span className="lp-compare-name">{b.name}</span>
+                <span className="lp-compare-track"><span style={{ '--w': `${Math.max(9, (b.v / 444) * 100)}%` }} /></span>
+                <b className="tnum">{b.price}<small>/mese</small></b>
+              </li>
+            ))}
+          </ul>
+          <p className="lp-fine">Prezzi pubblici a dicembre 2026. Chatbase: piano Basic annuale, 9 agenti extra e rimozione del marchio. Chatling: piano Growth, 5 agenti extra e rimozione del marchio. Sardesk: 30 assistenti e 4.000 conversazioni inclusi.</p>
+        </figure>
+      </div>
+    </section>
+  )
+}
+
+const PLANS = [
+  { name: 'Free', price: '0', items: ['3 assistenti', '300 conversazioni al mese', '100 pagine per assistente', 'Sito, WhatsApp e Telegram'], cta: 'Inizia gratis' },
+  { name: 'Business', price: '10', soon: true, items: ['Prenotazioni su Google Calendar', '1 assistente', '600 conversazioni al mese', '200 pagine', 'Avviso a ogni prenotazione'], cta: 'Avvisami quando è pronto', notify: true },
+  { name: 'Agency Starter', price: '15', items: ['10 assistenti', '1.000 conversazioni al mese', '500 pagine per assistente', 'Portale clienti e report PDF', '3 membri del team'], cta: 'Scegli Starter' },
+  { name: 'Agency Pro', price: '39', pick: true, items: ['30 assistenti', '4.000 conversazioni al mese', '2.000 pagine per assistente', 'Portale clienti e report PDF', 'Team illimitato'], cta: 'Scegli Pro' },
+  { name: 'Agency Scale', price: '99', items: ['100 assistenti', '12.000 conversazioni al mese', '5.000 pagine per assistente', 'Portale clienti e report PDF', 'Team illimitato'], cta: 'Scegli Scale' },
+]
+function Pricing() {
+  return (
+    <section className="lp-sec" id="prezzi" aria-labelledby="lp-pr-t">
+      <h2 id="lp-pr-t" className="lp-h2 lp-wide">Prezzi che sembrano un errore. Non lo sono.</h2>
+      <p className="lp-lead lp-sub">Paghi le conversazioni, non i crediti. Watermark mai, in nessun piano. Con l’annuale due mesi sono gratis.</p>
+      <div className="lp-plans">
+        {PLANS.map((p) => (
+          <article key={p.name} className={`lp-plan${p.pick ? ' is-pick' : ''}`} aria-label={`Piano ${p.name}`}>
+            <header>
+              <h3>{p.name}</h3>
+              {p.pick && <span className="lp-badge lp-badge-pick">Consigliato</span>}
+              {p.soon && <span className="lp-badge">In arrivo</span>}
+            </header>
+            <p className="lp-price"><span className="tnum">€{p.price}</span><small>/mese</small></p>
+            <ul>
+              {p.items.map((it) => <li key={it}><Icon name="check" size={16} />{it}</li>)}
+            </ul>
+            {p.notify
+              ? <a href={notifyHref} className="lp-btn lp-btn-ghost">{p.cta}</a>
+              : <Link to="/signup" className={`lp-btn ${p.pick ? 'lp-btn-primary' : 'lp-btn-ghost'}`}>{p.cta}</Link>}
+          </article>
+        ))}
+      </div>
+      <ul className="lp-nos">
+        <li><b>Niente crediti.</b></li>
+        <li><b>Niente watermark.</b></li>
+        <li><b>Niente sorprese:</b> ti avvisiamo all’80%, le conversazioni extra si attivano solo se lo scegli tu.</li>
+      </ul>
+    </section>
+  )
+}
+
+const FAQ = [
+  ['Devo saper programmare?', 'No. Incolli il link del tuo sito, scegli come deve rispondere e lo pubblichi: sul sito basta copiare una riga, WhatsApp e Telegram si collegano dalle impostazioni.'],
+  ['Che cos’è una conversazione?', 'Tutti i messaggi che una persona ti scrive in una giornata contano una volta sola. Che faccia una domanda o venti, è una conversazione.'],
+  ['Cosa succede se finisco le conversazioni?', 'Ti avvisiamo prima, all’80%. Puoi passare a un piano più grande o aggiungere 1.000 conversazioni a €8. Se non fai niente, l’assistente mostra un messaggio scelto da te fino all’inizio del mese dopo.'],
+  ['E se l’assistente non sa rispondere?', 'Non inventa. Lo dice con onestà e indica come contattarti. Tu vedi la domanda tra le conversazioni e puoi aggiungere l’informazione che mancava.'],
+  ['Posso disdire quando voglio?', 'Sì, quando vuoi. Nessun vincolo e nessuna penale.'],
+]
+function Faq() {
+  return (
+    <section className="lp-sec lp-faq" id="domande" aria-labelledby="lp-faq-t">
+      <h2 id="lp-faq-t" className="lp-h2">Domande frequenti</h2>
+      <div className="lp-faq-list">
+        {FAQ.map(([q, a]) => (
+          <details key={q}>
+            <summary><span>{q}</span><span className="lp-faq-ic" aria-hidden="true"><Icon name="plus" size={18} /></span></summary>
+            <p>{a}</p>
+          </details>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function Closing() {
+  return (
+    <section className="lp-close" aria-labelledby="lp-close-t">
+      <img {...img('strada', [960, 1600, 2048])} sizes="100vw" width="2048" height="1152" alt="" loading="lazy" decoding="async" />
+      <div className="lp-close-in">
+        <h2 id="lp-close-t" className="lp-h1 lp-close-t">Stasera chiudi il negozio. <span>Sardesk no.</span></h2>
+        <div className="lp-cta">
+          <Link to="/signup" className="lp-btn lp-btn-primary lp-btn-lg">Crea il tuo assistente gratis <Icon name="arrow" size={18} /></Link>
+          <Link to="/signup" className="lp-btn lp-btn-glass lp-btn-lg">Sono un’agenzia</Link>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function Footer() {
+  return (
+    <footer className="lp-foot">
+      <Logo size={22} />
+      <nav aria-label="Note legali e contatti">
+        <Link to="/privacy">Privacy</Link>
+        <Link to="/termini">Termini</Link>
+        <a href={`mailto:${CONTACT}`}>Contatti</a>
+      </nav>
+      <small className="tnum">© {new Date().getFullYear()} Sardesk</small>
+    </footer>
+  )
+}
+
+/** The landing is drawn in the dark theme (its reference); the visitor's theme choice comes back on leaving. */
+function useDarkPage() {
+  useEffect(() => {
+    const el = document.documentElement
+    const prev = el.getAttribute('data-theme')
+    el.setAttribute('data-theme', 'dark')
+    return () => { if (prev) el.setAttribute('data-theme', prev) }
+  }, [])
+}
+
+export default function Landing() {
+  useDarkPage()
+  useEffect(() => { document.title = 'Sardesk · Il tuo negozio non chiude più' }, [])
+  return (
+    <div className="lp">
+      <a href="#lp-main" className="lp-skip">Vai al contenuto</a>
+      <TopBar />
+      <main id="lp-main">
+        <Hero />
+        <Problem />
+        <Paths />
+        <How />
+        <Gallery />
+        <Agencies />
+        <Pricing />
+        <Faq />
+        <Closing />
+      </main>
+      <Footer />
+    </div>
+  )
+}
+
+/** Privacy and Termini until the texts are ready: say so and give the contact. */
+export function LegalPending({ title }) {
+  useDarkPage()
+  return (
+    <div className="lp lp-legal">
+      <Link to="/" className="lp-logo" aria-label="Sardesk, torna alla pagina principale"><Logo size={26} /></Link>
+      <h1 className="lp-h2">{title}</h1>
+      <p className="lp-lead">Stiamo preparando questa pagina. Per qualsiasi domanda scrivici a <a href={`mailto:${CONTACT}`}>{CONTACT}</a>.</p>
+      <Link to="/" className="lp-btn lp-btn-ghost">Torna alla pagina principale</Link>
+    </div>
+  )
+}

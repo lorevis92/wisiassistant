@@ -18,6 +18,8 @@ const Invites = lazy(() => import('./pages/Invites'))
 const Welcome = lazy(() => import('./pages/Welcome'))
 const ResetPassword = lazy(() => import('./pages/ResetPassword'))
 const Standalone = lazy(() => import('./pages/Standalone'))
+const Landing = lazy(() => import('./pages/Landing'))
+const LegalPending = lazy(() => import('./pages/Landing').then((m) => ({ default: m.LegalPending })))
 const PortalPage = lazy(() => import('./pages/portal/PortalPage'))
 const Waiting = () => <div className="empty" style={{ paddingTop: '30vh' }}><span className="spinner" aria-label="Caricamento" /></div>
 
@@ -34,11 +36,31 @@ function Protected({ children }) {
   return children
 }
 
+/** A Supabase session saved in this browser (sb-<project>-auth-token): read synchronously, so a visitor sees the
+ *  landing at once and a signed-in user never sees it flash before the app. */
+function hasStoredSession() {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith('sb-') && k.endsWith('-auth-token')) return true
+    }
+  } catch (e) { /* storage blocked: rely on the auth state */ }
+  return false
+}
+
+/** "/": the public landing for visitors, the organizations' home for whoever is signed in. */
+function Root() {
+  const { session, loading } = useAuth()
+  if (session) return <Protected><Shell><Home /></Shell></Protected>
+  if (loading && hasStoredSession()) return <Waiting />
+  return <Landing />
+}
+
 export default function App() {
   const loc = useLocation()
   useEffect(() => {
-    // the public pages never need the client's pages
-    if (/^\/(c|p)\//.test(loc.pathname)) return
+    // the public pages (chat, portal, landing for visitors) never need the client's pages
+    if (/^\/(c|p)\//.test(loc.pathname) || (['/', '/privacy', '/termini'].includes(loc.pathname) && !hasStoredSession())) return
     const t = setTimeout(() => { loadClientPage().catch(() => {}) }, 1500)
     return () => clearTimeout(t)
   }, [])
@@ -59,7 +81,10 @@ export default function App() {
 
       <Route path="/login" element={<Login />} />
       {/* home after sign-in: the organizations of this account */}
-      <Route path="/" element={<Protected><Shell><Home /></Shell></Protected>} />
+      {/* public landing for visitors, organizations' home once signed in */}
+      <Route path="/" element={<Root />} />
+      <Route path="/privacy" element={<LegalPending title="Privacy" />} />
+      <Route path="/termini" element={<LegalPending title="Termini di servizio" />} />
       <Route path="/clients" element={<Protected><Shell><Clients /></Shell></Protected>} />
       <Route path="/settings" element={<Protected><Shell><AccountSettings /></Shell></Protected>} />
       <Route path="/settings/:section" element={<Protected><Shell><AccountSettings /></Shell></Protected>} />
