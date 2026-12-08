@@ -1,22 +1,31 @@
 /**
- * Sardesk plans: the one place their numbers live (landing page, waiting list, account settings, admin).
- * Informative only for now: the database enforces no plan limit (migration 0013), conversations are not counted
- * against a quota and there are no payments yet.
+ * Sardesk plans: the one place their numbers live (landing page and comparison, waiting list, account settings, admin).
+ * One scale for whoever uses Sardesk for their own business and whoever resells it to clients.
+ * Informative only for now: the database enforces no plan limit (migration 0013), conversations and reports are not
+ * counted against a quota and there are no payments yet.
  *
  *  - conversations: per month, for the whole account (on Free too: 100 in total, not per assistant)
  *  - pages: per assistant
+ *  - reports: PDF reports per month (null = unlimited)
+ *  - members: people on the team (null = unlimited)
+ *  - portal: false (none) | 'brand' (the client's or the agency's logo and colours) | 'domain' (also on your own domain)
+ *  - reportAuto: the monthly report goes to the client by itself; reportFromYou: report emails sent from your address
+ *  - bookings: always 'soon' ("in arrivo") where included
  *  - brand: never a "Powered by" on the assistant, on any plan, Free included
+ *
+ * The ids of the paid plans keep their earlier form ('agency-…'): the waiting list (migration 0035) stores them.
+ * 'business' is no longer offered; requests that chose it still show its name in the admin list.
  */
 export const PLANS = [
-  { id: 'free', name: 'Free', price: 0, kind: 'business', assistants: 3, conversations: 100, pages: 100, bookings: false },
-  { id: 'business', name: 'Business', price: 10, kind: 'business', assistants: 1, conversations: 1000, pages: 200, bookings: 'soon', trialDays: 14,
-    note: 'Le prenotazioni arrivano presto: chi sceglie Business ora le avrà senza costi aggiuntivi.' },
-  { id: 'agency-starter', name: 'Agency Starter', price: 15, kind: 'agency', assistants: 10, conversations: 1000, pages: 1000, members: 3 },
-  { id: 'agency-pro', name: 'Agency Pro', price: 39, kind: 'agency', assistants: 30, conversations: 4000, pages: 3000, members: null, pick: true },
-  { id: 'agency-scale', name: 'Agency Scale', price: 99, kind: 'agency', assistants: 100, conversations: 12000, pages: 5000, members: null },
+  { id: 'free', name: 'Free', price: 0, kind: 'business', assistants: 3, conversations: 100, pages: 100, reports: 1, members: 1, portal: false, bookings: false },
+  { id: 'agency-starter', name: 'Starter', price: 15, kind: 'agency', assistants: 10, conversations: 1000, pages: 1000, reports: 10, members: 3, portal: 'brand', bookings: 'soon' },
+  { id: 'agency-pro', name: 'Pro', price: 39, kind: 'agency', assistants: 30, conversations: 4000, pages: 3000, reports: 50, members: null, portal: 'domain', reportAuto: true, bookings: 'soon', pick: true },
+  { id: 'agency-scale', name: 'Scale', price: 99, kind: 'agency', assistants: 100, conversations: 12000, pages: 5000, reports: null, members: null, portal: 'domain', reportAuto: true, reportFromYou: true, bookings: 'soon' },
 ]
 export const PLAN_BY_ID = Object.fromEntries(PLANS.map((p) => [p.id, p]))
-export const PLAN_NAME = Object.fromEntries(PLANS.map((p) => [p.id, p.name]))
+export const PLAN_NAME = { ...Object.fromEntries(PLANS.map((p) => [p.id, p.name])), business: 'Business (non più offerto)' }
+/** The plan recommended on the landing page and used in the competitor comparison. */
+export const PICK = PLANS.find((p) => p.pick)
 
 /** What removing the "Powered by" costs elsewhere (USD per month, public prices at December 2026). */
 export const COMPETITOR_UNBRAND_USD = [35, 99]
@@ -25,24 +34,29 @@ export const COMPETITOR_UNBRAND_USD = [35, 99]
 export const fmtNum = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
 const one = (n, s, p) => `${fmtNum(n)} ${n === 1 ? s : p}`
 
+/** Short texts of each feature, shared by the plan cards and the settings table. */
+export const reportsText = (p) => (p.reports == null ? 'Report PDF illimitati' : `${fmtNum(p.reports)} report PDF al mese`)
+export const membersText = (p) => (p.members == null ? 'Team illimitato' : p.members === 1 ? '1 membro' : `${p.members} membri del team`)
+export const portalText = (p) => (p.portal === 'domain' ? 'Portale per il cliente sul tuo dominio (es. assistente.tuaagenzia.com)'
+  : p.portal === 'brand' ? 'Portale per il cliente con il suo logo e i suoi colori, o i tuoi'
+    : 'Portale per il cliente non incluso')
+
 /** Lines for a plan card, in Italian: { text, soon?, off? } (soon = "In arrivo", off = not included). */
 export function planLines(p) {
-  const out = []
-  if (p.id === 'business') out.push({ text: 'Prenotazioni su Google Calendar', soon: true })
-  out.push({ text: one(p.assistants, 'assistente', 'assistenti') })
-  out.push({ text: `${fmtNum(p.conversations)} conversazioni al mese${p.id === 'free' ? ' in tutto' : ''}` })
-  out.push({ text: p.assistants === 1 ? `${fmtNum(p.pages)} pagine` : `${fmtNum(p.pages)} pagine per assistente` })
-  if (p.id === 'free') {
-    out.push({ text: 'Nessun “Powered by” sul tuo assistente' })
-    out.push({ text: 'Prenotazioni non incluse', off: true })
-  }
-  if (p.id === 'business') out.push({ text: `Prova gratuita di ${p.trialDays} giorni` })
-  if (p.kind === 'agency') {
-    out.push({ text: 'Portale clienti e report PDF' })
-    out.push({ text: p.members ? `${p.members} membri del team` : 'Team illimitato' })
-  }
+  const out = [
+    { text: one(p.assistants, 'assistente', 'assistenti') },
+    { text: `${fmtNum(p.conversations)} conversazioni al mese${p.id === 'free' ? ' in tutto' : ''}` },
+    { text: `${fmtNum(p.pages)} pagine per assistente` },
+    { text: reportsText(p) },
+    { text: portalText(p), off: !p.portal },
+  ]
+  if (p.reportAuto) out.push({ text: 'Report inviato da solo al cliente, ogni mese' })
+  if (p.reportFromYou) out.push({ text: 'Email dei report dal tuo indirizzo' })
+  out.push({ text: membersText(p) })
+  if (p.id === 'free') out.push({ text: 'Nessun “Powered by” sul tuo assistente' })
+  out.push(p.bookings ? { text: 'Prenotazioni su Google Calendar', soon: true } : { text: 'Prenotazioni non incluse', off: true })
   return out
 }
 
-/** Short label for a select ("Business · €10 · prova di 14 giorni"). */
-export const planOption = (p) => `${p.name} · €${p.price}${p.trialDays ? ` · prova di ${p.trialDays} giorni` : ''}`
+/** Short label for a select ("Pro · €39 al mese"). */
+export const planOption = (p) => `${p.name} · €${p.price} al mese`

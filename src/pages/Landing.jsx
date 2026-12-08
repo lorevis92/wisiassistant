@@ -2,16 +2,18 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { Link } from 'react-router-dom'
 import { Logo, Mark } from '../components/Brand'
 import { supabase } from '../lib/supabase'
-import { PLANS as PLAN_DATA, planLines, planOption, COMPETITOR_UNBRAND_USD } from '../lib/plans'
+import { PLANS as PLAN_DATA, PLAN_BY_ID, PICK, planLines, planOption, fmtNum, COMPETITOR_UNBRAND_USD } from '../lib/plans'
 import '../styles/landing.css'
 
 /**
  * Public landing page at "/" for visitors who are not signed in (signed-in users go straight to the app, see App.jsx).
- * Copy fixed by the owner; the photos are in public/landing (WebP, three widths each).
+ * Copy fixed by the owner; the photos are in public/landing (WebP, three widths each). The page speaks equally to whoever
+ * uses Sardesk for their own business and whoever runs it for clients: two ways in under the headline, both to the
+ * same price table. The report pages shown are real output of the report renderer (report-pdf-v2.ts) on example data
+ * of a fictional salon; the portal is drawn in HTML after the real client portal.
  * Sign-up buttons: while wa_settings.public_signup is off they open the waiting-list form (wa_waitlist_join, migration
- * 0035) with the plan they name already chosen; when it is on they lead to /signup as before. "Scegli Business" always
- * opens the form: Business can be chosen now, through the waiting list. Plan numbers come from src/lib/plans.js;
- * plans and payments are not wired yet.
+ * 0035) with the plan they name already chosen; when it is on they lead to /signup as before. Plan numbers come from
+ * src/lib/plans.js; limits and payments are not wired yet.
  */
 
 const CONTACT = String(import.meta.env.VITE_CONTACT_EMAIL || 'ciao@sardesk.app')
@@ -148,7 +150,7 @@ function Icon({ name, size = 20 }) {
   return <svg className="lp-ic" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{I[name]}</svg>
 }
 
-const NAV = [['#attivita', 'Per le attività'], ['#agenzie', 'Per le agenzie'], ['#prezzi', 'Prezzi'], ['#domande', 'Domande']]
+const NAV = [['#attivita', 'Per la tua attività'], ['#clienti', 'Per i tuoi clienti'], ['#report', 'Report'], ['#prezzi', 'Prezzi'], ['#domande', 'Domande']]
 
 function TopBar() {
   const [open, setOpen] = useState(false)
@@ -216,11 +218,21 @@ function Hero() {
     <section className="lp-hero" id="top">
       <div className="lp-hero-copy">
         <h1 className="lp-h1">Il tuo negozio non chiude&nbsp;più.</h1>
-        <p className="lp-lead">Sardesk è l’assistente AI che risponde ai tuoi clienti, prende gli appuntamenti e lavora mentre tu lavori. Gli dai il link del tuo sito: in pochi minuti sa tutto quello che sai tu.</p>
-        <div className="lp-cta">
-          <Cta intent={{ kind: 'business', plan: 'free', source: 'hero' }} className="lp-btn lp-btn-primary lp-btn-lg">Crea il tuo assistente gratis <Icon name="arrow" size={18} /></Cta>
-          <a href="#come-funziona" className="lp-btn lp-btn-ghost lp-btn-lg">Guarda come funziona</a>
-        </div>
+        <p className="lp-lead">Sardesk è l’assistente AI che risponde ai clienti, prende gli appuntamenti e lavora mentre tu lavori. Gli dai il link di un sito: in pochi minuti sa tutto quello che sai tu. Per la tua attività, o per quelle dei tuoi clienti.</p>
+        <nav className="lp-routes" aria-label="Scegli la tua strada">
+          <a href="#prezzi" className="lp-route">
+            <b>Per la tua attività</b>
+            <span>Un assistente che risponde al posto tuo, giorno e notte.</span>
+            <small>Gratis fino a {PLAN_BY_ID.free.assistants} assistenti</small>
+            <span className="lp-route-go"><Icon name="arrow" size={18} /></span>
+          </a>
+          <a href="#prezzi" className="lp-route lp-route-alt">
+            <b>Per i tuoi clienti</b>
+            <span>Assistenti, portale e report da rivendere con il tuo marchio.</span>
+            <small>Da €{PLAN_BY_ID['agency-starter'].price} al mese</small>
+            <span className="lp-route-go"><Icon name="arrow" size={18} /></span>
+          </a>
+        </nav>
         <ul className="lp-trust">
           <li>Nessuna carta di credito</li>
           <li>Nessun “Powered by”, nemmeno gratis</li>
@@ -272,32 +284,32 @@ function Paths() {
       <h2 id="lp-paths-t" className="lp-h2">Un motore. Due modi per vincere.</h2>
       <div className="lp-paths">
         <article className="lp-path" id="attivita">
-          <h3 className="lp-h3"><span className="lp-path-who">Per le attività.</span> Il collaboratore più affidabile che avrai mai. <span className="lp-nowrap">Per €10 al mese.</span></h3>
+          <h3 className="lp-h3"><span className="lp-path-who">Per la tua attività.</span> Il collaboratore più affidabile che avrai mai. <span className="lp-nowrap">Da €0 al mese.</span></h3>
           <ul className="lp-points">
-            <li><Icon name="calendar" /><span>Prende gli appuntamenti nel tuo Google Calendar <em className="lp-soon">In arrivo</em></span></li>
             <li><Icon name="book" /><span>Conosce prezzi, orari e servizi dal tuo sito</span></li>
             <li><Icon name="chat" /><span>Risponde su sito, WhatsApp e Telegram, giorno e notte</span></li>
-            <li><Icon name="bell" /><span>Ti avvisa a ogni nuova prenotazione</span></li>
+            <li><Icon name="file" /><span>Ogni mese un report: cosa ti chiedono e cosa manca sul sito</span></li>
+            <li><Icon name="calendar" /><span>Prende gli appuntamenti nel tuo Google Calendar <em className="lp-soon">In arrivo</em></span></li>
           </ul>
           <div className="lp-agenda" aria-hidden="true">
             <div className="lp-agenda-row"><span className="tnum">9:30</span><b>Taglio e colore</b><small>prenotato dall’assistente</small></div>
             <div className="lp-agenda-row is-dim"><span className="tnum">11:00</span><b>Piega</b><small>Giulia</small></div>
           </div>
         </article>
-        <article className="lp-path lp-path-agency" id="agenzie">
-          <h3 className="lp-h3"><span className="lp-path-who">Per le agenzie.</span> Lancia la tua agenzia di assistenti AI. <span className="lp-nowrap">Stasera.</span></h3>
+        <article className="lp-path lp-path-agency" id="clienti">
+          <h3 className="lp-h3"><span className="lp-path-who">Per i tuoi clienti.</span> Rivendi assistenti AI con il tuo marchio. <span className="lp-nowrap">Da stasera.</span></h3>
           <ul className="lp-points">
-            <li><Icon name="stack" /><span>Fino a 100 assistenti</span></li>
-            <li><Icon name="portal" /><span>Un portale per ogni cliente con il tuo logo, e senza il nostro</span></li>
-            <li><Icon name="file" /><span>Report PDF pronti da consegnare</span></li>
+            <li><Icon name="stack" /><span>Un assistente per ogni cliente, fino a {PLAN_DATA[PLAN_DATA.length - 1].assistants}</span></li>
+            <li><Icon name="portal" /><span>Un portale per ogni cliente, con il suo logo o il tuo. Mai il nostro</span></li>
+            <li><Icon name="file" /><span>Un report PDF ogni mese, pronto da consegnare</span></li>
             <li><Icon name="tag" /><span>Il prezzo per i tuoi clienti lo decidi tu</span></li>
           </ul>
           <div className="lp-clients" aria-hidden="true">
-            <p className="lp-clients-note">Per esempio, i clienti di un’agenzia:</p>
+            <p className="lp-clients-note">Per esempio, i clienti di una freelance:</p>
             {[['O', 'Ottica Sole', '412'], ['B', 'B&B Le Saline', '198']].map(([i, n, c]) => (
               <div key={n} className="lp-client-row"><i>{i}</i><b>{n}</b><small className="tnum">{c} conversazioni</small></div>
             ))}
-            <div className="lp-client-row is-dim"><i>+</i><b>28 altri clienti</b><small>ognuno con il suo portale</small></div>
+            <div className="lp-client-row is-dim"><i>+</i><b>8 altri clienti</b><small>ognuno con il suo portale</small></div>
           </div>
         </article>
       </div>
@@ -366,12 +378,123 @@ function Gallery() {
   )
 }
 
+/* ---------------------------------------------------------------- reports and portal */
+/* November 2026 of the example salon: the same days the report pages were rendered from (348 conversations) */
+const NOV = Array.from({ length: 30 }, (_, i) => [3, 9, 10, 11, 12, 16, 8][new Date(Date.UTC(2026, 10, 1 + i)).getUTCDay()] + ((i * 7) % 5))
+const NOV_MAX = Math.max(...NOV)
+const REPORT_PAGES = [
+  ['temi', 'Pagina dei temi: prenotazioni e disponibilità 41%, prezzi dei servizi 24%, orari e festività 17%.'],
+  ['numeri', 'Pagina dei numeri: 348 conversazioni, 94% di domande con risposta, 23 contatti raccolti.'],
+  ['copertina', 'Copertina del report di novembre 2026 di Salone Marta, con il logo del salone e quello di chi lo gestisce.'],
+]
+function PortalMock() {
+  return (
+    <div className="lp-portal" role="img" aria-label="Il portale di Salone Marta, con il logo del salone: 348 conversazioni a novembre, il 94% delle domande con risposta e il report di novembre appena pubblicato.">
+      <div className="lp-portal-bar" aria-hidden="true">
+        <span className="lp-portal-dots"><i /><i /><i /></span>
+        <span className="lp-portal-url">assistente.ondadigitale.it/salone-marta</span>
+      </div>
+      <div className="lp-portal-body" aria-hidden="true">
+        <div className="lp-portal-head">
+          <img src="/landing/cliente-logo-96.webp" srcSet="/landing/cliente-logo-48.webp 1x, /landing/cliente-logo-96.webp 2x" width="217" height="48" alt="" loading="lazy" decoding="async" />
+          <small>Contenuti aggiornati il 30 novembre</small>
+        </div>
+        <div className="lp-portal-tabs"><span className="is-on">Panoramica</span><span>Conversazioni</span><span>Report</span><span>Argomenti e domande</span></div>
+        <div className="lp-portal-new">
+          <span><b>Nuovo report: novembre 2026</b><small>Pubblicato il 1 dicembre · 94% domande con risposta</small></span>
+          <span className="lp-portal-btn">Apri i report</span>
+        </div>
+        <div className="lp-portal-stats">
+          {[['Conversazioni', '348', '+18%'], ['Domande', '312', '+15%'], ['Con risposta', '94%', '+3 punti'], ['Visitatori', '291', '+12%']].map(([k, v, d]) => (
+            <div key={k}><small>{k}</small><b className="tnum">{v}</b><em>{d}</em></div>
+          ))}
+        </div>
+        <div className="lp-portal-chart">
+          <small>Andamento delle conversazioni · per giorno</small>
+          <div className="lp-portal-cols">{NOV.map((n, i) => <i key={i} style={{ '--h': `${(n / NOV_MAX) * 100}%` }} />)}</div>
+        </div>
+      </div>
+    </div>
+  )
+}
+function Reports() {
+  return (
+    <section className="lp-sec lp-report" id="report" aria-labelledby="lp-rep-t">
+      <p className="lp-when" aria-hidden="true"><span className="lp-when-dot" /><span className="tnum">1 dicembre, 08:00</span></p>
+      <h2 id="lp-rep-t" className="lp-h2 lp-wide">Ogni mese il cliente vede cosa ha fatto il suo assistente. E tu non devi fare niente.</h2>
+      <div className="lp-report-grid">
+        <div className="lp-report-copy">
+          <p className="lp-lead">A inizio mese Sardesk prepara il report: quante conversazioni, di cosa si è parlato, a cosa l’assistente ha saputo rispondere e cosa conviene aggiungere. Con il logo e i colori del cliente, e il tuo.</p>
+          <ul className="lp-points">
+            <li><Icon name="file" /><span>Un PDF pronto da consegnare, fatto con le conversazioni vere del mese</span></li>
+            <li><Icon name="portal" /><span>Un portale dove il cliente entra quando vuole: conversazioni, domande frequenti, report</span></li>
+            <li><Icon name="send" /><span>Da {PICK.name} il report parte da solo, ogni mese, e il portale sta sul tuo dominio</span></li>
+            <li><Icon name="book" /><span>Se l’assistente è tuo, il report lo leggi tu: in cinque minuti sai cosa ti chiedono i clienti</span></li>
+          </ul>
+        </div>
+        <div className="lp-report-art">
+          <PortalMock />
+          <div className="lp-pages">
+            {REPORT_PAGES.map(([n, alt]) => (
+              <img key={n} className={`lp-page lp-page-${n}`} src={`/landing/report-${n}-560.webp`} srcSet={`/landing/report-${n}-560.webp 560w, /landing/report-${n}-1120.webp 1120w`} sizes="(max-width: 900px) 70vw, 26vw" width="1120" height="630" alt={alt} loading="lazy" decoding="async" />
+            ))}
+          </div>
+        </div>
+      </div>
+      <p className="lp-fine lp-report-note">Le pagine qui sopra sono un vero report di Sardesk, generato con dati di esempio di un salone immaginario.</p>
+    </section>
+  )
+}
+
+/* ---------------------------------------------------------------- use cases */
+const CASES = [
+  { who: 'Parrucchiere, barbiere, estetista', t: '22:47', q: 'Avete posto sabato mattina per un colore?', h: 'L’agenda si riempie anche quando hai le forbici in mano.',
+    p: 'Risponde su servizi, prezzi e orari del listino mentre lavori. Con le prenotazioni, in arrivo, fissa anche l’appuntamento nel tuo calendario.', plan: 'free' },
+  { who: 'Ristorante, trattoria, bar', t: '11:52', q: 'Nel menù del pranzo ci sono piatti senza glutine?', h: 'Il menù lo sa a memoria. Anche quello di oggi.',
+    p: 'Legge il menù dal sito o dal PDF e risponde su piatti, allergeni, orari e giorni di chiusura. Cambi il menù e lui si aggiorna da solo.', plan: 'free' },
+  { who: 'Negozio, anche online', t: 'Domenica', q: 'Spedite anche in Sardegna? In quanti giorni arriva?', h: 'Le domande di sempre, senza rispondere sempre tu.',
+    p: 'Spedizioni, resi, taglie, orari del negozio: risponde con le informazioni del tuo sito. Quello che non sa non lo inventa, e dice come contattarti.', plan: 'free' },
+  { who: 'Studio professionale', t: '19:30', q: 'Che documenti devo portare per il 730?', h: 'Prima dell’appuntamento, il cliente sa già cosa portare.',
+    p: 'Spiega servizi, documenti e scadenze con le parole delle tue pagine. Quando serve un parere, non improvvisa: rimanda a te.', plan: 'free' },
+]
+const CLIENTS = ['Salone Marta', 'Ottica Sole', 'B&B Le Saline', 'Studio Pala', 'Forno Corda', 'Bottega 23', 'Fiori di Nora', 'Palestra Onda', 'Enoteca Serra', 'Dott.ssa Melis']
+function UseCases() {
+  const free = PLAN_BY_ID.free, st = PLAN_BY_ID['agency-starter']
+  const fee = 30
+  return (
+    <section className="lp-sec lp-cases-sec" id="casi" aria-labelledby="lp-cases-t">
+      <h2 id="lp-cases-t" className="lp-h2">Cosa puoi farci</h2>
+      <p className="lp-lead lp-sub">Un assistente che conosce la tua attività come la conosci tu. Ecco cosa fa, il giorno dopo.</p>
+      <div className="lp-cases">
+        {CASES.map((c) => (
+          <article key={c.who} className="lp-case">
+            <p className="lp-case-q"><span className="tnum">{c.t}</span>{c.q}</p>
+            <h3 className="lp-h4">{c.h}</h3>
+            <p>{c.p}</p>
+            <p className="lp-case-meta"><span>{c.who}</span><span className="lp-case-plan"><Icon name="check" size={15} />Basta {free.name}</span></p>
+          </article>
+        ))}
+        <article className="lp-case lp-case-wide">
+          <div>
+            <h3 className="lp-h4">Dieci clienti, dieci assistenti, un solo abbonamento.</h3>
+            <p>Crei un assistente per ognuno, ognuno con il suo portale e il suo report a fine mese, con il tuo marchio e mai il nostro. Il prezzo lo decidi tu: per esempio, se ogni cliente ti paga €{fee} al mese, incassi €{fee * 10}. {st.name} ne costa {st.price}.</p>
+            <p className="lp-case-meta"><span>Freelance o agenzia con dieci clienti</span><span className="lp-case-plan"><Icon name="check" size={15} />Con {st.name}, €{st.price} al mese</span></p>
+          </div>
+          <div className="lp-case-clients" aria-hidden="true">
+            {CLIENTS.map((n) => <span key={n}><i>{n[0]}</i>{n}</span>)}
+          </div>
+        </article>
+      </div>
+    </section>
+  )
+}
+
 /* competitors' public prices are in dollars: shown in euro at an indicative rate (USD_EUR), stated in the note */
 const USD_EUR = 0.86
 const BARS = [
   { name: 'Chatbase', usd: 444 },
   { name: 'Chatling', usd: 125 },
-  { name: 'Sardesk Agency Pro', eur: 39, us: true },
+  { name: `Sardesk ${PICK.name}`, eur: PICK.price, us: true },
 ].map((b) => ({ ...b, eur: b.eur ?? Math.round(b.usd * USD_EUR) }))
 const MAX_EUR = Math.max(...BARS.map((b) => b.eur))
 function Agencies() {
@@ -386,7 +509,7 @@ function Agencies() {
         <p className="lp-lead">Gli altri ti fanno pagare ogni assistente, ogni membro del team e perfino il diritto di non mostrare il loro marchio. Da noi è tutto incluso. Sempre.</p>
         <p className="lp-nobrand"><b>Nessun “Powered by”, nemmeno sul piano gratuito.</b> Altrove, togliere il marchio costa tra ${COMPETITOR_UNBRAND_USD[0]} e ${COMPETITOR_UNBRAND_USD[1]} al mese.</p>
         <figure className="lp-compare">
-          <figcaption>Un’agenzia con 10 clienti, senza marchio, al mese</figcaption>
+          <figcaption>Dieci clienti, dieci assistenti, senza marchio, al mese</figcaption>
           <ul>
             {BARS.map((b) => (
               <li key={b.name} className={b.us ? 'is-us' : ''}>
@@ -396,16 +519,16 @@ function Agencies() {
               </li>
             ))}
           </ul>
-          <p className="lp-fine">Prezzi pubblici a dicembre 2026. Chatbase: piano Basic annuale, 9 agenti extra e rimozione del marchio. Chatling: piano Growth, 5 agenti extra e rimozione del marchio. Sardesk: 30 assistenti e 4.000 conversazioni inclusi. Chatbase e Chatling indicano i prezzi in dollari ($444 e $125 al mese): li abbiamo convertiti in euro con un cambio indicativo (1 $ ≈ 0,86 €).</p>
+          <p className="lp-fine">Prezzi pubblici a dicembre 2026. Chatbase: piano Basic annuale, 9 agenti extra e rimozione del marchio. Chatling: piano Growth, 5 agenti extra e rimozione del marchio. Sardesk {PICK.name}: {PICK.assistants} assistenti e {fmtNum(PICK.conversations)} conversazioni inclusi, con portale e report per ogni cliente. Chatbase e Chatling indicano i prezzi in dollari ($444 e $125 al mese): li abbiamo convertiti in euro con un cambio indicativo (1 $ ≈ 0,86 €).</p>
         </figure>
       </div>
     </section>
   )
 }
 
-const CTA = { free: 'Inizia gratis', business: 'Scegli Business', 'agency-starter': 'Scegli Starter', 'agency-pro': 'Scegli Pro', 'agency-scale': 'Scegli Scale' }
-/* Business has no self-serve sign-up yet: it is chosen through the waiting list, always */
-const PLANS = PLAN_DATA.map((p) => ({ ...p, cta: CTA[p.id], viaList: p.id === 'business' }))
+/* who each plan is for: the same table for whoever uses it for their own business and whoever runs it for clients */
+const FOR = { free: 'Per la tua attività, o per provare', 'agency-starter': 'Per i tuoi primi clienti', 'agency-pro': 'Per chi lo rivende sul serio', 'agency-scale': 'Per tanti clienti, tutto col tuo marchio' }
+const PLANS = PLAN_DATA.map((p) => ({ ...p, cta: p.price ? `Scegli ${p.name}` : 'Inizia gratis', for: FOR[p.id] }))
 function Pricing() {
   return (
     <section className="lp-sec" id="prezzi" aria-labelledby="lp-pr-t">
@@ -418,8 +541,8 @@ function Pricing() {
             <header>
               <h3>{p.name}</h3>
               {p.pick && <span className="lp-badge lp-badge-pick">Consigliato</span>}
-              {p.trialDays && <span className="lp-badge lp-badge-top">{p.trialDays} giorni gratis</span>}
             </header>
+            <p className="lp-plan-for">{p.for}</p>
             <p className="lp-price"><span className="tnum">€{p.price}</span><small>/mese</small></p>
             <ul>
               {planLines(p).map((it) => (
@@ -429,14 +552,13 @@ function Pricing() {
                 </li>
               ))}
             </ul>
-            {p.note && <p className="lp-plan-note">{p.note}</p>}
-            <Cta intent={{ kind: p.kind, plan: p.id, source: 'prezzi' }} always={p.viaList} className={`lp-btn ${p.pick ? 'lp-btn-primary' : 'lp-btn-ghost'}`}>{p.cta}</Cta>
+            <Cta intent={{ kind: p.kind, plan: p.id, source: 'prezzi' }} className={`lp-btn ${p.pick ? 'lp-btn-primary' : 'lp-btn-ghost'}`}>{p.cta}</Cta>
           </article>
         ))}
       </div>
       <ul className="lp-nos">
         <li><b>Niente crediti.</b></li>
-        <li><b>Niente “Powered by”,</b> nemmeno sul piano gratuito.</li>
+        <li><b>Niente “Powered by”,</b> su nessun piano, nemmeno gratis.</li>
         <li><b>Niente sorprese:</b> ti avvisiamo all’80%, le conversazioni extra si attivano solo se lo scegli tu.</li>
       </ul>
     </section>
@@ -446,6 +568,8 @@ function Pricing() {
 const FAQ = [
   ['Devo saper programmare?', 'No. Incolli il link del tuo sito, scegli come deve rispondere e lo pubblichi: sul sito basta copiare una riga, WhatsApp e Telegram si collegano dalle impostazioni.'],
   ['Che cos’è una conversazione?', 'Tutti i messaggi che una persona ti scrive in una giornata contano una volta sola. Che faccia una domanda o venti, è una conversazione. Le conversazioni del piano valgono per tutto l’account: con Free sono 100 al mese in tutto, da dividere tra i tuoi assistenti.'],
+  ['Lo posso usare per i miei clienti?', `Sì. Da ${PLAN_BY_ID['agency-starter'].name} ogni cliente ha il suo assistente e il suo portale, con il suo logo e i suoi colori o con i tuoi; da ${PICK.name} il portale sta su un tuo dominio e il report parte da solo ogni mese. Il prezzo che fai ai tuoi clienti lo decidi tu, e sul loro assistente non compare nessun “Powered by”.`],
+  ['Cosa c’è nel report mensile?', `Quante conversazioni ci sono state e su quali canali, di cosa si è parlato, quante domande hanno avuto risposta e cosa conviene aggiungere al sito. È un PDF con il logo e i colori del cliente; gli esempi di conversazioni sono anonimizzati. Report inclusi: ${PLAN_DATA.map((p) => `${p.name} ${p.reports == null ? 'senza limiti' : `${p.reports} al mese`}`).join(', ').replace(/, ([^,]*)$/, ' e $1')}.`],
   ['Cosa succede se finisco le conversazioni?', 'Ti avvisiamo prima, all’80%. Puoi passare a un piano più grande o aggiungere 1.000 conversazioni a €8. Se non fai niente, l’assistente mostra un messaggio scelto da te fino all’inizio del mese dopo.'],
   ['E se l’assistente non sa rispondere?', 'Non inventa. Lo dice con onestà e indica come contattarti. Tu vedi la domanda tra le conversazioni e puoi aggiungere l’informazione che mancava.'],
   ['Posso disdire quando voglio?', 'Sì, quando vuoi. Nessun vincolo e nessuna penale.'],
@@ -474,7 +598,7 @@ function Closing() {
         <h2 id="lp-close-t" className="lp-h1 lp-close-t">Stasera chiudi il negozio. <span>Sardesk no.</span></h2>
         <div className="lp-cta">
           <Cta intent={{ kind: 'business', plan: 'free', source: 'chiusura' }} className="lp-btn lp-btn-primary lp-btn-lg">Crea il tuo assistente gratis <Icon name="arrow" size={18} /></Cta>
-          <Cta intent={{ kind: 'agency', plan: '', source: 'chiusura' }} className="lp-btn lp-btn-glass lp-btn-lg">Sono un’agenzia</Cta>
+          <Cta intent={{ kind: 'agency', plan: 'agency-starter', source: 'chiusura' }} className="lp-btn lp-btn-glass lp-btn-lg">Lo voglio per i miei clienti</Cta>
         </div>
       </div>
     </section>
@@ -529,7 +653,9 @@ export default function Landing() {
         <Paths />
         <How />
         <Gallery />
+        <Reports />
         <Agencies />
+        <UseCases />
         <Pricing />
         <Faq />
         <Closing />

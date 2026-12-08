@@ -6,7 +6,7 @@ import { useTheme } from '../lib/theme'
 import { Toast, useToast, ConfirmModal } from '../components/ui'
 import { Avatar, signOut } from '../components/Account'
 import WaitlistAdmin from './WaitlistAdmin'
-import { PLANS, fmtNum } from '../lib/plans'
+import { PLANS, fmtNum, membersText } from '../lib/plans'
 
 const BASE_SECTIONS = [['profilo', 'Profilo'], ['piano', 'Piano'], ['aspetto', 'Aspetto']]
 const ADMIN_SECTIONS = [['lista-attesa', 'Lista d’attesa']]
@@ -269,18 +269,21 @@ function Plan() {
       </div>
       <div className="table-scroll" style={{ marginTop: 16 }}>
         <table className="table stack">
-          <thead><tr><th>Piano</th><th>Prezzo</th><th>Assistenti</th><th>Conversazioni al mese</th><th>Pagine per assistente</th></tr></thead>
+          <thead><tr><th>Piano</th><th>Prezzo</th><th>Assistenti</th><th>Conversazioni al mese</th><th>Pagine per assistente</th><th>Report PDF</th><th>Portale per il cliente</th><th>Team</th></tr></thead>
           <tbody>
             {PLANS.map((p) => (
               <tr key={p.id}>
                 <td className="cell-main"><span style={{ fontWeight: 600, color: 'var(--heading)' }}>{p.name}</span>
-                  {p.trialDays && <div className="small secondary">Prova di {p.trialDays} giorni · prenotazioni in arrivo, senza costi aggiuntivi</div>}
-                  {p.id === 'free' && <div className="small secondary">Conversazioni in tutto sull’account · senza prenotazioni</div>}
+                  {p.id === 'free' ? <div className="small secondary">Conversazioni in tutto sull’account · senza prenotazioni</div>
+                    : <div className="small secondary">Prenotazioni in arrivo{p.reportAuto ? ' · report inviato da solo al cliente' : ''}{p.reportFromYou ? ' · email dei report dal tuo indirizzo' : ''}</div>}
                 </td>
                 <td className="mono nowrap" data-label="Prezzo">€{p.price} al mese</td>
                 <td className="mono" data-label="Assistenti">{fmtNum(p.assistants)}</td>
                 <td className="mono" data-label="Conversazioni al mese">{fmtNum(p.conversations)}</td>
                 <td className="mono" data-label="Pagine per assistente">{fmtNum(p.pages)}</td>
+                <td data-label="Report PDF">{p.reports == null ? 'Illimitati' : `${fmtNum(p.reports)} al mese`}</td>
+                <td data-label="Portale per il cliente">{p.portal === 'domain' ? 'Sul tuo dominio' : p.portal ? 'Con logo e colori' : 'No'}</td>
+                <td data-label="Team">{membersText(p)}</td>
               </tr>
             ))}
           </tbody>
