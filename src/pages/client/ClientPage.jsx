@@ -16,6 +16,7 @@ import ClientInbox from './ClientInbox'
 import ClientReports from './ClientReports'
 import Settings from './Settings'
 import PortalSettings from './PortalSettings'
+import Actions from './Actions'
 import Leads from './Leads'
 import TestLab from './TestLab'
 import { useFeatures } from '../../lib/features'
@@ -156,7 +157,7 @@ export default function ClientPage() {
   )
 }
 
-/** Impostazioni: the assistant's settings and, apart, the client portal (its own save). */
+/** Impostazioni: the assistant's settings and, apart, its actions (bookings…) and the client portal (each with its own save). */
 function SettingsTabs({ client, reload }) {
   const [fresh, setFresh] = useState(0)
   useEffect(() => {
@@ -169,12 +170,14 @@ function SettingsTabs({ client, reload }) {
     <>
       <nav className="tabs-inline" aria-label="Impostazioni">
         <NavLink to={base} end className={({ isActive }) => (isActive ? 'active' : '')}>Assistente</NavLink>
+        <NavLink to={`${base}/actions`} className={({ isActive }) => (isActive ? 'active' : '')}>Azioni</NavLink>
         <NavLink to={`${base}/portal`} className={({ isActive }) => (isActive ? 'active' : '')}>
           Portale cliente{fresh > 0 && <span className="badge yellow" style={{ marginLeft: 6 }} title="Suggerimenti nuovi dal cliente">{fresh}</span>}
         </NavLink>
       </nav>
       <Routes>
         <Route index element={<Settings client={client} reload={reload} />} />
+        <Route path="actions" element={<Actions client={client} />} />
         <Route path="portal" element={<PortalSettings client={client} />} />
         <Route path="*" element={<Navigate to={base} replace />} />
       </Routes>

@@ -2,7 +2,8 @@
 import { admin, json, err, CORS, requireClientAccess, Timer } from '../_shared/common.ts'
 import { answerQuestion } from '../_shared/answer.ts'
 import { deliverToChannel } from '../_shared/channels.ts'
-import { runMessage } from '../_shared/rag.ts'
+import { runMessage, saveBot } from '../_shared/rag.ts'
+import { decide } from '../_shared/actions/index.ts'
 import { getFeatures, withFeatures } from '../_shared/features.ts'
 import { maxBytesFor, rateKey, transcribe, voiceGate, voiceSettings, VoiceError } from '../_shared/voice.ts'
 
@@ -20,6 +21,10 @@ import { maxBytesFor, rateKey, transcribe, voiceGate, voiceSettings, VoiceError 
  *                                                                            without a cursor returns no messages, just `cursor` (latest id)
  *  - feedback    { message_id, value }                                     → 👍/👎
  *  - end         { client_slug, conversation_id }                         → visitor ended the chat ("Termina chat"): open → resolved
+ *  - action      { client_slug, conversation_id, run_id, decision: 'confirm' | 'cancel', label? }
+ *                 the visitor pressed Conferma / Annulla on a confirm block (actions, migration 0036): the button's label
+ *                 is stored as the visitor's message, the request is decided (only once, see actions/index.ts decide)
+ *                 and the reply comes back as { user_message_id, message: { id, role, content, blocks }, run: { id, status } }
  *  - test        { client_id, question }        (members with access to the client) → answer + retrieval; stored only as a
  *                 test conversation (is_test, migration 0023) so its token cost is counted apart from real usage
  *  - message + test: true  (members with access to the client, Prova tab) → same as message, stored as a test conversation;
@@ -54,6 +59,7 @@ Deno.serve(async (req) => {
       case 'poll': return await modePoll(sb, body)
       case 'feedback': return await modeFeedback(sb, body)
       case 'end': return await modeEnd(sb, body)
+      case 'action': return await modeAction(sb, body)
       case 'test': {
         // test questions (client page → Prova): same retrieval + answer as the chat, nothing stored
         const denied = await requireClientAccess(req, body.client_id)
@@ -178,7 +184,8 @@ async function modeHistory(sb: any, b: any) {
   const conv = await loadConversation(sb, b)
   if (!conv) return err('Conversazione non trovata', 404)
   const q = (cols: string) => sb.from('wa_messages').select(cols).eq('conversation_id', conv.id).order('created_at')
-  let r = await q('id,role,content,created_at,feedback,input_type,audio_seconds')
+  let r = await q('id,role,content,created_at,feedback,input_type,audio_seconds,blocks')
+  if (r.error) r = await q('id,role,content,created_at,feedback,input_type,audio_seconds') // migration 0036 not run yet
   if (r.error) r = await q('id,role,content,created_at,feedback') // migration 0019 not run yet
   return json({ messages: r.data || [], status: conv.status })
 }
@@ -207,6 +214,22 @@ async function modeEnd(sb: any, b: any) {
   if (!conv) return err('Conversazione non trovata', 404)
   if (conv.status === 'open') await sb.from('wa_conversations').update({ status: 'resolved' }).eq('id', conv.id)
   return json({ ok: true })
+}
+
+async function modeAction(sb: any, b: any) {
+  const client = await loadClient(sb, b.client_slug)
+  const conv = await loadConversation(sb, b)
+  if (!conv) return err('Conversazione non trovata', 404)
+  if (typeof b.run_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(b.run_id)) return err('Richiesta non valida')
+  const decision = b.decision === 'cancel' ? 'cancel' : 'confirm'
+  const { data: allowed } = await sb.rpc('wa_check_rate_limit', { p_key: `${client.id}:${conv.id}`, p_limit: client.rate_limit_per_hour || 60 })
+  if (allowed === false) return err('Troppi messaggi, riprova tra poco', 429)
+  const label = String(b.label || (decision === 'cancel' ? 'Annulla' : 'Conferma')).replace(/\s+/g, ' ').trim().slice(0, 40)
+  const { data: um } = await sb.from('wa_messages').insert({ conversation_id: conv.id, role: 'user', content: label }).select('id').single()
+  const d = await decide(sb, client, b.run_id, decision, conv.id)
+  const id = crypto.randomUUID()
+  await saveBot(sb, { id, conversation_id: conv.id, role: 'assistant', content: d.text, blocks: d.blocks?.length ? d.blocks : null })
+  return json({ user_message_id: um?.id || null, message: { id, role: 'assistant', content: d.text, blocks: d.blocks || [] }, run: { id: d.run_id, status: d.status } })
 }
 
 async function modeFeedback(sb: any, b: any) {

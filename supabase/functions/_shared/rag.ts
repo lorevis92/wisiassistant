@@ -5,6 +5,8 @@ import { deliverToChannel } from './channels.ts'
 import { handoffEnabled } from './policy.ts'
 import { answerQuestion } from './answer.ts'
 import { getFeatures, withFeatures } from './features.ts'
+import { langOf, pendingReply, prepareActions } from './actions/index.ts'
+import { blocksToText } from './actions/blocks.ts'
 
 export type RunOpts = {
   /** request timer started when the request arrived (chat function), for the per-answer timings */
@@ -101,9 +103,14 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
     }
     return r
   }
+  const readHistory = async () => {
+    const q = (cols: string) => sb.from('wa_messages').select(cols).eq('conversation_id', conv.id).order('created_at', { ascending: false }).limit(11)
+    const r = await q('id,role,content,blocks')
+    return r.error ? await q('id,role,content') : r // migration 0036 not run yet
+  }
   const [{ data: userMsg }, { data: hist }] = await Promise.all([
     insertUser(),
-    isNew ? Promise.resolve({ data: [] }) : sb.from('wa_messages').select('id,role,content').eq('conversation_id', conv.id).order('created_at', { ascending: false }).limit(11),
+    isNew ? Promise.resolve({ data: [] }) : readHistory(),
   ])
   T.add('setup', setupStart, performance.now())
 
@@ -114,33 +121,46 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
     return r
   }
 
+  // the model sees rich blocks (choices, summaries to confirm) as text, with their status
   const history = (hist || []).filter((m: any) => m.id !== userMsg?.id).slice(0, 10).reverse()
-    .map((m: any) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content }))
+    .map((m: any) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.blocks ? `${m.content}\n\n${blocksToText(m.blocks, 'it', true)}` : m.content }))
+
+  const botId = crypto.randomUUID()
+  const channelText = (text: string, blocks: any[]) => (blocks?.length ? `${text}\n\n${blocksToText(blocks, langOf(null, client))}` : text)
+
+  // Actions (migration 0036): a plain "sì" / "no" while a request waits for confirmation is decided without the model
+  if (!isNew) {
+    const decided = await pendingReply(sb, client, conv, content).catch((e) => { console.error('pending reply', e); return null })
+    if (decided) {
+      const reply = { conversation_id: conv.id, role: 'assistant', content: decided.text, message_id: botId, blocks: decided.blocks || [], action: { run_id: decided.run_id, status: decided.status } }
+      emit('delta', { text: decided.text })
+      emit('done', reply)
+      await saveBot(sb, { id: botId, conversation_id: conv.id, role: 'assistant', content: decided.text, blocks: decided.blocks?.length ? decided.blocks : null })
+      if (!isTest && !['web', 'standalone'].includes(conv.channel)) await deliverToChannel(client, conv, channelText(decided.text, decided.blocks || []))
+      return reply
+    }
+  }
+  const actions = await prepareActions(sb, client, conv, { channel: conv.channel || b.channel || 'web', isTest, messageId: botId })
+    .catch((e) => { console.error('actions unavailable', e); return null })
 
   // retrieval + answer (shared with the test questions): see answer.ts
-  const { answer, result, confident, retrieval, sources, interrupted } = await answerQuestion(sb, client, content, history, {
-    timer: T, embedding, onDelta: (t) => emit('delta', { text: t }),
+  const { answer, result, confident: kbConfident, retrieval, sources, interrupted, toolsUsed, blocks } = await answerQuestion(sb, client, content, history, {
+    timer: T, embedding, onDelta: (t) => emit('delta', { text: t }), actions,
   })
+  // an answer that used an action did not need the site's content: never counted as "no answer"
+  const confident = kbConfident || toolsUsed
   const wantsHuman = /\b(operatore|persona|umano|human|parlare con qualcuno|agent|mitarbeiter|conseiller|someone real)\b/i.test(content)
   const handoff = handoffEnabled(client)
   // internal escalation (Inbox + email) only when "Passaggio a operatore" is enabled for the client
   const shouldEscalate = !isTest && handoff && (wantsHuman || (!confident && conv.message_count >= 2)) && conv.status !== 'escalated'
 
-  const botId = crypto.randomUUID()
-  const reply = { conversation_id: conv.id, role: 'assistant', content: answer, message_id: botId, no_answer: !confident, escalated: shouldEscalate, interrupted: !!interrupted }
+  const reply = { conversation_id: conv.id, role: 'assistant', content: answer, message_id: botId, no_answer: !confident, escalated: shouldEscalate, interrupted: !!interrupted, ...(blocks.length ? { blocks } : {}) }
   emit('done', reply)
 
   // ---- writes after the visitor has the answer
-  const row = { id: botId, conversation_id: conv.id, role: 'assistant', content: answer, sources, retrieval, model: client.model, tokens_in: result.tokens_in, tokens_out: result.tokens_out }
-  const saves: Promise<unknown>[] = [
-    (async () => {
-      const { error: insErr } = await sb.from('wa_messages').insert(row)
-      if (insErr && /retrieval/.test(insErr.message)) { // migration 0009 not run yet
-        const { retrieval: _r, ...legacy } = row
-        await sb.from('wa_messages').insert(legacy)
-      } else if (insErr) console.error('bot message insert', insErr.message)
-    })(),
-  ]
+  const row: any = { id: botId, conversation_id: conv.id, role: 'assistant', content: answer, sources, retrieval, model: client.model, tokens_in: result.tokens_in, tokens_out: result.tokens_out }
+  if (blocks.length) row.blocks = blocks
+  const saves: Promise<unknown>[] = [saveBot(sb, row)]
   // no-answer tracking + escalation
   if (!confident && userMsg?.id) saves.push(sb.from('wa_messages').update({ no_answer: true }).eq('id', userMsg.id))
   if (shouldEscalate) {
@@ -149,10 +169,25 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
     notifyEscalation(sb, client, conv, reason).catch((e) => console.error('escalation mail', e))
   }
   // deliver to external channel (telegram/whatsapp) — widget/standalone receive it via response
-  if (!isTest && !['web', 'standalone'].includes(conv.channel)) saves.push(deliverToChannel(client, conv, answer))
+  if (!isTest && !['web', 'standalone'].includes(conv.channel)) saves.push(deliverToChannel(client, conv, channelText(answer, blocks)))
   await Promise.all(saves)
 
   return reply
+}
+
+/** Stores an assistant message, leaving out the columns of migrations not run yet (retrieval 0009, blocks 0036). */
+export async function saveBot(sb: any, row: any) {
+  let { error } = await sb.from('wa_messages').insert(row)
+  if (error && /blocks/.test(error.message) && row.blocks !== undefined) {
+    const { blocks: _b, ...rest } = row
+    row = rest
+    ;({ error } = await sb.from('wa_messages').insert(row))
+  }
+  if (error && /retrieval/.test(error.message)) {
+    const { retrieval: _r, ...legacy } = row
+    ;({ error } = await sb.from('wa_messages').insert(legacy))
+  }
+  if (error) console.error('bot message insert', error.message)
 }
 
 async function notifyEscalation(sb: any, client: any, conv: any, reason: string) {

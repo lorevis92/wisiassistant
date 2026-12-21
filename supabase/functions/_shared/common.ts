@@ -87,8 +87,23 @@ export async function embed(texts: string[], usage?: { tokens: number }): Promis
 }
 
 // ------------------------------------------------------------------ LLM (multi-provider, streaming)
-export type Msg = { role: 'system' | 'user' | 'assistant'; content: string }
-export type LLMResult = { text: string; tokens_in?: number; tokens_out?: number; ttft_ms?: number; ms?: number }
+/**
+ * Provider-neutral messages. Tool calling (actions, _shared/actions): an assistant turn may carry `tool_calls` (and
+ * `raw`, the provider's own content to send back unchanged: Claude's thinking blocks and Gemini's thought signatures
+ * must be returned as they came), followed by one `tool` message per call with its result.
+ */
+export type ToolDef = { name: string; description: string; parameters: Record<string, unknown> }
+export type ToolCall = { id: string; name: string; args: any }
+export type Msg = {
+  role: 'system' | 'user' | 'assistant' | 'tool'
+  content: string
+  tool_calls?: ToolCall[]
+  /** tool messages: the call they answer */
+  tool_call_id?: string
+  tool_name?: string
+  raw?: { provider: string; content: any }
+}
+export type LLMResult = { text: string; tokens_in?: number; tokens_out?: number; ttft_ms?: number; ms?: number; tool_calls?: ToolCall[]; raw?: Msg['raw'] }
 export type LLMOpts = {
   temperature?: number
   max_tokens?: number
@@ -98,6 +113,10 @@ export type LLMOpts = {
   timeout_ms?: number
   /** abort if the first token has not arrived after this many ms */
   first_token_timeout_ms?: number
+  /** functions the model may call (JSON schema subset every provider accepts: type, properties, required, enum, items, description) */
+  tools?: ToolDef[]
+  /** 'none': tools stay declared (the history may contain calls) but the model must answer with text */
+  tool_choice?: 'auto' | 'none'
 }
 
 /** OpenAI reasoning models: GPT-5 family (except the non-reasoning *-chat variants) and the o-series. Keep in sync with src/lib/models.js. */
@@ -166,20 +185,29 @@ export function buildRequest(modelKey: string, messages: Msg[], opts: LLMOpts, s
   const max_tokens = opts.max_tokens ?? 1024
   const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n')
   const chat = messages.filter((m) => m.role !== 'system')
+  const tools = opts.tools?.length ? opts.tools : null
 
   if (provider === 'anthropic') {
     // recent Claude models reject `temperature` ("deprecated for this model"): never send it to Anthropic
-    const body: any = { model, max_tokens, system, messages: chat, ...(opts.fast ? anthropicLatency(model) : {}) }
+    const body: any = { model, max_tokens, system, messages: anthropicMessages(chat), ...(opts.fast ? anthropicLatency(model) : {}) }
+    if (tools) {
+      body.tools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }))
+      if (opts.tool_choice === 'none') body.tool_choice = { type: 'none' }
+    }
     if (stream) body.stream = true
     return { provider, url: 'https://api.anthropic.com/v1/messages', headers: { 'Content-Type': 'application/json', 'x-api-key': need('ANTHROPIC_API_KEY'), 'anthropic-version': '2023-06-01' }, body }
   }
 
   if (provider === 'google') {
     const thinking = opts.fast ? googleThinking(model) : null
-    const body = {
+    const body: any = {
       system_instruction: system ? { parts: [{ text: system }] } : undefined,
-      contents: chat.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+      contents: googleContents(chat),
       generationConfig: { temperature, maxOutputTokens: max_tokens, ...(thinking ? { thinkingConfig: thinking } : {}) },
+    }
+    if (tools) {
+      body.tools = [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })) }]
+      if (opts.tool_choice === 'none') body.toolConfig = { functionCallingConfig: { mode: 'NONE' } }
     }
     const method = stream ? 'streamGenerateContent?alt=sse&' : 'generateContent?'
     return { provider, url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:${method}key=${need('GOOGLE_API_KEY')}`, headers: { 'Content-Type': 'application/json' }, body }
@@ -188,7 +216,11 @@ export function buildRequest(modelKey: string, messages: Msg[], opts: LLMOpts, s
   // OpenAI-compatible providers
   const c = COMPAT[provider]
   if (!c) throw new Error(`Provider sconosciuto: ${provider}`)
-  const body: any = { model, messages: [...(system ? [{ role: 'system', content: system }] : []), ...chat], temperature }
+  const body: any = { model, messages: [...(system ? [{ role: 'system', content: system }] : []), ...compatMessages(chat, provider)], temperature }
+  if (tools) {
+    body.tools = tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))
+    if (opts.tool_choice === 'none') body.tool_choice = 'none'
+  }
   // newer OpenAI models reject max_tokens → use max_completion_tokens
   if (provider === 'openai') body.max_completion_tokens = max_tokens; else body.max_tokens = max_tokens
   if (provider === 'openai' && isOpenAIReasoning(model)) {
@@ -203,6 +235,59 @@ export function buildRequest(modelKey: string, messages: Msg[], opts: LLMOpts, s
     if (provider === 'openai') body.stream_options = { include_usage: true }
   }
   return { provider, url: c.url, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${need(c.key)}` }, body }
+}
+
+// ------------------------------------------------------------------ tool messages, per provider
+const parseArgs = (v: unknown) => {
+  if (v && typeof v === 'object') return v
+  try { const o = JSON.parse(String(v || '{}')); return o && typeof o === 'object' ? o : {} } catch { return {} }
+}
+
+/** Claude: tool calls are tool_use blocks; their results go back together in ONE user message of tool_result blocks. */
+function anthropicMessages(chat: Msg[]) {
+  const out: any[] = []
+  for (const m of chat) {
+    if (m.role === 'tool') {
+      const block = { type: 'tool_result', tool_use_id: m.tool_call_id, content: m.content }
+      const last = out[out.length - 1]
+      if (last?.role === 'user' && Array.isArray(last.content) && last.content.every((b: any) => b.type === 'tool_result')) last.content.push(block)
+      else out.push({ role: 'user', content: [block] })
+    } else if (m.role === 'assistant' && m.tool_calls?.length) {
+      const content = m.raw?.provider === 'anthropic' ? m.raw.content
+        : [...(m.content ? [{ type: 'text', text: m.content }] : []), ...m.tool_calls.map((c) => ({ type: 'tool_use', id: c.id, name: c.name, input: c.args || {} }))]
+      out.push({ role: 'assistant', content })
+    } else out.push({ role: m.role, content: m.content })
+  }
+  return out
+}
+
+/** Gemini: functionCall parts in the model's turn, functionResponse parts (grouped) in the next user turn. */
+function googleContents(chat: Msg[]) {
+  const out: any[] = []
+  for (const m of chat) {
+    if (m.role === 'tool') {
+      const part = { functionResponse: { name: m.tool_name, response: { result: parseArgs(m.content) } } }
+      const last = out[out.length - 1]
+      if (last?.role === 'user' && last.parts.every((p: any) => p.functionResponse)) last.parts.push(part)
+      else out.push({ role: 'user', parts: [part] })
+    } else if (m.role === 'assistant' && m.tool_calls?.length) {
+      const parts = m.raw?.provider === 'google' ? m.raw.content
+        : [...(m.content ? [{ text: m.content }] : []), ...m.tool_calls.map((c) => ({ functionCall: { name: c.name, args: c.args || {} } }))]
+      out.push({ role: 'model', parts })
+    } else out.push({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })
+  }
+  return out
+}
+
+/** OpenAI and compatible APIs (Mistral, xAI, Groq): tool_calls on the assistant message, one `tool` message per result. */
+function compatMessages(chat: Msg[], provider: string) {
+  return chat.map((m) => {
+    if (m.role === 'tool') return { role: 'tool', tool_call_id: m.tool_call_id, content: m.content, ...(provider === 'mistral' ? { name: m.tool_name } : {}) }
+    if (m.role === 'assistant' && m.tool_calls?.length) {
+      return { role: 'assistant', content: m.content || null, tool_calls: m.tool_calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args || {}) } })) }
+    }
+    return { role: m.role, content: m.content }
+  })
 }
 
 function apiError(provider: string, status: number, j: any) {
@@ -260,6 +345,13 @@ export async function llmStream(modelKey: string, messages: Msg[], opts: LLMOpts
   let ttft: number | undefined
   let tokens_in: number | undefined
   let tokens_out: number | undefined
+  // tool calls, assembled from the stream (arguments arrive in pieces)
+  const aBlocks: any[] = []                 // Claude: every content block, in order (thinking, text, tool_use)
+  const aJson: Record<number, string> = {}
+  const gParts: any[] = []                  // Gemini: the model's parts as they came (thought signatures included)
+  const gCalls: ToolCall[] = []
+  const oCalls: Record<number, { id: string; name: string; args: string }> = {}
+  const calling = () => { if (first) clearTimeout(first) } // a reply that starts with a tool call is a start too
   const push = (t: string) => {
     if (!t) return
     if (ttft === undefined) { ttft = Math.round(performance.now() - t0); if (first) clearTimeout(first) }
@@ -271,17 +363,42 @@ export async function llmStream(modelKey: string, messages: Msg[], opts: LLMOpts
     if (!res.ok || !res.body) throw apiError(r.provider, res.status, await res.json().catch(() => ({})))
     for await (const ev of sseData(res.body)) {
       if (r.provider === 'anthropic') {
-        if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') push(ev.delta.text)
-        else if (ev.type === 'message_start') tokens_in = ev.message?.usage?.input_tokens
+        if (ev.type === 'content_block_start') {
+          const b = ev.content_block || {}
+          aBlocks[ev.index] = b.type === 'text' ? { type: 'text', text: '' }
+            : b.type === 'tool_use' ? (calling(), { type: 'tool_use', id: b.id, name: b.name, input: {} })
+              : b.type === 'thinking' ? { type: 'thinking', thinking: '', signature: '' } : { ...b }
+        } else if (ev.type === 'content_block_delta') {
+          const blk = aBlocks[ev.index]
+          if (ev.delta?.type === 'text_delta') { push(ev.delta.text); if (blk) blk.text += ev.delta.text }
+          else if (ev.delta?.type === 'input_json_delta') aJson[ev.index] = (aJson[ev.index] || '') + (ev.delta.partial_json || '')
+          else if (ev.delta?.type === 'thinking_delta' && blk) blk.thinking += ev.delta.thinking || ''
+          else if (ev.delta?.type === 'signature_delta' && blk) blk.signature += ev.delta.signature || ''
+        } else if (ev.type === 'content_block_stop') {
+          const blk = aBlocks[ev.index]
+          if (blk?.type === 'tool_use') blk.input = parseArgs(aJson[ev.index])
+        } else if (ev.type === 'message_start') tokens_in = ev.message?.usage?.input_tokens
         else if (ev.type === 'message_delta') tokens_out = ev.usage?.output_tokens ?? tokens_out
         else if (ev.type === 'error') throw new Error(ev.error?.message || 'Anthropic error')
       } else if (r.provider === 'google') {
         if (ev.error) throw new Error(ev.error.message || 'Google error')
-        for (const p of ev.candidates?.[0]?.content?.parts || []) if (!p.thought) push(p.text || '')
+        for (const p of ev.candidates?.[0]?.content?.parts || []) {
+          if (p.functionCall) { calling(); gCalls.push({ id: `call_${gCalls.length}_${crypto.randomUUID().slice(0, 8)}`, name: p.functionCall.name, args: p.functionCall.args || {} }); gParts.push(p) }
+          else { if (!p.thought) push(p.text || ''); if (p.thoughtSignature || p.text) gParts.push(p) }
+        }
         if (ev.usageMetadata) { tokens_in = ev.usageMetadata.promptTokenCount; tokens_out = ev.usageMetadata.candidatesTokenCount }
       } else {
         if (ev.error) throw new Error(ev.error.message || `${r.provider} error`)
-        push(ev.choices?.[0]?.delta?.content || '')
+        const delta = ev.choices?.[0]?.delta || {}
+        push(delta.content || '')
+        for (const tc of delta.tool_calls || []) {
+          const i = Number(tc.index ?? 0)
+          calling()
+          const acc = (oCalls[i] ??= { id: '', name: '', args: '' })
+          if (tc.id) acc.id = tc.id
+          if (tc.function?.name && !acc.name) acc.name = tc.function.name
+          if (tc.function?.arguments) acc.args += typeof tc.function.arguments === 'string' ? tc.function.arguments : JSON.stringify(tc.function.arguments)
+        }
         const u = ev.usage || ev.x_groq?.usage
         if (u) { tokens_in = u.prompt_tokens; tokens_out = u.completion_tokens }
       }
@@ -293,7 +410,19 @@ export async function llmStream(modelKey: string, messages: Msg[], opts: LLMOpts
     if (total) clearTimeout(total)
     if (first) clearTimeout(first)
   }
-  return { text, tokens_in, tokens_out, ttft_ms: ttft, ms: Math.round(performance.now() - t0) }
+  let tool_calls: ToolCall[] = []
+  let raw: Msg['raw']
+  if (r.provider === 'anthropic') {
+    tool_calls = aBlocks.filter((b) => b?.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, args: b.input || {} }))
+    if (tool_calls.length) raw = { provider: 'anthropic', content: aBlocks.filter(Boolean).filter((b) => b.type !== 'text' || b.text) }
+  } else if (r.provider === 'google') {
+    tool_calls = gCalls
+    if (tool_calls.length) raw = { provider: 'google', content: gParts }
+  } else {
+    tool_calls = Object.keys(oCalls).sort((a, b) => Number(a) - Number(b)).map((k) => oCalls[Number(k)])
+      .filter((c) => c.name).map((c, i) => ({ id: c.id || `call_${i}_${crypto.randomUUID().slice(0, 8)}`, name: c.name, args: parseArgs(c.args) }))
+  }
+  return { text, tokens_in, tokens_out, ttft_ms: ttft, ms: Math.round(performance.now() - t0), ...(tool_calls.length ? { tool_calls, raw } : {}) }
 }
 
 // ------------------------------------------------------------------ TIMINGS

@@ -1,5 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import { embed, fastModelFor, llm, llmStream, Timer, type Msg } from './common.ts'
+import type { Prepared } from './actions/index.ts'
 import { ANSWER_RULES, baseRules, lowConfidenceNote, timeRules } from './policy.ts'
 
 /**
@@ -169,7 +170,14 @@ export type AnswerOpts = {
   embedding?: Promise<number[]>
   /** streamed text of the answer */
   onDelta?: (t: string) => void
+  /**
+   * Actions (_shared/actions, migration 0036): tools the model may call, their part of the prompt and the function that
+   * runs a call. Absent for every assistant without enabled actions: then the answer is built exactly as before.
+   */
+  actions?: Prepared | null
 }
+
+const MAX_TOOL_ROUNDS = 4
 
 export async function answerQuestion(sb: any, client: any, content: string, history: Msg[], opts: AnswerOpts = {}) {
   const T = opts.timer || new Timer()
@@ -253,25 +261,66 @@ export async function answerQuestion(sb: any, client: any, content: string, hist
     timeRules(clock.prompt),
     baseRules(client),
     langRule,
-    confident ? '' : lowConfidenceNote(client),
+    opts.actions?.prompt || '',
+    confident || opts.actions ? '' : lowConfidenceNote(client),
     'Formattazione: testo semplice, con elenchi puntati ("- ") quando servono e al massimo il grassetto **così**; niente tabelle e niente titoli.',
     `\n=== CONTESTO ===\n${ctx || '(nessun contenuto trovato)'}\n=== FINE CONTESTO ===`,
   ].filter(Boolean).join('\n\n')
   const hist = history.map((h) => ({ ...h, content: String(h.content).slice(0, HISTORY_CHARS) }))
 
-  // ---- 5: answer, streamed
+  // ---- 5: answer, streamed (with actions: the model may call tools, then answers with their results)
   const llmStart = performance.now()
   let result: any
   let interrupted: string | null = null
+  const base = { temperature: Number(client.temperature ?? 0.2), max_tokens: 1000, fast: true, first_token_timeout_ms: 25000, timeout_ms: 60000 }
+  const msgs: Msg[] = [{ role: 'system', content: system }, ...hist, { role: 'user', content }]
+  let text = ''
+  let tokensIn = 0, tokensOut = 0, ttft: number | undefined
+  let toolsUsed = false
+  let tools = opts.actions?.tools.length ? opts.actions.tools : undefined
+  // text from several rounds ("Controllo subito…" then the answer) reads as paragraphs of one message
+  let sep = ''
+  const onText = (t: string) => {
+    if (!t) return
+    if (sep) { text += sep; opts.onDelta?.(sep); sep = '' }
+    text += t
+    opts.onDelta?.(t)
+  }
   try {
-    result = await llmStream(client.model, [{ role: 'system', content: system }, ...hist, { role: 'user', content }],
-      { temperature: Number(client.temperature ?? 0.2), max_tokens: 1000, fast: true, first_token_timeout_ms: 25000, timeout_ms: 60000 }, opts.onDelta)
+    for (let round = 0; ; round++) {
+      let r: any
+      try {
+        r = await llmStream(client.model, msgs, { ...base, ...(tools ? { tools, tool_choice: round >= MAX_TOOL_ROUNDS ? 'none' as const : 'auto' as const } : {}) }, onText)
+      } catch (e) {
+        // a model or provider that refuses tools: answer without them rather than not at all
+        if (tools && round === 0 && !text && !String((e as any).partial || '').trim()) {
+          console.warn('tool call refused, answering without actions:', (e as Error).message)
+          tools = undefined
+          round = -1
+          continue
+        }
+        throw e
+      }
+      // first words seen by the visitor, from the first model call (a round that only calls tools has none)
+      if (ttft === undefined && r.ttft_ms !== undefined && r.text) ttft = Math.max(0, Math.round(performance.now() - llmStart - (r.ms || 0))) + r.ttft_ms
+      tokensIn += Number(r.tokens_in) || 0
+      tokensOut += Number(r.tokens_out) || 0
+      if (!r.tool_calls?.length || !tools || !opts.actions) break
+      toolsUsed = true
+      msgs.push({ role: 'assistant', content: r.text || '', tool_calls: r.tool_calls, raw: r.raw })
+      for (const c of r.tool_calls) {
+        const out = await T.time(`tool:${c.name}`, opts.actions.call(c))
+        msgs.push({ role: 'tool', tool_call_id: c.id, tool_name: c.name, content: out })
+      }
+      if (text) sep = '\n\n'
+    }
+    result = { text, tokens_in: tokensIn || undefined, tokens_out: tokensOut || undefined, ttft_ms: ttft }
   } catch (e) {
-    const partial = String((e as any).partial || '')
+    const partial = text + String((e as any).partial || '')
     if (!partial.trim()) throw e
     // the model stopped half way: keep what the visitor already read, flagged
     interrupted = (e as Error).message
-    result = { text: partial, ttft_ms: (e as any).ttft_ms }
+    result = { text: partial, ttft_ms: ttft ?? (e as any).ttft_ms, tokens_in: tokensIn || undefined, tokens_out: tokensOut || undefined }
   }
   const llmEnd = performance.now()
   if (result.ttft_ms !== undefined) T.add('first_token', llmStart, llmStart + result.ttft_ms)
@@ -288,6 +337,7 @@ export async function answerQuestion(sb: any, client: any, content: string, hist
     prompt_chars: system.length + hist.reduce((s, h) => s + h.content.length, 0) + content.length,
     region: Deno.env.get('SB_REGION') || undefined,
     interrupted: interrupted || undefined,
+    tools: opts.actions?.trace.length ? opts.actions.trace : undefined,
   }
   const retrieval = {
     version: 4, mode, question: content,
@@ -304,5 +354,5 @@ export async function answerQuestion(sb: any, client: any, content: string, hist
     })),
   }
   const sources = hits.slice(0, 5).map((h) => ({ url: h.url, anchor: h.anchor, title: h.title, heading_path: h.heading_path, score: Number(Number(h.similarity || 0).toFixed(3)) }))
-  return { answer, result, confident, retrieval, sources, interrupted }
+  return { answer, result, confident, retrieval, sources, interrupted, toolsUsed, blocks: opts.actions?.ctx.blocks || [] }
 }

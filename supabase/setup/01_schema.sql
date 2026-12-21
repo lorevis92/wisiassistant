@@ -1,7 +1,7 @@
 -- =====================================================================================================================
 -- Sardesk — SCHEMA COMPLETO per un progetto Supabase VUOTO (generato da scripts/build-schema.mjs, non modificare a mano)
 --
--- Contiene, nell'ordine, le migrazioni 0001 → 0028 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
+-- Contiene, nell'ordine, le migrazioni 0001 → 0036 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
 -- pg_net), tabelle wa_, funzioni, trigger, policy RLS, realtime, bucket di storage wa-documents (privato) e wa-avatars
 -- (pubblico) con le loro policy, impostazioni iniziali in wa_settings (iscrizione libera spenta, Inbox e Lead spenti) e
 -- il job pg_cron senza segreti wa_ratelimit_cleanup.
@@ -2864,6 +2864,537 @@ grant execute on function public.wa_attention(uuid) to authenticated;
 grant execute on function public.wa_question_key(text) to authenticated;
 
 -- =====================================================================================================================
+-- >>> 0029_portal_password_visible.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0029: PASSWORD DEL PORTALE CLIENTE LEGGIBILE IN SARDESK.
+-- Idempotente. Una sola colonna nuova; nessun dato, policy o funzione esistente cambia.
+--
+--  - wa_portals.password_plain: la password del portale in chiaro, così che in Impostazioni → Portale cliente sia
+--    sempre visibile e copiabile. Scelta voluta: il portale è in sola lettura e l'accesso lo comunichiamo noi.
+--    La tabella resta chiusa al browser (RLS attiva senza policy, 0026): la legge solo la Edge Function `portal`
+--    (service role), e solo per i membri con accesso al cliente (wa_can_access_client).
+--  - L'accesso continua a essere verificato con password_hash. Le password impostate prima di questa migrazione
+--    non hanno la copia in chiaro: in Sardesk risultano "Da reimpostare" finché non se ne scrive una nuova.
+-- =====================================================================================================================
+
+alter table public.wa_portals add column if not exists password_plain text;
+
+-- =====================================================================================================================
+-- >>> 0030_client_report_manager.sql
+-- =====================================================================================================================
+-- 0030 · Gestore del servizio per cliente
+--
+--  - Il gestore del servizio nei report (nome, sito, email di contatto, logo) passa da Team (per organizzazione) a
+--    Impostazioni → Report di ogni cliente: wa_clients.report_brand.manager = {"name","website","email","logo_url"}.
+--  - I valori già impostati per l'organizzazione (wa_organizations.report_brand, 0021) non si perdono: diventano il
+--    gestore dei clienti che non ne hanno uno proprio.
+--  - wa_organizations.report_brand resta come "dati predefiniti per i nuovi clienti": un nuovo cliente dell'organizzazione
+--    parte con quei dati (trigger qui sotto). Si aggiorna da un cliente con "Usa questi dati per i nuovi clienti".
+--  - report_brand.use_org_manager (0021) mantiene il nome ma ora vuol dire "mostra il gestore nei report di questo cliente".
+--
+-- Si può eseguire più volte.
+
+-- 1. i clienti senza gestore proprio prendono quello dell'organizzazione
+update public.wa_clients c
+set report_brand = coalesce(c.report_brand, '{}'::jsonb) || jsonb_build_object('manager', o.report_brand)
+from public.wa_organizations o
+where c.org_id = o.id
+  and coalesce(o.report_brand, '{}'::jsonb) <> '{}'::jsonb
+  and not (coalesce(c.report_brand, '{}'::jsonb) ? 'manager');
+
+-- 2. un nuovo cliente parte con i dati predefiniti della sua organizzazione
+create or replace function public.wa_client_default_manager()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare d jsonb;
+begin
+  if new.org_id is null or (coalesce(new.report_brand, '{}'::jsonb) ? 'manager') then return new; end if;
+  select report_brand into d from public.wa_organizations where id = new.org_id;
+  if coalesce(d, '{}'::jsonb) <> '{}'::jsonb then
+    new.report_brand := coalesce(new.report_brand, '{}'::jsonb) || jsonb_build_object('manager', d);
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists wa_client_default_manager on public.wa_clients;
+create trigger wa_client_default_manager before insert on public.wa_clients
+  for each row execute function public.wa_client_default_manager();
+
+comment on column public.wa_organizations.report_brand is
+  'Gestore del servizio predefinito per i nuovi clienti: {"name","logo_url","website","email"} (0030: il gestore vero è in wa_clients.report_brand.manager)';
+
+-- =====================================================================================================================
+-- >>> 0031_report_approval_schedule.sql
+-- =====================================================================================================================
+-- 0031 · Report: approvazione separata dall'invio, invio programmato, destinatari attuali
+--
+--  - wa_reports.recipients_custom: false (predefinito) = il report usa i destinatari ATTUALI del cliente
+--    (wa_clients.report_recipients) al momento dell'invio; true = destinatari scelti per questo singolo report
+--    (wa_reports.recipients). Prima i destinatari venivano copiati alla creazione del report e non si aggiornavano più:
+--    un report creato quando il cliente non ne aveva restava senza destinatari.
+--  - Stati (wa_reports.status): draft | approved | scheduled | sending | sent | error.
+--    approved_at = quando è stato approvato; scheduled_at = quando deve partire (status scheduled).
+--  - Job pg_cron wa_report_sends: ogni 5 minuti chiama send-report { mode: 'due' }, che invia i report programmati
+--    arrivati all'ora. Viene creato copiando indirizzo e chiave dal job wa_reports già esistente (02_cron.sql), quindi
+--    non servono segreti qui; se wa_reports non c'è, un avviso dice di eseguire supabase/setup/02_cron.sql.
+--
+-- Si può eseguire più volte.
+
+alter table public.wa_reports add column if not exists recipients_custom boolean not null default false;
+alter table public.wa_reports add column if not exists approved_at timestamptz;
+alter table public.wa_reports add column if not exists scheduled_at timestamptz;
+create index if not exists wa_reports_scheduled_idx on public.wa_reports(scheduled_at) where status = 'scheduled';
+
+comment on column public.wa_reports.status is 'draft | approved | scheduled (scheduled_at) | sending | sent (sent_at) | error';
+comment on column public.wa_reports.recipients_custom is 'true = destinatari scelti per questo report (recipients); false = quelli attuali del cliente';
+
+-- i report già approvati prima di questa migrazione
+update public.wa_reports set approved_at = coalesce(sent_at, created_at) where status in ('approved', 'sent') and approved_at is null;
+
+do $$
+declare cmd text;
+begin
+  if not exists (select 1 from pg_extension where extname = 'pg_cron') then
+    raise notice 'pg_cron non attivo: l''invio programmato dei report non partirà da solo (vedi supabase/setup/02_cron.sql)';
+    return;
+  end if;
+  select command into cmd from cron.job where jobname = 'wa_reports';
+  if cmd is null then
+    raise notice 'Job wa_reports non trovato: esegui supabase/setup/02_cron.sql, che crea anche wa_report_sends';
+    return;
+  end if;
+  cmd := replace(cmd, '/functions/v1/generate-report', '/functions/v1/send-report');
+  cmd := regexp_replace(cmd, '''mode''\s*,\s*''scheduled''', '''mode'', ''due''');
+  if position('/functions/v1/send-report' in cmd) = 0 or position('''due''' in cmd) = 0 then
+    raise notice 'Non riesco a ricavare il job wa_report_sends da wa_reports: crealo con supabase/setup/02_cron.sql';
+    return;
+  end if;
+  perform cron.unschedule('wa_report_sends') where exists (select 1 from cron.job where jobname = 'wa_report_sends');
+  perform cron.schedule('wa_report_sends', '*/5 * * * *', cmd);
+  raise notice 'Job wa_report_sends creato: ogni 5 minuti invia i report programmati';
+end $$;
+
+-- =====================================================================================================================
+-- >>> 0032_report_edited_at.sql
+-- =====================================================================================================================
+-- 0032 · Report modificato dopo l'approvazione
+--
+--  - wa_reports.edited_at: quando i testi sono stati salvati l'ultima volta. Un report approvato resta modificabile;
+--    se edited_at è dopo approved_at (0031) il pannello mostra "Modificato dopo l'approvazione" e "Approva" lo conferma
+--    di nuovo. Il PDF scaricato usa sempre i testi salvati per ultimi.
+--
+-- Si può eseguire più volte. Richiede la 0031 (approved_at); se manca, la aggiunge qui.
+
+alter table public.wa_reports add column if not exists approved_at timestamptz;
+alter table public.wa_reports add column if not exists edited_at timestamptz;
+comment on column public.wa_reports.edited_at is 'Ultimo salvataggio dei testi; dopo approved_at = modificato dopo l''approvazione';
+
+-- =====================================================================================================================
+-- >>> 0033_crawl_sources.sql
+-- =====================================================================================================================
+-- 0033 · Più fonti per cliente (siti, sottodomini, sezioni)
+--
+--  - wa_clients.crawl_sources: le fonti oltre al sito principale,
+--    [{"id","url","label","exclude_patterns":[],"include_patterns":[],"added_at"}]. Il sito principale (wa_clients.domain,
+--    con le regole include/exclude del cliente) resta sempre la prima fonte e non sta in questo elenco.
+--  - Una pagina appartiene alla fonte con lo stesso host e il percorso più lungo che la contiene; quelle che non
+--    corrispondono a nessuna fonte aggiunta appartengono al sito principale: le pagine esistenti ne fanno parte da sole.
+--  - wa_crawl_jobs.source_url: la fonte di un aggiornamento automatico (uno per fonte), per lo storico e le novità.
+--
+-- Si può eseguire più volte.
+
+alter table public.wa_clients add column if not exists crawl_sources jsonb not null default '[]'::jsonb;
+comment on column public.wa_clients.crawl_sources is 'Fonti oltre al sito principale: [{"id","url","label","exclude_patterns","include_patterns","added_at"}]';
+alter table public.wa_crawl_jobs add column if not exists source_url text;
+comment on column public.wa_crawl_jobs.source_url is 'Fonte controllata da questo aggiornamento automatico (null = sito principale / crawl manuale)';
+
+-- =====================================================================================================================
+-- >>> 0034_client_deletion.sql
+-- =====================================================================================================================
+-- 0034 · Eliminare un cliente (assistente) dall'organizzazione
+--
+--  - wa_client_deletion_summary(cliente): cosa verrà cancellato e quanti elementi sono (conversazioni, messaggi, lead,
+--    pagine e contenuti indicizzati, documenti, report, portale, suggerimenti del portale, file caricati, canali).
+--    Solo owner e admin dell'organizzazione del cliente.
+--  - wa_delete_client(cliente, conferma): solo owner e admin, scrivendo il nome esatto del cliente. Cancella il cliente
+--    e, a cascata, tutto ciò che lo riguarda (pagine, chunk, documenti, conversazioni, messaggi, lead, report, portale e
+--    sue sessioni, suggerimenti, job di crawling, esclusioni, statistiche d'uso, FAQ, assegnazioni ai collaboratori).
+--    Toglie anche ciò che non ha un vincolo verso il cliente: limiti di frequenza dei visitatori, tentativi di accesso
+--    al portale, il cliente negli inviti in sospeso. I file nei bucket wa-documents e wa-avatars ("<client_id>/…") li
+--    toglie la funzione "account" (azione delete_client), che chiama questa.
+--  - Dopo l'eliminazione il link pubblico, il portale e il widget installato sul sito smettono di funzionare: lo slug
+--    non esiste più.
+--
+-- Si può eseguire più volte.
+
+create or replace function public.wa_can_delete_client(p_org uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select case when p_org is null then public.wa_is_admin() else public.wa_is_org_admin(p_org) end;
+$$;
+revoke all on function public.wa_can_delete_client(uuid) from public, anon;
+grant execute on function public.wa_can_delete_client(uuid) to authenticated;
+
+create or replace function public.wa_client_deletion_summary(p_client uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare c record; v jsonb;
+begin
+  select id, org_id, name, slug, channels, telegram_bot_token, whatsapp_phone_id into c from public.wa_clients where id = p_client;
+  if c.id is null then raise exception 'Cliente non trovato' using errcode = '22023'; end if;
+  if not public.wa_can_delete_client(c.org_id) then
+    raise exception 'Solo i titolari e gli amministratori dell''organizzazione possono eliminare un cliente' using errcode = '42501';
+  end if;
+  select jsonb_build_object(
+    'name', c.name,
+    'slug', c.slug,
+    'conversations', (select count(*) from public.wa_conversations where client_id = p_client),
+    'messages', (select count(*) from public.wa_messages m join public.wa_conversations v on v.id = m.conversation_id where v.client_id = p_client),
+    'leads', (select count(*) from public.wa_leads where client_id = p_client),
+    'pages', (select count(*) from public.wa_pages where client_id = p_client and kind = 'page'),
+    'documents', (select count(*) from public.wa_pages where client_id = p_client and kind = 'document'),
+    'manual', (select count(*) from public.wa_pages where client_id = p_client and kind not in ('page', 'document')),
+    'chunks', (select count(*) from public.wa_chunks where client_id = p_client),
+    'reports', (select count(*) from public.wa_reports where client_id = p_client),
+    'portal', (select case when p.client_id is null then null else jsonb_build_object('enabled', p.enabled, 'slug', p.slug, 'has_login', p.username is not null and p.password_hash is not null) end
+                 from (select 1) x left join public.wa_portals p on p.client_id = p_client),
+    'portal_sessions', (select count(*) from public.wa_portal_sessions where client_id = p_client and expires_at > now()),
+    'portal_suggestions', (select count(*) from public.wa_portal_suggestions where client_id = p_client),
+    'files', (select count(*) from storage.objects o where o.bucket_id in ('wa-documents', 'wa-avatars') and o.name like p_client::text || '/%'),
+    'collaborators', (select count(*) from public.wa_client_assignments where client_id = p_client),
+    'telegram', coalesce(c.telegram_bot_token, '') <> '',
+    'whatsapp', coalesce(c.whatsapp_phone_id, '') <> '',
+    'channels', to_jsonb(coalesce(c.channels, '{}'::text[]))
+  ) into v;
+  return v;
+end $$;
+revoke all on function public.wa_client_deletion_summary(uuid) from public, anon;
+grant execute on function public.wa_client_deletion_summary(uuid) to authenticated;
+
+create or replace function public.wa_delete_client(p_client uuid, p_confirm text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare v_org uuid; v_name text; v_slug text;
+begin
+  select org_id, name, slug into v_org, v_name, v_slug from public.wa_clients where id = p_client for update;
+  if v_name is null then raise exception 'Cliente non trovato' using errcode = '22023'; end if;
+  if not public.wa_can_delete_client(v_org) then
+    raise exception 'Solo i titolari e gli amministratori dell''organizzazione possono eliminare un cliente' using errcode = '42501';
+  end if;
+  if lower(trim(coalesce(p_confirm, ''))) <> lower(trim(v_name)) then
+    raise exception 'Per confermare scrivi esattamente il nome del cliente' using errcode = '22023';
+  end if;
+  -- righe che portano l'id del cliente solo nel testo o in un array (nessun vincolo verso wa_clients)
+  delete from public.wa_rate_limits where key like p_client::text || ':%';
+  delete from public.wa_portal_login_attempts where key = 'portal:' || p_client::text or key like 'ip:' || p_client::text || ':%';
+  update public.wa_invites set client_ids = array_remove(client_ids, p_client) where p_client = any (client_ids);
+  -- poi il cliente: tutto il resto se ne va a cascata (portale compreso, quindi il link del portale non apre più nulla)
+  delete from public.wa_clients where id = p_client;
+  return jsonb_build_object('id', p_client, 'name', v_name, 'slug', v_slug, 'org_id', v_org);
+end $$;
+revoke all on function public.wa_delete_client(uuid, text) from public, anon;
+grant execute on function public.wa_delete_client(uuid, text) to authenticated;
+
+-- verifica: ogni tabella che punta a wa_clients deve cancellare a cascata (altrimenti resterebbero dati orfani o
+-- l'eliminazione fallirebbe). Elenca quelle che non lo fanno, se ce ne sono.
+do $$
+declare r record;
+begin
+  for r in
+    select con.conrelid::regclass as tbl, con.conname
+      from pg_constraint con
+     where con.contype = 'f' and con.confrelid = 'public.wa_clients'::regclass and con.confdeltype not in ('c', 'n')
+  loop
+    raise warning 'Il vincolo % su % non cancella a cascata: l''eliminazione di un cliente con righe in questa tabella fallirà', r.conname, r.tbl;
+  end loop;
+end $$;
+
+-- =====================================================================================================================
+-- >>> 0035_waitlist.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0035: LISTA D'ATTESA. Idempotente, non cancella dati.
+--
+--  1. wa_waitlist: le richieste lasciate dalla landing mentre l'iscrizione libera è spenta (wa_settings.public_signup).
+--     Una riga per email: una nuova richiesta con la stessa email aggiorna quella esistente (requests + 1).
+--     Leggibile e modificabile solo dagli amministratori della piattaforma (wa_admins, wa_is_admin()).
+--  2. wa_waitlist_join(...): l'unico modo per scriverci da fuori (anon). Protezioni:
+--       - campo trappola (p_trap) e tempo minimo di compilazione (p_elapsed_ms): i bot ricevono "ok" ma non salvano nulla;
+--       - massimo 5 richieste all'ora per indirizzo IP e 300 all'ora in tutto (wa_check_rate_limit);
+--       - risposta identica per email nuove e già presenti (non rivela chi è in lista).
+--  3. wa_waitlist_invite(p_id): per l'amministratore, crea il link d'invito (valido 30 giorni; il token è salvato solo
+--     come hash). La funzione send-invite (mode 'waitlist') manda l'email.
+--  4. wa_waitlist_invite_email(p_token): la pagina di registrazione legge l'email dell'invito (anche a iscrizione chiusa).
+--  5. Un'email invitata e confermata può creare la sua organizzazione anche a iscrizione chiusa (wa_can_create_org,
+--     wa_create_org); alla creazione la richiesta risulta "Registrato".
+-- =====================================================================================================================
+
+create table if not exists public.wa_waitlist (
+  id uuid primary key default gen_random_uuid(),
+  email text not null,
+  kind text not null default 'business' check (kind in ('business', 'agency')),
+  business_name text,
+  plan text check (plan in ('free', 'business', 'agency-starter', 'agency-pro', 'agency-scale')),
+  source text,
+  requests int not null default 1,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  invited_at timestamptz,
+  invite_expires_at timestamptz,
+  invite_token_hash text,
+  invite_target_existed boolean,
+  invite_sent_at timestamptz,
+  invite_channel text,
+  invite_error text,
+  joined_at timestamptz
+);
+create unique index if not exists wa_waitlist_email_key on public.wa_waitlist (lower(email));
+create index if not exists wa_waitlist_created_idx on public.wa_waitlist (created_at desc);
+create index if not exists wa_waitlist_token_idx on public.wa_waitlist (invite_token_hash) where invite_token_hash is not null;
+
+alter table public.wa_waitlist enable row level security;
+drop policy if exists wa_waitlist_admin on public.wa_waitlist;
+create policy wa_waitlist_admin on public.wa_waitlist for all to authenticated
+  using (public.wa_is_admin()) with check (public.wa_is_admin());
+revoke all on public.wa_waitlist from anon;
+
+-- ------------------------------------------------------------------------------ 2. iscrizione alla lista (pubblica)
+create or replace function public.wa_waitlist_join(
+  p_email text, p_kind text, p_business_name text default null, p_plan text default null,
+  p_source text default null, p_trap text default null, p_elapsed_ms int default null
+) returns boolean
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_kind text := case when p_kind = 'agency' then 'agency' else 'business' end;
+  v_name text := nullif(left(trim(coalesce(p_business_name, '')), 80), '');
+  v_plan text := case when p_plan in ('free', 'business', 'agency-starter', 'agency-pro', 'agency-scale') then p_plan end;
+  v_headers json;
+  v_ip text;
+begin
+  -- bots: trap field filled, or form sent faster than a person can type an email
+  if coalesce(trim(p_trap), '') <> '' or coalesce(p_elapsed_ms, 0) < 1500 then return true; end if;
+  if length(v_email) > 254 or v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception 'Controlla l''email: sembra incompleta' using errcode = '22023';
+  end if;
+
+  begin v_headers := nullif(current_setting('request.headers', true), '')::json; exception when others then v_headers := null; end;
+  v_ip := coalesce(v_headers ->> 'cf-connecting-ip', split_part(coalesce(v_headers ->> 'x-forwarded-for', ''), ',', 1), 'unknown');
+  if not public.wa_check_rate_limit('waitlist:ip:' || md5(trim(v_ip)), 5)
+     or not public.wa_check_rate_limit('waitlist:all', 300) then
+    raise exception 'Troppe richieste in poco tempo. Riprova tra un''ora.' using errcode = 'P0001';
+  end if;
+
+  insert into public.wa_waitlist (email, kind, business_name, plan, source)
+  values (v_email, v_kind, v_name, v_plan, nullif(left(coalesce(p_source, ''), 40), ''))
+  on conflict (lower(email)) do update
+    set kind = excluded.kind,
+        business_name = coalesce(excluded.business_name, public.wa_waitlist.business_name),
+        plan = coalesce(excluded.plan, public.wa_waitlist.plan),
+        requests = public.wa_waitlist.requests + 1,
+        updated_at = now();
+  return true;
+end $$;
+revoke execute on function public.wa_waitlist_join(text, text, text, text, text, text, int) from public;
+grant execute on function public.wa_waitlist_join(text, text, text, text, text, text, int) to anon, authenticated;
+
+-- ------------------------------------------------------------------------------ 3. invito (amministratore)
+create or replace function public.wa_waitlist_invite(p_id uuid, p_days int default 30) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_token text := public.wa_new_token();
+  v_row public.wa_waitlist;
+  v_existed boolean;
+  v_exp timestamptz := now() + make_interval(days => greatest(1, least(coalesce(p_days, 30), 60)));
+begin
+  if not public.wa_is_admin() then raise exception 'Solo per gli amministratori di Sardesk' using errcode = '42501'; end if;
+  select * into v_row from public.wa_waitlist where id = p_id;
+  if not found then raise exception 'Richiesta non trovata' using errcode = 'P0002'; end if;
+  v_existed := exists (select 1 from auth.users u where lower(u.email) = lower(v_row.email) and u.email_confirmed_at is not null);
+  update public.wa_waitlist
+     set invited_at = now(), invite_expires_at = v_exp, invite_token_hash = public.wa_hash_token(v_token),
+         invite_target_existed = v_existed, invite_sent_at = null, invite_channel = null, invite_error = null, updated_at = now()
+   where id = p_id;
+  return jsonb_build_object('id', p_id, 'email', v_row.email, 'token', v_token, 'expires_at', v_exp, 'target_existed', v_existed);
+end $$;
+revoke execute on function public.wa_waitlist_invite(uuid, int) from public, anon;
+grant execute on function public.wa_waitlist_invite(uuid, int) to authenticated;
+
+-- ------------------------------------------------------------------------------ 4. email dell'invito (registrazione)
+create or replace function public.wa_waitlist_invite_email(p_token text) returns text
+language sql stable security definer set search_path = '' as $$
+  select w.email from public.wa_waitlist w
+   where p_token is not null and length(p_token) between 16 and 200
+     and w.invite_token_hash = public.wa_hash_token(p_token)
+     and w.invite_expires_at > now()
+   limit 1;
+$$;
+revoke execute on function public.wa_waitlist_invite_email(text) from public;
+grant execute on function public.wa_waitlist_invite_email(text) to anon, authenticated;
+
+-- an email invited from the waiting list (invite still valid, or already used to create an organization)
+create or replace function public.wa_waitlist_invited(p_email text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select p_email is not null and exists (
+    select 1 from public.wa_waitlist w
+     where lower(w.email) = lower(p_email) and w.invited_at is not null
+       and (w.invite_expires_at > now() or w.joined_at is not null));
+$$;
+revoke execute on function public.wa_waitlist_invited(text) from public, anon;
+grant execute on function public.wa_waitlist_invited(text) to authenticated, service_role;
+
+-- ------------------------------------------------------------------------------ 5. creazione dell'organizzazione
+create or replace function public.wa_can_create_org() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null
+     and public.wa_my_verified_email() is not null
+     and (exists (select 1 from public.wa_admins where user_id = auth.uid())
+          or coalesce((select value from public.wa_settings where key = 'public_signup'), 'false'::jsonb) = 'true'::jsonb
+          or public.wa_waitlist_invited(public.wa_my_verified_email()));
+$$;
+
+create or replace function public.wa_create_org(p_name text) returns uuid
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_org uuid;
+  v_name text := nullif(trim(coalesce(p_name, '')), '');
+  v_email text := public.wa_my_verified_email();
+begin
+  if auth.uid() is null then raise exception 'Accedi prima' using errcode = '42501'; end if;
+  if v_email is null then raise exception 'Conferma prima il tuo indirizzo email' using errcode = '42501'; end if;
+  if not exists (select 1 from public.wa_admins where user_id = auth.uid())
+     and coalesce((select value from public.wa_settings where key = 'public_signup'), 'false'::jsonb) <> 'true'::jsonb
+     and not public.wa_waitlist_invited(v_email) then
+    raise exception 'L''iscrizione è solo su invito' using errcode = '42501';
+  end if;
+  if v_name is null then raise exception 'Nome organizzazione mancante' using errcode = '22023'; end if;
+  if length(v_name) > 80 then raise exception 'Nome troppo lungo (massimo 80 caratteri)' using errcode = '22023'; end if;
+  insert into public.wa_organizations (slug, name, plan, created_by)
+  values (left(regexp_replace(lower(v_name), '[^a-z0-9]+', '-', 'g'), 40) || '-' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 6), v_name, 'free', auth.uid())
+  returning id into v_org;
+  insert into public.wa_org_members (org_id, user_id, role, email) values (v_org, auth.uid(), 'owner', v_email);
+  update public.wa_waitlist set joined_at = coalesce(joined_at, now()), updated_at = now() where lower(email) = v_email;
+  return v_org;
+end $$;
+
+-- =====================================================================================================================
+-- >>> 0036_actions.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- Sardesk — 0036: AZIONI. L'assistente fa operazioni concrete durante la conversazione (tool calling del modello).
+-- Idempotente e compatibile: solo tabelle nuove con prefisso wa_action / wa_bookings e UNA colonna nuova, facoltativa,
+-- in wa_messages (blocks). Nessuna tabella o colonna esistente viene cancellata o rinominata; gli assistenti senza
+-- azioni attive si comportano esattamente come prima.
+--
+--  - wa_actions: le azioni di ogni assistente (una per tipo: 'booking' oggi; in futuro webhook, negozio, pagamenti…),
+--    con interruttore e configurazione non segreta. Membri con accesso al cliente: lettura e scrittura.
+--  - wa_action_secrets: credenziali dei servizi esterni, cifrate (AES-GCM) dalla Edge Function `actions` con il segreto
+--    ACTIONS_SECRET_KEY. RLS attiva SENZA policy: nessun accesso dal browser, nemmeno in lettura.
+--  - wa_action_runs: il registro. Ogni operazione con effetti reali passa da qui: prima 'pending' (in attesa della
+--    conferma del visitatore), poi 'running' → 'done' / 'failed', oppure 'cancelled' / 'expired' / 'superseded'.
+--    Il passaggio pending → running è atomico: una conferma ripetuta (doppio clic, "sì" mandato due volte) non esegue
+--    l'operazione due volte. idem_key impedisce due richieste uguali nella stessa conversazione.
+--    Membri con accesso al cliente: sola lettura (scrive solo il server).
+--  - wa_bookings: gli appuntamenti presi dall'assistente. Il vincolo di esclusione impedisce due appuntamenti confermati
+--    che si sovrappongono sullo stesso calendario (pausa tra appuntamenti compresa: busy_until = fine + pausa).
+--    Membri con accesso al cliente: sola lettura (spostare e cancellare passa dalla funzione, che aggiorna il calendario).
+--  - wa_messages.blocks: messaggi ricchi del widget (pulsanti, schede, riquadro di conferma), null per tutti gli altri.
+-- =====================================================================================================================
+
+create extension if not exists btree_gist;
+
+create table if not exists public.wa_actions (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  kind text not null check (kind ~ '^[a-z][a-z0-9_]{1,40}$'),
+  enabled boolean not null default false,
+  config jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (client_id, kind)
+);
+alter table public.wa_actions enable row level security;
+drop policy if exists wa_client_access on public.wa_actions;
+create policy wa_client_access on public.wa_actions for all
+  using (public.wa_can_access_client(client_id)) with check (public.wa_can_access_client(client_id));
+
+create table if not exists public.wa_action_secrets (
+  action_id uuid not null references public.wa_actions(id) on delete cascade,
+  name text not null check (name ~ '^[a-z][a-z0-9_]{1,40}$'),
+  sealed text not null,          -- 'v1:' + base64(iv ‖ testo cifrato)
+  hint text,                     -- ultime 4 cifre, per riconoscerla nell'app
+  updated_at timestamptz not null default now(),
+  primary key (action_id, name)
+);
+alter table public.wa_action_secrets enable row level security;
+
+create table if not exists public.wa_action_runs (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  action_id uuid references public.wa_actions(id) on delete set null,
+  kind text not null,
+  operation text not null,                 -- book | reschedule | cancel | contact …
+  conversation_id uuid references public.wa_conversations(id) on delete set null,
+  message_id uuid,                         -- il messaggio con il riquadro di conferma
+  status text not null default 'pending'
+    check (status in ('pending', 'running', 'done', 'failed', 'cancelled', 'expired', 'superseded')),
+  source text not null default 'assistant', -- assistant | owner
+  summary jsonb,                           -- { title, lines[] } come lo ha visto il visitatore
+  input jsonb not null default '{}'::jsonb,
+  result jsonb,
+  error text,                              -- dettaglio tecnico, solo per il titolare
+  customer_name text,
+  customer_contact text,
+  idem_key text unique,
+  is_test boolean not null default false,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz,
+  decided_at timestamptz,
+  finished_at timestamptz
+);
+create index if not exists wa_action_runs_client on public.wa_action_runs (client_id, created_at desc);
+create index if not exists wa_action_runs_pending on public.wa_action_runs (conversation_id) where status = 'pending';
+alter table public.wa_action_runs enable row level security;
+drop policy if exists wa_client_read on public.wa_action_runs;
+create policy wa_client_read on public.wa_action_runs for select using (public.wa_can_access_client(client_id));
+
+create table if not exists public.wa_bookings (
+  id uuid primary key default gen_random_uuid(),
+  client_id uuid not null references public.wa_clients(id) on delete cascade,
+  action_id uuid not null references public.wa_actions(id) on delete cascade,
+  run_id uuid references public.wa_action_runs(id) on delete set null,
+  conversation_id uuid references public.wa_conversations(id) on delete set null,
+  code text not null unique,
+  service_id text,
+  service_name text,
+  start_at timestamptz not null,
+  end_at timestamptz not null,
+  busy_until timestamptz not null,         -- fine + pausa tra appuntamenti
+  timezone text not null,
+  customer_name text,
+  customer_contact text,
+  notes text,
+  status text not null default 'confirmed' check (status in ('confirmed', 'cancelled')),
+  calendar_event_id text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  cancelled_at timestamptz,
+  check (end_at > start_at and busy_until >= end_at)
+);
+do $$ begin
+  alter table public.wa_bookings add constraint wa_bookings_no_overlap
+    exclude using gist (action_id with =, tstzrange(start_at, busy_until, '[)') with &&) where (status = 'confirmed');
+exception when duplicate_object or duplicate_table then null; end $$;
+create index if not exists wa_bookings_client on public.wa_bookings (client_id, start_at);
+create index if not exists wa_bookings_conv on public.wa_bookings (conversation_id);
+alter table public.wa_bookings enable row level security;
+drop policy if exists wa_client_read on public.wa_bookings;
+create policy wa_client_read on public.wa_bookings for select using (public.wa_can_access_client(client_id));
+
+alter table public.wa_messages add column if not exists blocks jsonb;
+
+-- =====================================================================================================================
 -- >>> verifica finale
 -- =====================================================================================================================
 do $$
@@ -2878,7 +3409,7 @@ begin
   if (select count(*) from storage.buckets where id in ('wa-documents', 'wa-avatars')) < 2 then
     raise exception 'Sardesk: bucket di storage mancanti';
   end if;
-  raise notice 'Sardesk: schema completo (fino a 0028_attention_items.sql).';
+  raise notice 'Sardesk: schema completo (fino a 0036_actions.sql).';
 end $$;
 
 notify pgrst, 'reload schema';

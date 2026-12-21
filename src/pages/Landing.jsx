@@ -409,7 +409,7 @@ function PortalMock() {
     <div className="lp-portal" role="img" aria-label="Il portale di Salone Marta, con il logo del salone: 348 conversazioni a novembre, il 94% delle domande con risposta e il report di novembre appena pubblicato.">
       <div className="lp-portal-bar" aria-hidden="true">
         <span className="lp-portal-dots"><i /><i /><i /></span>
-        <span className="lp-portal-url">assistente.ondadigitale.it/salone-marta</span>
+        <span className="lp-portal-url">sardesk.app/p/salone-marta</span>
       </div>
       <div className="lp-portal-body" aria-hidden="true">
         <div className="lp-portal-head">

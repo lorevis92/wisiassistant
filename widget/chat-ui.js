@@ -298,6 +298,23 @@ function styles(w, mode) {
 @keyframes wa-caret{to{visibility:hidden}}
 @media (prefers-reduced-motion:reduce){.bubble.live::after{animation:none}}
 .note{margin:3px 4px 0;font-size:12px;color:var(--muted)}
+.blocks{display:flex;flex-direction:column;gap:8px;margin-top:8px;align-self:stretch;max-width:100%}
+.choices{display:flex;flex-wrap:wrap;gap:6px}
+.choices button{padding:7px 13px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-size:13.5px;line-height:1.35;color:var(--ink);transition:border-color .15s,background .15s}
+.choices button:hover:not(:disabled){border-color:var(--c);background:var(--hover)}
+.choices button:disabled{opacity:.55;cursor:default}
+.bcard,.bconfirm{border:1px solid var(--line);border-radius:16px;padding:12px 14px;background:var(--bg);font-size:14px;line-height:1.45;color:var(--ink)}
+.bcard b,.bconfirm b{display:block;font-weight:600;margin-bottom:4px}
+.bcard ul,.bconfirm ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;color:var(--ink2)}
+.bcard.ok{border-color:color-mix(in srgb,var(--c) 55%,var(--line))}
+.bcard.ok b::before{content:'✓ ';color:var(--c)}
+.bcard.muted{opacity:.85}
+.bconfirm .acts{display:flex;gap:8px;margin-top:10px}
+.bconfirm .acts button{flex:1;padding:9px 12px;border-radius:999px;font-weight:600;font-size:14px;border:1px solid var(--line);background:var(--soft);color:var(--ink)}
+.bconfirm .acts .yes{background:var(--cg);color:var(--on);border-color:transparent}
+.bconfirm .acts button:disabled{opacity:.55;cursor:default}
+.bconfirm .state{margin-top:8px;font-size:12.5px;font-weight:600;color:var(--muted)}
+.bconfirm .state.done{color:var(--c)}
 .typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:wa-dot 1.2s infinite ease-in-out}
 .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
 
@@ -611,7 +628,15 @@ export function mountChat(host, opts) {
       stopLive()
       m.content = r.content || m.content
       m.id = r.message_id
+      m.blocks = Array.isArray(r.blocks) && r.blocks.length ? r.blocks : null
       m.live = false
+      // a "sì" / "no" written instead of pressing the button, or a newer request: earlier confirm boxes follow
+      const fresh = new Set((m.blocks || []).filter((x) => x.type === 'confirm').map((x) => x.run_id))
+      for (const x of st.msgs) for (const blk of x.blocks || []) {
+        if (blk.type !== 'confirm' || blk.status !== 'pending' || fresh.has(blk.run_id)) continue
+        if (r.action?.run_id === blk.run_id) blk.status = r.action.status === 'running' ? 'pending' : r.action.status
+        else if (fresh.size) blk.status = 'expired'
+      }
       if (r.interrupted) m.note = 'La risposta si è interrotta: puoi chiedere di nuovo.'
       show()
       if (w.lead_capture === 'after' && !st.leadDone && st.msgs.filter((x) => x.role === 'user').length === 1) {
@@ -644,7 +669,11 @@ export function mountChat(host, opts) {
       paint()
     } finally {
       clearTimeout(slow)
-      if (epoch === st.epoch) { st.streaming = null; body.removeAttribute('aria-busy'); updateComposer() }
+      if (epoch === st.epoch) {
+        st.streaming = null; body.removeAttribute('aria-busy')
+        if (m.blocks) paint() // its buttons were drawn while the reply was still arriving: now they can be pressed
+        updateComposer()
+      }
     }
   }
 
@@ -771,6 +800,10 @@ export function mountChat(host, opts) {
       }
       wrap.appendChild(b)
       if (m.note) wrap.insertAdjacentHTML('beforeend', `<div class="note">${esc(m.note)}</div>`)
+      if (m.role === 'assistant' && !m.live && Array.isArray(m.blocks) && m.blocks.length) {
+        const bx = renderBlocks(m, m === lastBot())
+        if (bx.childElementCount) wrap.appendChild(bx)
+      }
       if (m.role === 'assistant' && m.id && !m.live) {
         const fb = document.createElement('div')
         fb.className = 'fb'
@@ -796,6 +829,79 @@ export function mountChat(host, opts) {
       body.insertAdjacentHTML('beforeend', `<div class="row bot fresh${w.botAvatar ? ' with-av' : ''}" aria-label="L’assistente sta scrivendo">${av}<div class="bubble typing"><i></i><i></i><i></i></div></div>`)
     }
     body.scrollTop = body.scrollHeight
+  }
+
+  // ---------------------------------------------------------------- rich blocks (actions: choices, cards, confirmation)
+  const lastBot = () => { for (let i = st.msgs.length - 1; i >= 0; i--) if (st.msgs[i].role !== 'user') return st.msgs[i]; return null }
+  const STATE = { done: 'Confermato', cancelled: 'Annullato', expired: 'Scaduto', failed: 'Non riuscito' }
+  function renderBlocks(m, isLast) {
+    const box = document.createElement('div')
+    box.className = 'blocks'
+    const idle = !st.busy && !st.streaming && !st.leadForm && !isPreview
+    for (const blk of m.blocks) {
+      if (blk.type === 'choices' && Array.isArray(blk.items) && blk.items.length) {
+        if (!isLast) continue // old choices disappear once the chat has moved on
+        const d = document.createElement('div')
+        d.className = 'choices'
+        for (const it of blk.items) {
+          const btn = document.createElement('button')
+          btn.type = 'button'; btn.textContent = it.label; btn.disabled = !idle
+          btn.onclick = () => send(it.value)
+          d.appendChild(btn)
+        }
+        box.appendChild(d)
+      } else if (blk.type === 'card') {
+        const d = document.createElement('div')
+        d.className = `bcard ${blk.tone || ''}`
+        d.innerHTML = `<b>${esc(blk.title)}</b><ul>${(blk.lines || []).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
+        box.appendChild(d)
+      } else if (blk.type === 'confirm') {
+        const d = document.createElement('div')
+        d.className = 'bconfirm'
+        d.setAttribute('role', 'group')
+        d.setAttribute('aria-label', blk.title)
+        d.innerHTML = `<b>${esc(blk.title)}</b><ul>${(blk.lines || []).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
+        if (blk.status === 'pending') {
+          const acts = document.createElement('div')
+          acts.className = 'acts'
+          const yes = document.createElement('button'), no = document.createElement('button')
+          yes.type = no.type = 'button'
+          yes.className = 'yes'; yes.textContent = blk.confirm || 'Conferma'
+          no.textContent = blk.cancel || 'Annulla'
+          yes.disabled = no.disabled = !idle || !!blk.sending
+          yes.onclick = () => decide(blk, 'confirm')
+          no.onclick = () => decide(blk, 'cancel')
+          acts.append(no, yes)
+          d.appendChild(acts)
+        } else if (STATE[blk.status]) d.insertAdjacentHTML('beforeend', `<div class="state ${blk.status === 'done' ? 'done' : ''}">${STATE[blk.status]}</div>`)
+        box.appendChild(d)
+      }
+    }
+    return box
+  }
+
+  /** Conferma / Annulla on a confirm block: the choice is the visitor's message, the reply comes from the server. */
+  async function decide(blk, decision) {
+    if (blk.sending || st.busy || st.streaming || !st.convId) return
+    blk.sending = true
+    const label = decision === 'confirm' ? (blk.confirm || 'Conferma') : (blk.cancel || 'Annulla')
+    st.msgs.push({ role: 'user', content: label, fresh: true })
+    st.busy = true
+    paint(); updateSend()
+    const epoch = st.epoch
+    try {
+      const r = await api({ mode: 'action', client_slug: slug, conversation_id: st.convId, run_id: blk.run_id, decision, label })
+      if (epoch !== st.epoch) return
+      if (r.run?.status) blk.status = r.run.status === 'running' ? 'pending' : r.run.status
+      if (r.message?.id) lastId = r.message.id
+      st.msgs.push({ role: 'assistant', id: r.message?.id, content: r.message?.content || '', blocks: r.message?.blocks?.length ? r.message.blocks : null, fresh: true })
+    } catch (e) {
+      if (epoch !== st.epoch) return
+      st.msgs.push({ role: 'assistant', content: e?.status === 429 ? e.message : 'Non sono riuscito a inviare la tua scelta. Riprova tra un attimo.', fresh: true })
+    } finally {
+      blk.sending = false
+      if (epoch === st.epoch) { st.busy = false; paint(); updateComposer() }
+    }
   }
 
   function leadCard() {
