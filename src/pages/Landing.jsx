@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { Link } from 'react-router-dom'
 import { Logo, Mark } from '../components/Brand'
 import { supabase } from '../lib/supabase'
-import { PLANS as PLAN_DATA, PLAN_BY_ID, PICK, planLines, planOption, fmtNum, COMPETITOR_UNBRAND_USD } from '../lib/plans'
+import { PLANS as PLAN_DATA, PLAN_BY_ID, PICK, SOON, SOON_LABEL, BOOKINGS_FROM, planLines, planOption, fmtNum, COMPETITOR_UNBRAND_USD } from '../lib/plans'
 import '../styles/landing.css'
 
 /**
@@ -445,7 +445,7 @@ function Reports() {
           <ul className="lp-points">
             <li><Icon name="file" /><span>Un PDF pronto da consegnare, fatto con le conversazioni vere del mese</span></li>
             <li><Icon name="portal" /><span>Un portale dove il cliente entra quando vuole: conversazioni, domande frequenti, report</span></li>
-            <li><Icon name="send" /><span>Da {PICK.name} il report parte da solo, ogni mese, e il portale sta sul tuo dominio</span></li>
+            <li><Icon name="send" /><span>Da {PICK.name} il report parte da solo, ogni mese, e il portale può stare sul tuo dominio{SOON.portalDomain && <> <em className="lp-soon">{SOON_LABEL}</em></>}</span></li>
             <li><Icon name="book" /><span>Se l’assistente è tuo, il report lo leggi tu: in cinque minuti sai cosa ti chiedono i clienti</span></li>
           </ul>
         </div>
@@ -464,15 +464,19 @@ function Reports() {
 }
 
 /* ---------------------------------------------------------------- use cases */
+/* Each card starts from what the assistant does today. `book` marks the cards where bookings would matter: they say
+   so only as "in arrivo" (SOON.bookings in src/lib/plans.js) and name the plan that will include them.
+   When bookings ship, rewrite their last sentence too. */
+const Soon = () => (SOON.bookings ? <> <em className="lp-soon">{SOON_LABEL}</em></> : null)
 const CASES = [
-  { who: 'Parrucchiere, barbiere, estetista', t: '22:47', q: 'Avete posto sabato mattina per un colore?', h: 'Risponde anche quando hai le forbici in mano.',
-    p: 'Dà prezzi, orari e servizi del tuo listino mentre lavori e, se serve, prende il numero per farti richiamare.', plan: 'free' },
+  { who: 'Parrucchiere, barbiere, estetista', t: '22:47', q: 'Quanto costa un colore? Sabato siete aperti?', h: 'Risponde anche quando hai le forbici in mano.',
+    p: <>Dà prezzi, orari e servizi del tuo listino mentre lavori e, a chi vuole un appuntamento, chiede il numero per farti richiamare. Fissarlo da solo nel tuo Google Calendar è il prossimo passo.<Soon /></>, book: true },
   { who: 'Ristorante, trattoria, bar', t: '11:52', q: 'Nel menù del pranzo ci sono piatti senza glutine?', h: 'Il menù lo sa a memoria. Anche quello di oggi.',
-    p: 'Legge il menù dal sito o dal PDF e risponde su piatti, allergeni, orari e giorni di chiusura. Cambi il menù e lui si aggiorna da solo.', plan: 'free' },
+    p: <>Legge il menù dal sito o dal PDF e risponde su piatti, allergeni, orari e giorni di chiusura. Cambi il menù e lui si aggiorna da solo. Per un tavolo, oggi prende nome e numero; prenotarlo da solo sarà il prossimo passo.<Soon /></>, book: true },
   { who: 'Negozio, anche online', t: 'Domenica', q: 'Spedite anche in Sardegna? In quanti giorni arriva?', h: 'Le domande di sempre, senza rispondere sempre tu.',
-    p: 'Spedizioni, resi, taglie, orari del negozio: risponde con le informazioni del tuo sito. Quello che non sa non lo inventa, e dice come contattarti.', plan: 'free' },
+    p: 'Spedizioni, resi, taglie, orari del negozio: risponde con le informazioni del tuo sito. Quello che non sa non lo inventa, e dice come contattarti.' },
   { who: 'Studio professionale', t: '19:30', q: 'Che documenti devo portare per il 730?', h: 'Prima dell’appuntamento, il cliente sa già cosa portare.',
-    p: 'Spiega servizi, documenti e scadenze con le parole delle tue pagine. Quando serve un parere, non improvvisa: rimanda a te.', plan: 'free' },
+    p: <>Spiega servizi, documenti e scadenze con le parole delle tue pagine. Quando serve un parere, non improvvisa: rimanda a te e lascia i contatti di chi vuole un appuntamento. Fissarlo in agenda sarà il prossimo passo.<Soon /></>, book: true },
 ]
 const CLIENTS = ['Salone Marta', 'Ottica Sole', 'B&B Le Saline', 'Studio Pala', 'Forno Corda', 'Bottega 23', 'Fiori di Nora', 'Palestra Onda', 'Enoteca Serra', 'Dott.ssa Melis']
 function UseCases() {
@@ -488,7 +492,10 @@ function UseCases() {
             <p className="lp-case-q"><span className="tnum">{c.t}</span>{c.q}</p>
             <h3 className="lp-h4">{c.h}</h3>
             <p>{c.p}</p>
-            <p className="lp-case-meta"><span>{c.who}</span><span className="lp-case-plan"><Icon name="check" size={15} />Basta {free.name}</span></p>
+            <p className="lp-case-meta"><span>{c.who}</span><span className="lp-case-plans">
+              <span className="lp-case-plan"><Icon name="check" size={15} />{c.book ? `Per rispondere basta ${free.name}` : `Basta ${free.name}`}</span>
+              {c.book && <span className="lp-case-plan is-soon">Prenotazioni da {BOOKINGS_FROM.name}{SOON.bookings ? ` · ${SOON_LABEL}` : ''}</span>}
+            </span></p>
           </article>
         ))}
         <article className="lp-case lp-case-wide">
@@ -565,7 +572,7 @@ function Pricing() {
               {planLines(p).map((it) => (
                 <li key={it.text} className={it.off ? 'is-off' : ''}>
                   <Icon name={it.off ? 'close' : 'check'} size={16} />
-                  <span>{it.text}{it.soon && <> <em className="lp-soon">In arrivo</em></>}</span>
+                  <span>{it.text}{it.soon && <> <em className="lp-soon">{SOON_LABEL}</em></>}</span>
                 </li>
               ))}
             </ul>
@@ -585,7 +592,7 @@ function Pricing() {
 const FAQ = [
   ['Che cos’è Sardesk, esattamente?', 'La piattaforma per costruire il tuo assistente AI. Non è un chatbot uguale per tutti: gli dai il tuo sito e i tuoi documenti, scegli come parla, come si chiama, che colori ha e dove risponde. Non serve saper programmare: sul sito basta copiare una riga, WhatsApp e Telegram si collegano dalle impostazioni.'],
   ['Che cos’è una conversazione?', 'Tutti i messaggi che una persona ti scrive in una giornata contano una volta sola. Che faccia una domanda o venti, è una conversazione. Le conversazioni del piano valgono per tutto l’account: con Free sono 100 al mese in tutto, da dividere tra i tuoi assistenti.'],
-  ['Lo posso usare per i miei clienti?', `Sì. Da ${PLAN_BY_ID['agency-starter'].name} ogni cliente ha il suo assistente e il suo portale, con il suo logo e i suoi colori o con i tuoi; da ${PICK.name} il portale sta su un tuo dominio e il report parte da solo ogni mese. Il prezzo che fai ai tuoi clienti lo decidi tu, e sul loro assistente non compare nessun “Powered by”.`],
+  ['Lo posso usare per i miei clienti?', `Sì. Da ${PLAN_BY_ID['agency-starter'].name} ogni cliente ha il suo assistente e il suo portale, con il suo logo e i suoi colori o con i tuoi; da ${PICK.name} il report parte da solo ogni mese e il portale può stare su un tuo dominio${SOON.portalDomain ? ' (in arrivo)' : ''}. Il prezzo che fai ai tuoi clienti lo decidi tu, e sul loro assistente non compare nessun “Powered by”.`],
   ['Cosa c’è nel report mensile?', `Quante conversazioni ci sono state e su quali canali, di cosa si è parlato, quante domande hanno avuto risposta e cosa conviene aggiungere al sito. È un PDF con il logo e i colori del cliente; gli esempi di conversazioni sono anonimizzati. Report inclusi: ${PLAN_DATA.map((p) => `${p.name} ${p.reports == null ? 'senza limiti' : `${p.reports} al mese`}`).join(', ').replace(/, ([^,]*)$/, ' e $1')}.`],
   ['Cosa succede se finisco le conversazioni?', 'Ti avvisiamo prima, all’80%. Puoi passare a un piano più grande o aggiungere 1.000 conversazioni a €8. Se non fai niente, l’assistente mostra un messaggio scelto da te fino all’inizio del mese dopo.'],
   ['E se l’assistente non sa rispondere?', 'Non inventa. Lo dice con onestà e indica come contattarti. Tu vedi la domanda tra le conversazioni e puoi aggiungere l’informazione che mancava.'],

@@ -6,7 +6,7 @@ import { useTheme } from '../lib/theme'
 import { Toast, useToast, ConfirmModal } from '../components/ui'
 import { Avatar, signOut } from '../components/Account'
 import WaitlistAdmin from './WaitlistAdmin'
-import { PLANS, fmtNum, membersText } from '../lib/plans'
+import { PLANS, SOON, SOON_LABEL, fmtNum, membersText } from '../lib/plans'
 
 const BASE_SECTIONS = [['profilo', 'Profilo'], ['piano', 'Piano'], ['aspetto', 'Aspetto']]
 const ADMIN_SECTIONS = [['lista-attesa', 'Lista d’attesa']]
@@ -275,14 +275,14 @@ function Plan() {
               <tr key={p.id}>
                 <td className="cell-main"><span style={{ fontWeight: 600, color: 'var(--heading)' }}>{p.name}</span>
                   {p.id === 'free' ? <div className="small secondary">Conversazioni in tutto sull’account · senza prenotazioni</div>
-                    : <div className="small secondary">Prenotazioni in arrivo{p.reportAuto ? ' · report inviato da solo al cliente' : ''}{p.reportFromYou ? ' · email dei report dal tuo indirizzo' : ''}</div>}
+                    : <div className="small secondary">Prenotazioni{SOON.bookings ? ` ${SOON_LABEL.toLowerCase()}` : ''}{p.reportAuto ? ' · report inviato da solo al cliente' : ''}{p.reportFromYou ? ` · email dei report dal tuo indirizzo${SOON.reportFromYou ? ` (${SOON_LABEL.toLowerCase()})` : ''}` : ''}</div>}
                 </td>
                 <td className="mono nowrap" data-label="Prezzo">€{p.price} al mese</td>
                 <td className="mono" data-label="Assistenti">{fmtNum(p.assistants)}</td>
                 <td className="mono" data-label="Conversazioni al mese">{fmtNum(p.conversations)}</td>
                 <td className="mono" data-label="Pagine per assistente">{fmtNum(p.pages)}</td>
                 <td data-label="Report PDF">{p.reports == null ? 'Illimitati' : `${fmtNum(p.reports)} al mese`}</td>
-                <td data-label="Portale per il cliente">{p.portal === 'domain' ? 'Sul tuo dominio' : p.portal ? 'Con logo e colori' : 'No'}</td>
+                <td data-label="Portale per il cliente">{p.portal === 'domain' ? <>Sul tuo dominio{SOON.portalDomain && <div className="small secondary">{SOON_LABEL} · oggi con logo e colori</div>}</> : p.portal ? 'Con logo e colori' : 'No'}</td>
                 <td data-label="Team">{membersText(p)}</td>
               </tr>
             ))}
