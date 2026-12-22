@@ -1,4 +1,4 @@
-# Costi reali di Sardesk
+# Costi reali di WiSiAgent
 
 Analisi in sola lettura del 8 dicembre 2026: nessun dato e nessuna riga di codice dell'app sono stati modificati.
 Le stime vengono dal codice (come è composta una richiesta, quanto è grande un frammento, cosa viene registrato) e dai

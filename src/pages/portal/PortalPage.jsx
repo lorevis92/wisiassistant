@@ -7,8 +7,8 @@ import { renderMessageHtml } from '../../lib/utils'
 import { useTheme } from '../../lib/theme'
 
 /**
- * Public client portal: <APP_URL>/p/<slug>. Its own access (username and password chosen in Sardesk), separate from
- * the Sardesk users: a Sardesk session is never used here. With "Nascondi Sardesk" nothing on the page names the
+ * Public client portal: <APP_URL>/p/<slug>. Its own access (username and password chosen in WiSiAgent), separate from
+ * the WiSiAgent users: a WiSiAgent session is never used here. With "Nascondi WiSiAgent" nothing on the page names the
  * brand (title, icon, footer).
  */
 export default function PortalPage() {
@@ -21,7 +21,7 @@ export default function PortalPage() {
   useEffect(() => { portalInfo(slug).then(setInfo).catch(() => setInfo(false)) }, [slug])
 
   // title, icon and background of the browser tab: the portal's own. Until the portal is known (and whenever it hides
-  // Sardesk) nothing is Sardesk's: neutral title, neutral or client icon, plain background without the teal/violet glow.
+  // WiSiAgent) nothing is WiSiAgent's: neutral title, neutral or client icon, plain background.
   useEffect(() => {
     const root = document.documentElement
     const prevTitle = document.title
@@ -131,7 +131,7 @@ function Login({ slug, info, theme, ended, onDone }) {
         )}
         <button className="btn primary" style={{ width: '100%', marginTop: 8 }} disabled={busy || locked || !username || !password}>{busy ? 'Accesso…' : 'Accedi'}</button>
         {!locked && <Support text={info.support} />}
-        {!info.hide_brand && <div className="small muted" style={{ textAlign: 'center', marginTop: 14 }}>Realizzato con Sardesk</div>}
+        {!info.hide_brand && <div className="small muted" style={{ textAlign: 'center', marginTop: 14 }}>Realizzato con WiSiAgent</div>}
       </form>
     </div>
   )

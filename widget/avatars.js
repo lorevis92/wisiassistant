@@ -15,9 +15,16 @@ export const AVATAR_PRESETS = [
   { id: 'bot', label: 'Robot' },
 ]
 
-// default: the Sardesk teal → violet gradient behind a near-black figure (see presetSvg)
-export const DEFAULT_AVATAR = { kind: 'preset', preset: 'person', bg: '#22E6D6', fg: '#04070C', url: '' }
-export const DEFAULT_COLOR = '#22E6D6'
+// default: a white figure on WiSiAgent ink. Assistants saved before the rename store the old platform default
+// (LEGACY_DEFAULT_COLOR, painted then as a teal → violet gradient): it still means "the platform default" and is drawn
+// with the new one. Any colour a client actually chose is drawn as it is.
+export const DEFAULT_COLOR = '#1D1D1F'
+export const LEGACY_DEFAULT_COLOR = '#22E6D6'
+export const DEFAULT_AVATAR = { kind: 'preset', preset: 'person', bg: DEFAULT_COLOR, fg: '#FFFFFF', url: '' }
+const LEGACY_FG = '#04070C'
+/** The platform default, old or new, is the new default; every other value is left alone. */
+export const normalizeColor = (c) => (typeof c === 'string' && c.trim().toUpperCase() === LEGACY_DEFAULT_COLOR ? DEFAULT_COLOR : c)
+const isLegacyBg = (c) => typeof c === 'string' && c.trim().toUpperCase() === LEGACY_DEFAULT_COLOR
 
 /** Only plain hex colors reach CSS / SVG: anything else falls back (no injection through config values). */
 export function safeColor(c, fallback) {
@@ -29,6 +36,8 @@ export function safeUrl(u) {
 }
 
 function cleanAvatar(a, base) {
+  // the old default pair (teal background, near-black figure) becomes the new one (ink background, white figure)
+  if (isLegacyBg(a.bg)) a = { ...a, bg: DEFAULT_COLOR, fg: !a.fg || String(a.fg).toUpperCase() === LEGACY_FG ? '#FFFFFF' : a.fg }
   const out = {
     kind: a.kind === 'image' ? 'image' : 'preset',
     preset: AVATAR_PRESETS.some((p) => p.id === a.preset) ? a.preset : base.preset,
@@ -44,7 +53,9 @@ function cleanAvatar(a, base) {
 export function resolveAvatar(widget) {
   const w = widget || {}
   const a = w.avatar && typeof w.avatar === 'object' ? w.avatar : null
-  const base = { ...DEFAULT_AVATAR, bg: safeColor(w.color, DEFAULT_AVATAR.bg) }
+  const bg = safeColor(normalizeColor(w.color), DEFAULT_AVATAR.bg)
+  // figure colour as before for a colour the client chose; white on the default ink
+  const base = { ...DEFAULT_AVATAR, bg, fg: bg.toUpperCase() === DEFAULT_COLOR ? '#FFFFFF' : LEGACY_FG }
   if (!a) return w.avatar_url && safeUrl(w.avatar_url) ? { ...base, kind: 'image', url: safeUrl(w.avatar_url) } : base
   return cleanAvatar(a, base)
 }
@@ -66,12 +77,10 @@ const FIGURES = {
 }
 
 export function presetSvg(preset, bg, fg) {
+  if (isLegacyBg(bg)) { bg = DEFAULT_COLOR; if (String(fg).toUpperCase() === LEGACY_FG) fg = '#FFFFFF' }
+  const fill = bg
+  const defs = ''
   const fig = (FIGURES[preset] || FIGURES.person)(fg, bg)
-  // the default teal background is painted as the brand gradient (teal → violet)
-  const grad = String(bg).toUpperCase() === DEFAULT_COLOR
-  const id = grad ? `sdg${Math.random().toString(36).slice(2, 8)}` : ''
-  const fill = grad ? `url(#${id})` : bg
-  const defs = grad ? `<defs><linearGradient id="${id}" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#22E6D6"/><stop offset=".55" stop-color="#5FA8F2"/><stop offset="1" stop-color="#8B6CFF"/></linearGradient></defs>` : ''
   return `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">${defs}<rect width="64" height="64" fill="${fill}"/>${fig}</svg>`
 }
 

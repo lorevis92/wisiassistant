@@ -42,7 +42,7 @@ export default function Settings({ client, reload }) {
     temperature: client.temperature ?? 0.2,
     escalation_email: client.escalation_email || '',
     widget: {
-      color: '#22E6D6', title: 'Assistente', welcome: 'Ciao! Come posso aiutarti?', suggestions: [], position: 'right', avatar_url: '', lead_capture: 'off', lead_fields: ['name', 'email'],
+      color: '#1D1D1F', title: 'Assistente', welcome: 'Ciao! Come posso aiutarti?', suggestions: [], position: 'right', avatar_url: '', lead_capture: 'off', lead_fields: ['name', 'email'],
       teaser_text: 'Ciao! Hai bisogno di aiuto?', teaser_delay: 0, disclaimer: DEFAULT_DISCLAIMER, human_handoff: false,
       voice_input: false, voice_max_seconds: 60,
       ...(client.widget || {}),
@@ -575,9 +575,9 @@ function ReportBrand({ client, brand, onChange, setToast, settings, clientName }
           Colore principale
           <input type="color" value={color || '#07766F'} onChange={(e) => onChange({ ...brand, color: e.target.value })} aria-label="Colore principale del report" style={{ width: 40, height: 28, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'none' }} />
         </label>
-        {color && <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, color: '' })}>Colore Sardesk</button>}
+        {color && <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, color: '' })}>Colore WiSiAgent</button>}
       </div>
-      <div className="hint">Loghi e immagine: PNG o JPG fino a 2 MB, anche con sfondo trasparente; i loghi orizzontali rendono meglio. Senza loghi e colore il report usa il marchio Sardesk. Un colore molto chiaro viene usato solo per barre e filetti, mai per il testo.</div>
+      <div className="hint">Loghi e immagine: PNG o JPG fino a 2 MB, anche con sfondo trasparente; i loghi orizzontali rendono meglio. Senza loghi e colore il report usa il marchio WiSiAgent. Un colore molto chiaro viene usato solo per barre e filetti, mai per il testo.</div>
       <CoverFit brand={brand} onChange={onChange} settings={settings} clientName={clientName} makeBlurFor={makeBlurFor} busy={uploading === 'coverblur'} />
     </div>
   )

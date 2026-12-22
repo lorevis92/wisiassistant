@@ -75,7 +75,7 @@ export default function WaitlistAdmin({ setToast }) {
 
   const exportCsv = () => {
     const label = { waiting: 'In attesa', invited: 'Invitato', joined: 'Registrato' }
-    downloadCsv(`sardesk_lista-attesa_${new Date().toISOString().slice(0, 10)}.csv`, [
+    downloadCsv(`wisiagent_lista-attesa_${new Date().toISOString().slice(0, 10)}.csv`, [
       ['Email', 'Tipo', 'Nome attività', 'Piano', 'Da dove', 'Richieste', 'Data richiesta', 'Stato', 'Invitato il', 'Registrato il'],
       ...(rows || []).map((r) => [r.email, KIND[r.kind] || r.kind, r.business_name, PLAN[r.plan] || '', r.source, r.requests,
         r.created_at?.slice(0, 10), label[stateOf(r)], r.invited_at?.slice(0, 10), r.joined_at?.slice(0, 10)]),

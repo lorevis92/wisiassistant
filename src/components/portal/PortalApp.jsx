@@ -5,7 +5,7 @@ import { renderMessageHtml, todayIso, daysAgo } from '../../lib/utils'
 import { portalColorCss, PortalAuthError } from '../../lib/portal'
 
 /**
- * The client portal (white label, read only). Used by the public page /p/<slug> (portal session) and by the Sardesk
+ * The client portal (white label, read only). Used by the public page /p/<slug> (portal session) and by the WiSiAgent
  * preview ("come lo vede il cliente"). Every figure comes from the portal function: this component never reads the
  * database. Its overlays are drawn inside the .portal box, so the client's colour applies everywhere.
  *
@@ -139,7 +139,7 @@ export default function PortalApp({ api, apiFile, preview = false, onLogout, onA
       {tab === 'suggestions' && <Suggestions call={call} reload={sugReload} />}
       {tab === 'reports' && <Reports call={call} apiFile={apiFile} setToast={setToast} slug={p.slug} />}
 
-      {!p.hide_brand && <footer className="portal-foot small muted">Realizzato con Sardesk</footer>}
+      {!p.hide_brand && <footer className="portal-foot small muted">Realizzato con WiSiAgent</footer>}
 
       {openConv && <Conversation call={call} id={openConv} onClose={() => setOpenConv(null)} onSuggest={ask} />}
       {suggestFor && (
@@ -556,7 +556,7 @@ function Overlay({ title, onClose, children, wide }) {
     const opener = document.activeElement
     const me = {}
     overlays.push(me)
-    // Esc closes the top window only, never the Sardesk preview around the portal (capture phase, stopped here)
+    // Esc closes the top window only, never the WiSiAgent preview around the portal (capture phase, stopped here)
     const k = (e) => {
       if (e.key !== 'Escape') return
       e.stopPropagation(); e.preventDefault()

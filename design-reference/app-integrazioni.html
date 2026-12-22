@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>WiSiAgent — Integrazioni</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Syne:wght@800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F5F5F7}
+a{color:#E8352A;text-decoration:none}a:hover{color:#B8261D}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:900px){.cards{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+
+
+<div style="font-family: Inter, -apple-system, system-ui, sans-serif; color: #1D1D1F; background: #F5F5F7; min-height: 960px; display: flex; flex-wrap: wrap; -webkit-font-smoothing: antialiased">
+
+<!-- SIDEBAR -->
+<aside style="flex: 1 1 240px; max-width: 260px; background: #FFFFFF; border-right: 1px solid #E8E8ED; padding: 20px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px">
+<div style="display: flex; flex-direction: column; align-items: flex-start; line-height: 1; padding: 4px 8px">
+<img src="logo-wisi.png" alt="WiSi" style="height: 26px; width: auto">
+<span style="font-family: Syne, sans-serif; font-weight: 800; font-size: 9px; letter-spacing: 0.2em; color: #E8352A; margin: 2px 0 0 14px">AGENT</span>
+</div>
+<div>
+<div style="font-size: 11px; font-weight: 600; color: #86868B; text-transform: uppercase; letter-spacing: 0.06em; padding: 0 8px 8px">Assistenti</div>
+<a href="#" style="display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 10px; background: #F5F5F7; color: #1D1D1F; font-size: 14px; font-weight: 600"><span style="width: 24px; height: 24px; border-radius: 50%; background: #1D1D1F; color: #fff; font-size: 11px; display: flex; align-items: center; justify-content: center">M</span>Salone Marta</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 10px; color: #424245; font-size: 14px"><span style="width: 24px; height: 24px; border-radius: 50%; background: #E8E8ED; color: #424245; font-size: 11px; display: flex; align-items: center; justify-content: center">T</span>Trattoria da Pino</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 10px; color: #424245; font-size: 14px"><span style="width: 24px; height: 24px; border-radius: 50%; background: #E8E8ED; color: #424245; font-size: 11px; display: flex; align-items: center; justify-content: center">F</span>Fiori di Anna</a>
+</div>
+<div style="display: flex; flex-direction: column; gap: 2px; font-size: 14px">
+<a href="#" style="padding: 9px 8px; border-radius: 10px; color: #424245">Panoramica</a>
+<a href="#" style="padding: 9px 8px; border-radius: 10px; color: #424245">Conoscenze</a>
+<a href="#" style="padding: 9px 8px; border-radius: 10px; color: #424245">Conversazioni</a>
+<a href="#" style="padding: 9px 8px; border-radius: 10px; color: #E8352A; background: rgba(232,53,42,0.07); font-weight: 600">Integrazioni</a>
+<a href="#" style="padding: 9px 8px; border-radius: 10px; color: #424245">Report</a>
+<a href="#" style="padding: 9px 8px; border-radius: 10px; color: #424245">Impostazioni</a>
+</div>
+</aside>
+
+<!-- MAIN -->
+<main style="flex: 999 1 560px; min-width: 0; padding: 40px 40px 56px; box-sizing: border-box">
+<div style="max-width: 1080px; margin: 0 auto; display: flex; gap: 32px; flex-wrap: wrap; align-items: flex-start">
+
+<div style="flex: 999 1 520px; min-width: 0">
+<h1 style="margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.03em">Integrazioni</h1>
+<p style="margin: 6px 0 0; font-size: 15px; color: #6E6E73">Dove vive il tuo assistente e cosa può fare per te.</p>
+
+<div style="margin-top: 28px; display: inline-flex; background: #E8E8ED; border-radius: 10px; padding: 3px; font-size: 13px; font-weight: 500">
+<button style="border: 0; background: #FFFFFF; color: #1D1D1F; font: inherit; padding: 7px 16px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08)">Tutte</button>
+<button style="border: 0; background: transparent; color: #424245; font: inherit; padding: 7px 16px">Canali</button>
+<button style="border: 0; background: transparent; color: #424245; font: inherit; padding: 7px 16px">Azioni</button>
+</div>
+
+<div class="cards" style="margin-top: 20px">
+<div style="background: #FFFFFF; border-radius: 20px; padding: 22px; box-shadow: 0 0 0 2px #1D1D1F">
+<div style="display: flex; justify-content: space-between; align-items: center"><div style="width: 40px; height: 40px; border-radius: 12px; background: #F5F5F7; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1D1D1F" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></div><span style="font-size: 12px; font-weight: 600; color: #B87000; background: rgba(184,112,0,0.1); padding: 4px 10px; border-radius: 980px">Da collegare</span></div>
+<div style="margin-top: 16px; font-size: 16px; font-weight: 600">Google Calendar</div>
+<div style="margin-top: 4px; font-size: 13px; line-height: 1.45; color: #6E6E73">Prende, sposta e cancella appuntamenti.</div>
+</div>
+<div style="background: #FFFFFF; border-radius: 20px; padding: 22px">
+<div style="display: flex; justify-content: space-between; align-items: center"><div style="width: 40px; height: 40px; border-radius: 12px; background: #F5F5F7; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1D1D1F" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg></div><span style="font-size: 12px; font-weight: 600; color: #00996A; background: rgba(0,153,106,0.1); padding: 4px 10px; border-radius: 980px">Collegato</span></div>
+<div style="margin-top: 16px; font-size: 16px; font-weight: 600">Sul tuo sito</div>
+<div style="margin-top: 4px; font-size: 13px; line-height: 1.45; color: #6E6E73">Una riga di codice, e il tuo sito risponde.</div>
+</div>
+<div style="background: #FFFFFF; border-radius: 20px; padding: 22px">
+<div style="display: flex; justify-content: space-between; align-items: center"><div style="width: 40px; height: 40px; border-radius: 12px; background: #F5F5F7; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1D1D1F" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-13.5 7.8L3 21l1.2-4.5A9 9 0 1 1 21 12z"/></svg></div><span style="font-size: 12px; font-weight: 600; color: #00996A; background: rgba(0,153,106,0.1); padding: 4px 10px; border-radius: 980px">Collegato</span></div>
+<div style="margin-top: 16px; font-size: 16px; font-weight: 600">WhatsApp</div>
+<div style="margin-top: 4px; font-size: 13px; line-height: 1.45; color: #6E6E73">Risponde sul numero della tua attività.</div>
+</div>
+<div style="background: #FFFFFF; border-radius: 20px; padding: 22px">
+<div style="display: flex; justify-content: space-between; align-items: center"><div style="width: 40px; height: 40px; border-radius: 12px; background: #F5F5F7; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1D1D1F" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m22 3-20 8 7 2 2 7 11-17z"/></svg></div><span style="font-size: 12px; font-weight: 600; color: #6E6E73; background: #F5F5F7; padding: 4px 10px; border-radius: 980px">Da collegare</span></div>
+<div style="margin-top: 16px; font-size: 16px; font-weight: 600">Telegram</div>
+<div style="margin-top: 4px; font-size: 13px; line-height: 1.45; color: #6E6E73">Il tuo bot, in due minuti.</div>
+</div>
+<div style="background: #FAFAFA; border-radius: 20px; padding: 22px; border: 1px dashed #D2D2D7">
+<div style="display: flex; justify-content: space-between; align-items: center"><div style="width: 40px; height: 40px; border-radius: 12px; background: #F5F5F7; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1D1D1F" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h12l-1 13H7L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg></div><span style="font-size: 12px; font-weight: 600; color: #6E6E73">In arrivo</span></div>
+<div style="margin-top: 16px; font-size: 16px; font-weight: 600">Shopify</div>
+<div style="margin-top: 4px; font-size: 13px; line-height: 1.45; color: #6E6E73">Prodotti, ordini e resi in chat.</div>
+</div>
+<div style="background: #FAFAFA; border-radius: 20px; padding: 22px; border: 1px dashed #D2D2D7">
+<div style="display: flex; justify-content: space-between; align-items: center"><div style="width: 40px; height: 40px; border-radius: 12px; background: #F5F5F7; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1D1D1F" stroke-width="1.8" stroke-linecap="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></div><span style="font-size: 12px; font-weight: 600; color: #6E6E73">In arrivo</span></div>
+<div style="margin-top: 16px; font-size: 16px; font-weight: 600">Pagamenti</div>
+<div style="margin-top: 4px; font-size: 13px; line-height: 1.45; color: #6E6E73">Il cliente paga senza lasciare la chat.</div>
+</div>
+</div>
+</div>
+
+<!-- GUIDE PANEL -->
+<div style="flex: 1 1 340px; max-width: 380px; background: #FFFFFF; border-radius: 24px; padding: 28px; box-sizing: border-box; box-shadow: 0 20px 50px rgba(0,0,0,0.06)">
+<div style="font-size: 13px; color: #86868B">Google Calendar · Passo 2 di 4</div>
+<div style="margin-top: 10px; height: 4px; background: #F0F0F2; border-radius: 4px"><div style="width: 50%; height: 4px; background: #E8352A; border-radius: 4px"></div></div>
+<h2 style="margin: 22px 0 0; font-size: 22px; line-height: 1.25; font-weight: 700; letter-spacing: -0.02em">Condividi il calendario con il tuo assistente</h2>
+<p style="margin: 10px 0 0; font-size: 14px; line-height: 1.5; color: #6E6E73">In Google Calendar apri le impostazioni del calendario, vai su “Condividi con persone specifiche” e aggiungi questo indirizzo.</p>
+<div style="margin-top: 18px; background: #F5F5F7; border-radius: 14px; padding: 6px 6px 6px 14px; display: flex; align-items: center; gap: 8px">
+<code style="flex: 1; min-width: 0; font-size: 12px; color: #1D1D1F; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">calendario@wisiagent.iam.gserviceaccount.com</code>
+<button style="border: 0; background: #1D1D1F; color: #fff; font: inherit; font-size: 13px; font-weight: 600; padding: 8px 14px; border-radius: 10px">Copia</button>
+</div>
+<div style="margin-top: 18px; border: 1px solid #E8E8ED; border-radius: 16px; padding: 16px">
+<div style="font-size: 12px; color: #86868B">Permesso da scegliere</div>
+<div style="margin-top: 6px; font-size: 15px; font-weight: 600">Apportare modifiche agli eventi</div>
+</div>
+<div style="margin-top: 24px; display: flex; gap: 10px">
+<button style="flex: 1; border: 0; background: #F2F2F4; color: #1D1D1F; font: inherit; font-size: 15px; padding: 12px; border-radius: 12px">Indietro</button>
+<button style="flex: 2; border: 0; background: #E8352A; color: #fff; font: inherit; font-size: 15px; font-weight: 600; padding: 12px; border-radius: 12px">Fatto, avanti</button>
+</div>
+<a href="#" style="display: block; margin-top: 18px; text-align: center; font-size: 13px">Manda la guida al cliente ›</a>
+</div>
+
+</div>
+</main>
+</div>
+
+
+</body>
+</html>

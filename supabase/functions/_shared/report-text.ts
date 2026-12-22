@@ -35,7 +35,7 @@ const ALWAYS: [RegExp, string][] = [
   [/\breport\b/i, 'parla del report'],
   [/\bquesto documento\b|\bil documento\b/i, 'parla del documento'],
   [/\bquesta sezione\b|\bsezion[ei] (del|di questo|dell[oa']) ?(report|documento|analisi)\b/i, 'parla delle sezioni'],
-  [/\b(piattaforma|sardesk|dashboard|pannello di controllo|fornitore)\b/i, 'parla della piattaforma o del fornitore'],
+  [/\b(piattaforma|wisiagent|sardesk|dashboard|pannello di controllo|fornitore)\b/i, 'parla della piattaforma o del fornitore'],
   [/\b(dovremmo|potremmo|faremo|ci impegn\w+|nostr[oaie])\b/i, 'parla di cosa dovrebbe fare il fornitore'],
   [/\b(addestr\w*|algoritm\w*|prompt|modello linguistico|intelligenza artificiale)\b/i, 'parla della tecnologia'],
   [/\b(inserire|aggiungere|includere|introdurre|prevedere|integrare)\b[^.]{0,60}\b(confronto|classificazion\w*|grafic\w*|indicator\w*|metric\w*|statistic\w*|kpi|analisi)\b/i, 'chiede di aggiungere analisi'],

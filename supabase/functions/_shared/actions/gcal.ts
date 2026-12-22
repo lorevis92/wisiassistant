@@ -112,7 +112,7 @@ const eventBody = (e: EventInput) => ({
   summary: e.summary, description: e.description,
   start: { dateTime: new Date(e.start).toISOString(), timeZone: e.timezone },
   end: { dateTime: new Date(e.end).toISOString(), timeZone: e.timezone },
-  extendedProperties: { private: { sardesk_booking: e.bookingId } },
+  extendedProperties: { private: { sardesk_booking: e.bookingId } }, // key kept: events already in calendars carry it
   reminders: { useDefault: true },
 })
 export async function createEvent(calendarId: string, e: EventInput) {
@@ -134,7 +134,7 @@ export async function deleteEvent(calendarId: string, eventId: string) {
 export async function checkCalendar(calendarId: string) {
   const meta = await call('GET', cal(calendarId))
   const at = Date.now() + 365 * 86400e3
-  const id = await createEvent(calendarId, { summary: 'Sardesk: verifica collegamento', description: 'Evento di prova, viene cancellato subito.', start: at, end: at + 60_000, timezone: 'UTC', bookingId: 'check' })
+  const id = await createEvent(calendarId, { summary: 'WiSiAgent: verifica collegamento', description: 'Evento di prova, viene cancellato subito.', start: at, end: at + 60_000, timezone: 'UTC', bookingId: 'check' })
   if (id) await deleteEvent(calendarId, id)
   return { name: String(meta?.summary || ''), timezone: String(meta?.timeZone || '') }
 }

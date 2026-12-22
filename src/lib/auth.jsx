@@ -25,7 +25,7 @@ async function loadMemberships(userId) {
   if (!error) return { memberships: (data || []).filter((m) => m.org), legacy: false }
   // table not there yet (migration 0006 not run): fall back to the old admin check so nobody is locked out
   const { data: ok } = await supabase.rpc('wa_is_admin')
-  return { memberships: ok === true ? [{ org_id: null, role: 'owner', org: { id: null, name: 'Sardesk' } }] : [], legacy: true }
+  return { memberships: ok === true ? [{ org_id: null, role: 'owner', org: { id: null, name: 'WiSiAgent' } }] : [], legacy: true }
 }
 
 async function loadCanCreate(memberCount) {

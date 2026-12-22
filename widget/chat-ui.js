@@ -1,5 +1,5 @@
 /**
- * Sardesk chat UI (vanilla JS, Shadow DOM). One implementation, three uses:
+ * WiSiAgent chat UI (vanilla JS, Shadow DOM). One implementation, three uses:
  *  - mode 'widget'  → launcher + preview bubble + floating panel on the client's site (widget/widget.js)
  *  - mode 'page'    → full-page chat, no launcher / preview bubble (src/pages/Standalone.jsx, /c/:slug)
  *  - mode 'preview' → live preview in the admin panel (no storage, fake API), preview: 'open' | 'closed'
@@ -11,13 +11,13 @@
  * there (never stored) and shown as the visitor's message. Hidden where the browser cannot record.
  * theme: 'light' | 'dark' | 'auto' (default): auto follows the hosting site (hostIsDark), live.
  */
-import { DEFAULT_COLOR, avatarMarkup, resolveAvatar, resolveHeaderAvatar, safeColor } from './avatars.js'
+import { DEFAULT_COLOR, avatarMarkup, normalizeColor, resolveAvatar, resolveHeaderAvatar, safeColor } from './avatars.js'
 
 export const DEFAULT_DISCLAIMER = 'Le informazioni potrebbero non essere del tutto accurate. Per questioni importanti contatta direttamente la struttura.'
 export const DEFAULT_WIDGET = {
   title: 'Assistente',
   welcome: 'Ciao! Come posso aiutarti?',
-  color: DEFAULT_COLOR, // the default colour is painted as the Sardesk teal → violet gradient
+  color: DEFAULT_COLOR, // WiSiAgent ink; the pre-rename default (#22E6D6) is read as this one (normalizeColor)
   position: 'right',
   suggestions: [],
   teaser_text: 'Ciao! Hai bisogno di aiuto?',
@@ -34,7 +34,7 @@ export function normalizeWidget(raw) {
   return {
     title: String(w.title || DEFAULT_WIDGET.title).slice(0, 80),
     welcome: String(w.welcome || DEFAULT_WIDGET.welcome),
-    color: safeColor(w.color, DEFAULT_WIDGET.color),
+    color: safeColor(normalizeColor(w.color), DEFAULT_WIDGET.color),
     position: w.position === 'left' ? 'left' : 'right',
     suggestions: sug.map((s) => String(s).trim()).filter(Boolean).slice(0, 6),
     teaser_text: String(w.teaser_text ?? '').trim().slice(0, 160),
@@ -176,7 +176,7 @@ function ensureFont() {
   if (document.getElementById('wa-brand-font')) return
   const l = document.createElement('link')
   l.id = 'wa-brand-font'; l.rel = 'stylesheet'
-  l.href = 'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap'
+  l.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap'
   document.head.appendChild(l)
 }
 
@@ -196,23 +196,23 @@ function styles(w, mode) {
   const other = side === 'left' ? 'right' : 'left'
   const L = luminance(w.color)
   const brand = w.color.toUpperCase() === DEFAULT_COLOR
-  const on = L > 0.45 ? '#04070C' : '#ffffff'
-  // filled surfaces (user bubble, send, launcher): the brand gradient by default, otherwise the client's colour
-  const fillBg = brand ? 'linear-gradient(115deg,#22E6D6 0%,#5FA8F2 50%,#8B6CFF 100%)' : w.color
+  const on = L > 0.45 ? '#1D1D1F' : '#ffffff'
+  // filled surfaces (user bubble, send, launcher): the client's colour (the default is WiSiAgent ink)
+  const fillBg = w.color
   // links inside assistant bubbles: the client colour when it reads on that bubble, else a readable accent
-  const linkLight = brand ? '#07766F' : L < 0.4 ? w.color : '#141824'
-  const linkDark = brand ? '#5CF2E5' : L > 0.18 ? w.color : '#8FD0E2'
+  const linkLight = brand ? '#C4261C' : L < 0.4 ? w.color : '#1D1D1F'
+  const linkDark = brand ? '#FF6A5F' : L > 0.18 ? w.color : '#8FD0E2'
   return `
 :host{all:initial;${mode === 'widget' ? '' : 'display:block;height:100%;'}}
 .wa{--c:${w.color};--cg:${fillBg};--on:${on};--pos:${mode === 'widget' ? 'fixed' : 'absolute'};
-  --bg:#ffffff;--ink:#141824;--ink2:#4A5266;--muted:#646C80;--soft:#F2F3F8;--line:rgba(20,24,60,.10);--hover:#F2F3F8;--field:#ffffff;--ring:#ffffff;
-  --link:${linkLight};--shadow:0 24px 60px -18px rgba(15,20,50,.35),0 4px 14px -4px rgba(15,20,50,.12);--pop:0 12px 32px -8px rgba(15,20,50,.25),0 0 0 1px rgba(15,20,50,.06);
+  --bg:#ffffff;--ink:#1D1D1F;--ink2:#424245;--muted:#6E6E73;--soft:#F2F2F4;--line:rgba(0,0,0,.09);--hover:#F2F2F4;--field:#ffffff;--ring:#ffffff;
+  --link:${linkLight};--shadow:0 30px 60px -18px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.05);--pop:0 12px 32px -8px rgba(0,0,0,.2),0 0 0 1px rgba(0,0,0,.05);
   --halo:0 10px 30px -8px color-mix(in srgb,var(--c) 70%,transparent);
-  font-family:'Geist',ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;font-weight:400;line-height:1.5;color:var(--ink);
+  font-family:'Inter',ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;font-weight:400;line-height:1.5;color:var(--ink);
   -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-align:left;color-scheme:light;${mode === 'widget' ? '' : 'position:relative;height:100%;'}}
-.wa.dark{--bg:#0B0F17;--ink:#E6EAF2;--ink2:#A3AEC2;--muted:#7D889D;--soft:#151B27;--line:rgba(160,190,255,.12);--hover:#151B27;--field:#080B12;--ring:#10151F;
-  --link:${linkDark};--shadow:0 30px 70px -20px rgba(0,0,0,.85),0 0 40px -16px ${brand ? 'rgba(139,108,255,.55)' : 'color-mix(in srgb,var(--c) 45%,transparent)'};
-  --pop:0 14px 36px -10px rgba(0,0,0,.8),0 0 0 1px rgba(160,190,255,.12);color-scheme:dark}
+.wa.dark{--bg:#1C1C1E;--ink:#F5F5F7;--ink2:#C7C7CC;--muted:#98989D;--soft:#2C2C2E;--line:rgba(255,255,255,.1);--hover:#2C2C2E;--field:#161618;--ring:#1C1C1E;
+  --link:${linkDark};--shadow:0 30px 70px -20px rgba(0,0,0,.85);
+  --pop:0 14px 36px -10px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.1);color-scheme:dark${brand ? ';--c:#F5F5F7;--cg:#F5F5F7;--on:#1D1D1F' : ''}}
 :where(.wa) *,:where(.wa) *::before,:where(.wa) *::after{box-sizing:border-box;font-family:inherit;letter-spacing:normal}
 :where(.wa) button{font:inherit;color:inherit;background:none;border:0;margin:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .wa button:focus-visible,.wa input:focus-visible{outline:2px solid var(--c);outline-offset:2px}

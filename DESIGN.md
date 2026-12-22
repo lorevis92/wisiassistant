@@ -1,318 +1,221 @@
 ---
-name: Sardesk
-description: AI customer-support assistants run by an agency, in a dark-first, electric "Cala Elettrica" interface.
+name: WiSiAgent
+description: AI assistants that answer and book for small businesses and the agencies that serve them, in a light, quiet, Apple-inspired interface of the WiSiVERSE ecosystem.
 colors:
-  electric-teal: "#22E6D6"
-  dusk-violet: "#8B6CFF"
-  tide-blue: "#5FA8F2"
-  link-teal: "#3EEBDD"
-  link-teal-hover: "#7AF3EA"
-  coral: "#FF6B7A"
-  signal-green: "#4BE3A4"
-  amber: "#FFC864"
-  ink-black: "#05070B"
-  surface: "#0B0F17"
-  surface-alt: "#080B12"
-  surface-raised: "#10151F"
-  heading: "#FFFFFF"
-  text: "#E6EAF2"
-  text-secondary: "#A3AEC2"
-  text-muted: "#7D889D"
-  on-gradient: "#04070C"
-  paper: "#F6F7FB"
-  deep-teal: "#07766F"
+  wisi-red: "#E8352A"
+  wisi-red-hover: "#D42D22"
+  wisi-red-ink: "#C4261C"
+  wisi-red-on-dark: "#FF5147"
+  ink: "#1D1D1F"
+  page: "#F5F5F7"
+  surface: "#FFFFFF"
+  border: "#E8E8ED"
+  border-strong: "#D2D2D7"
+  text: "#1D1D1F"
+  text-secondary: "#424245"
+  text-muted: "#6E6E73"
+  text-faint: "#86868B"
+  green: "#007A55"
+  amber: "#8F5400"
+  danger: "#C4161C"
+  dark-page: "#000000"
+  dark-surface: "#161618"
+  dark-primary: "#FF6A5F"
 typography:
-  hero:
-    fontFamily: "Unbounded, Geist, system-ui, sans-serif"
-    fontSize: "58px"
-    fontWeight: 600
-    lineHeight: 1.04
-    letterSpacing: "-0.05em"
   display:
-    fontFamily: "Unbounded, Geist, system-ui, sans-serif"
-    fontSize: "34px"
-    fontWeight: 600
-    lineHeight: 1.12
-    letterSpacing: "-0.035em"
-  stat:
-    fontFamily: "Unbounded, Geist, system-ui, sans-serif"
-    fontSize: "40px"
-    fontWeight: 600
-    lineHeight: 1.05
+    fontFamily: "Inter, -apple-system, system-ui, sans-serif"
+    fontSize: "clamp(44px, 7vw, 84px)"
+    fontWeight: 700
+    lineHeight: 1.02
     letterSpacing: "-0.045em"
-    fontFeature: "tnum"
   headline:
-    fontFamily: "Unbounded, Geist, system-ui, sans-serif"
-    fontSize: "22px"
-    fontWeight: 600
-    lineHeight: 1.12
-    letterSpacing: "-0.03em"
+    fontFamily: "Inter, -apple-system, system-ui, sans-serif"
+    fontSize: "clamp(32px, 4.6vw, 56px)"
+    fontWeight: 700
+    lineHeight: 1.06
+    letterSpacing: "-0.035em"
   title:
-    fontFamily: "Geist, system-ui, -apple-system, Segoe UI, sans-serif"
-    fontSize: "17px"
-    fontWeight: 600
-    lineHeight: 1.12
-    letterSpacing: "-0.01em"
+    fontFamily: "Inter, -apple-system, system-ui, sans-serif"
+    fontSize: "22px"
+    fontWeight: 650
+    lineHeight: 1.25
+    letterSpacing: "-0.02em"
   body:
-    fontFamily: "Geist, system-ui, -apple-system, Segoe UI, sans-serif"
-    fontSize: "14.5px"
-    fontWeight: 400
-    lineHeight: 1.55
-  body-sm:
-    fontFamily: "Geist, system-ui, -apple-system, Segoe UI, sans-serif"
-    fontSize: "13px"
+    fontFamily: "Inter, -apple-system, system-ui, sans-serif"
+    fontSize: "15px"
     fontWeight: 400
     lineHeight: 1.55
   label:
-    fontFamily: "Geist, system-ui, -apple-system, Segoe UI, sans-serif"
+    fontFamily: "Inter, -apple-system, system-ui, sans-serif"
     fontSize: "12px"
-    fontWeight: 500
-    lineHeight: 1.3
-  mono:
-    fontFamily: "Geist Mono, ui-monospace, SFMono-Regular, Menlo, monospace"
-    fontSize: "12px"
-    fontWeight: 400
-    lineHeight: 1.7
-    letterSpacing: "-0.01em"
+    fontWeight: 600
+    letterSpacing: "0.02em"
+  logo-agent:
+    fontFamily: "Syne, Inter, sans-serif"
+    fontWeight: 800
+    letterSpacing: "0.2em"
 rounded:
-  badge: "8px"
-  btn: "12px"
-  input: "12px"
-  section: "14px"
-  card: "18px"
-  modal: "22px"
-  pill: "999px"
+  pill: "980px"
+  card: "20px"
+  panel: "28px"
+  section: "16px"
+  button: "12px"
+  field: "12px"
 spacing:
-  s-1: "4px"
-  s-2: "8px"
-  s-3: "12px"
-  s-4: "16px"
-  s-5: "24px"
-  s-6: "32px"
-  s-7: "48px"
+  page-x: "clamp(20px, 5vw, 48px)"
+  section-y: "clamp(72px, 11vw, 140px)"
+  card: "24px"
 components:
   button-primary:
-    backgroundColor: "{colors.electric-teal}"
-    textColor: "{colors.on-gradient}"
-    typography: "{typography.label}"
-    rounded: "{rounded.btn}"
-    padding: "10px 16px"
-  button-default:
-    backgroundColor: "{colors.surface-raised}"
+    backgroundColor: "{colors.wisi-red}"
+    textColor: "#FFFFFF"
+    rounded: "{rounded.pill}"
+    padding: "12px 22px"
+  button-ink:
+    backgroundColor: "{colors.ink}"
+    textColor: "#FFFFFF"
+    rounded: "{rounded.pill}"
+    padding: "10px 18px"
+  button-secondary:
+    backgroundColor: "{colors.surface}"
     textColor: "{colors.text}"
-    rounded: "{rounded.btn}"
+    rounded: "{rounded.button}"
     padding: "10px 16px"
-  button-ghost:
-    textColor: "{colors.text-secondary}"
-    rounded: "{rounded.btn}"
-    padding: "10px 16px"
-  button-danger:
-    textColor: "{colors.coral}"
-    rounded: "{rounded.btn}"
-    padding: "10px 16px"
-  input:
-    backgroundColor: "{colors.surface-alt}"
-    textColor: "{colors.text}"
-    typography: "{typography.body}"
-    rounded: "{rounded.input}"
-    padding: "11px 13px"
   card:
     backgroundColor: "{colors.surface}"
     rounded: "{rounded.card}"
-    padding: "{spacing.s-5}"
-  stat-tile:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.heading}"
-    typography: "{typography.stat}"
-    rounded: "{rounded.card}"
-    padding: "20px 22px 18px"
-  badge:
-    backgroundColor: "{colors.surface-alt}"
+    padding: "{spacing.card}"
+  segmented:
+    backgroundColor: "#E8E8ED"
     textColor: "{colors.text-secondary}"
-    typography: "{typography.label}"
-    rounded: "{rounded.badge}"
-    padding: "3px 9px"
-  chip:
-    backgroundColor: "{colors.surface-alt}"
-    textColor: "{colors.text-secondary}"
-    typography: "{typography.mono}"
     rounded: "{rounded.pill}"
-    padding: "4px 10px"
-  tab-active:
-    backgroundColor: "{colors.electric-teal}"
-    textColor: "{colors.on-gradient}"
+    padding: "3px"
+  nav-item-active:
+    backgroundColor: "rgba(232,53,42,0.08)"
+    textColor: "{colors.wisi-red-ink}"
     rounded: "10px"
-    padding: "7px 14px"
-  nav-item:
-    textColor: "{colors.text-secondary}"
-    rounded: "12px"
-    padding: "10px 12px"
 ---
 
-# Design System: Sardesk
+# Design System: WiSiAgent
+
+WiSiAgent is a product of the **WiSiVERSE** ecosystem (wisiverse.com). The approved screens are in
+`design-reference/` (`landing.html`, `app-integrazioni.html`, `logo-wisi.png`): they are the reference for every
+surface. Tokens live in `src/styles/tokens.css`; the brand name, ecosystem link, contact and public address in
+`src/lib/brand.js` (web) and `supabase/functions/_shared/brand.ts` (functions).
 
 ## Overview
 
-**Creative North Star: "Cala Elettrica"**
+Apple-inspired and quiet. White and very light grey surfaces, a lot of space, big compact headlines, soft corners,
+real content (chats, bookings, reports) as the imagery. One accent, **WiSi red `#E8352A`**, used only where it
+matters: the main action of a view, the active place in navigation, the word AGENT in the logo, a single live
+detail. Everything else is ink and greys. No gradients, glows or neon; depth comes from layering white on `#F5F5F7`
+and from very soft shadows.
 
-A Sardinian cove at night, lit by neon. The page is dark water (Ink Black with faint teal and violet mesh light drifting in from the corners); the interface floats on it as dark, slightly lifted surfaces; and the electric shoreline, a teal-to-violet gradient, marks only what is primary, active or alive: the main action, the selected tab, the current step, a progress bar, a chart, a live crawl. Dark is the default theme and the reference; the light theme ("Paper") reinterprets the same accents on near-white.
-
-The system is confident and luminous rather than quiet. Primary buttons, active tabs and user chat bubbles carry the full gradient and a soft violet glow; important cards and stat tiles get a luminous gradient edge instead of a flat border. Everything else stays disciplined so the light has somewhere to land: Geist at small, dense UI sizes, generous 12–18px rounding, hairline borders, tabular numbers. Unbounded, wide and geometric, gives headings and big numbers their character.
-
-The owner's standing rule is no generic template look. In this system that means the identity lives in the light (gradient, glow, luminous edges, mesh background) and in Unbounded, not in decoration added on top. On client-facing surfaces (portal, widget, report PDFs) the client's own colour replaces the gradient, and Sardesk can disappear entirely.
-
-**Key Characteristics:**
-- Dark-first; light theme is a faithful reinterpretation, never a second brand.
-- One gradient, teal → tide blue → violet (115deg), reserved for primary, active and live states and for data.
-- Glow and luminous gradient edges instead of heavy shadows on important elements.
-- Unbounded for headings and figures, Geist for everything you read and operate, Geist Mono for codes and URLs.
-- Rounded, soft geometry: 12px controls, 18px cards, 22px modals, pills for chips and switches.
-- Frosted glass for the persistent chrome (sidebar, toasts, sticky action bars, modal backdrops).
+Light is the default theme. Dark exists (black page, `#161618` surfaces, red lifted to `#FF6A5F` for text) and is
+chosen in the theme switch; the inline script in `index.html` and `src/lib/theme.js` default to light.
 
 ## Colors
 
-An ink-black night with two electric accents that always travel together as a gradient, and one rare warm signal.
+- **WiSi red `#E8352A`**: primary buttons and the single most important element of a view. Hover `#D42D22`.
+  As text on white use `#C4261C` (`--primary`, 5.4:1). On dark backgrounds `#FF5147` (logo) / `#FF6A5F` (text).
+- **Ink `#1D1D1F`**: headings, body, secondary dark buttons ("Inizia gratis"), the visitor's bubble, toasts, avatars.
+- **Page `#F5F5F7` / surface `#FFFFFF`**: page and cards. Bands alternate white and `#F5F5F7`.
+- **Lines** `#E8E8ED`, stronger `#D2D2D7`. **Text** secondary `#424245`, muted `#6E6E73`, faint `#86868B`.
+- **Status**: green `#007A55`, amber `#8F5400`, danger `#C4161C`, always with an icon or word, never colour alone.
+- **Charts**: ink bars and lines; red only for the one series or point being talked about.
+- Legacy variable names (`--grad`, `--teal`, `--violet`, `--grad-soft`) still exist and map to red, grey and a 7%
+  red tint, so older components follow the new palette without edits.
 
-### Primary
-- **Electric Teal** (#22E6D6): the start of the gradient, checkboxes and range sliders, the live-crawl dot, the glow behind active nav. Never body text on light backgrounds.
-- **Link Teal** (#3EEBDD, hover #7AF3EA): the solid teal for links, focus rings and solid accent icons on dark. In light theme it becomes **Deep Teal** (#07766F, hover #05645E), dark enough for text (5.5:1 on white).
+### Named rules
 
-### Secondary
-- **Dusk Violet** (#8B6CFF): the end of the gradient and the colour of glow (`--glow-soft`), selection highlight and the soft radial light in stat tiles. Never used alone for text or controls.
-- **Tide Blue** (#5FA8F2): the gradient's midpoint and the single-series chart colour.
-
-### Tertiary
-- **Coral** (#FF6B7A; light #E0384A / danger #D6283C): alerts, errors, destructive actions and the operator marker on human chat bubbles. Nothing decorative.
-
-### Neutral
-- **Ink Black** (#05070B): page background, under the mesh light. Light theme: **Paper** (#F6F7FB).
-- **Surface** (#0B0F17), **Surface Alt** (#080B12), **Surface Raised** (#10151F): cards; recessed wells (inputs, table headers, segmented controls); buttons, menus and modals. Light theme: #FFFFFF / #F2F3F8 / #FFFFFF.
-- **Heading** (#FFFFFF), **Text** (#E6EAF2), **Text Secondary** (#A3AEC2), **Text Muted** (#7D889D, ≥4.5:1 on Surface). Light theme: #05070B / #141824 / #4A5266 / #646C80.
-- **Borders**: hairline rgba(160,190,255,0.09), strong rgba(160,190,255,0.18); light theme uses rgba(20,24,60,…) at the same opacities.
-- **On Gradient** (#04070C): text on the gradient and on Electric Teal; ≥7:1 at both ends.
-
-### Status
-- **Signal Green** (#4BE3A4; light #0A8A57) and **Amber** (#FFC864; light #9A6200), each with a ~12% soft fill, for badges, dots and callouts. Status badges carry a small glowing dot in `currentColor`.
-
-### Named Rules
-**The Shoreline Rule.** The gradient marks what is primary, active, live or measured: primary button, active tab or nav item, current step, progress, chart bars, user bubble, counts. If it is none of those, it does not get the gradient.
-
-**The Rare Coral Rule.** Coral means something is wrong or about to be destroyed. Its only decorative use is the light on top of the nuraghe mark.
-
-**The Client's Colour Rule.** On the portal, widget and report PDFs, the client's colour replaces teal and violet (`portalColorCss` in `src/lib/portal.js` rewrites `--primary`, `--grad`, `--onGrad`); readable text colour and on-colour are derived from it. A very light client colour goes on bars and rules only, never on text.
+- **Red is rare.** At most one red action per view; secondary actions are ink or white.
+- **Client colours are sacred.** A client's colour (widget, portal, report, guide) is used exactly as chosen and never
+  replaced by WiSi red. The portal sets `--grad`, `--primary` and `--onGrad` from the client colour
+  (`src/lib/portal.js`), so buttons and the visitor's bubbles there are in the client's colour.
+- **The platform default is ink.** A new assistant's widget colour is `#1D1D1F` (white figure on ink). Assistants
+  saved with the old platform default `#22E6D6` are read as the new default (`normalizeColor` in
+  `widget/avatars.js`); the stored value is not changed.
 
 ## Typography
 
-**Display Font:** Unbounded (with Geist, system-ui)
-**Body Font:** Geist (with system-ui, -apple-system, Segoe UI)
-**Label/Mono Font:** Geist Mono (with ui-monospace, SFMono-Regular, Menlo)
+**Inter** everywhere (400–800, Google Fonts, `display=swap`), with the system font as fallback. **Syne 800** is loaded
+only for the letters of "AGENT" in the logo (`text=AGENT`) and is never used for anything else.
 
-**Character:** Unbounded is wide, round and geometric, tight-tracked at weight 600: the voice of the brand and of the numbers. Geist is calm and neutral at small sizes, so dense tables and settings stay readable.
-
-### Hierarchy
-- **Hero** (Unbounded 600, clamp(32px, 3.6vw, 58px), 1.04, −0.05em, balanced): the login headline only. The welcome panel uses the same face at 44px (32px under 900px).
-- **Display** (Unbounded 600, 34px, 1.12, −0.035em): page titles (h1). 26px under 640px.
-- **Stat** (Unbounded 600, 40px, 1.05, −0.045em, tabular): big figures in stat tiles and portal tiles. 30px under 640px.
-- **Headline** (Unbounded 600, 22px, 1.12, −0.03em): section titles (h2), portal client name.
-- **Title** (Geist 600, 17px, −0.01em): h3; card titles at 16px.
-- **Body** (Geist 400, 14.5px, 1.55): default UI text. Lead paragraphs at 16px weight 300, max 52ch.
-- **Body small** (Geist 400–500, 13px): buttons, tabs, labels, table cells, hints in secondary colour.
-- **Label** (Geist 500, 12px): badges, table headers (muted), meta lines, hints.
-- **Mono** (Geist Mono 400, 12px, 1.7): code snippets, URLs, chips, identifiers.
-
-### Named Rules
-**The Two Voices Rule.** Unbounded speaks (titles, figures, the wordmark); Geist works (everything read or operated). Never set body copy, buttons or table text in Unbounded.
-
-**The Tabular Rule.** Every number that can change or be compared uses tabular figures.
+- Display / headline: 700, tight leading (1.02–1.06), negative tracking (−0.035 to −0.045em), short lines.
+- Titles 22px/650, body 15px/1.55 (landing 17–19px), labels 12px/600.
+- Numbers in tables and figures use `font-variant-numeric: tabular-nums`.
+- Emails and PDFs: Inter where installed, then the system font (emails cannot load web fonts reliably).
 
 ## Layout
 
-App shell: a 248px frosted-glass sidebar on the left and content in a centred column (max 1240px, padding 40px 36px 56px). Under 900px the sidebar becomes a top bar with the account menu at the top right; under 640px page padding drops to 24px 16px 40px. The client portal is a separate shell: a centred column (max 1180px) with logo and name at the top and an underlined tab row.
+- Max content width 1200px (landing) / the app's own grid; side padding `clamp(20px, 5vw, 48px)`.
+- Sections breathe: `clamp(72px, 11vw, 140px)` vertical, headline centred above the content.
+- Landing panels are big rounded tiles (28–36px) on `#F5F5F7`, sometimes one dark tile for contrast ("Agisce").
+- App: white sidebar, grey page, white cards; sticky blurred top bar on the landing.
 
-Spacing runs on a 4px base (4, 8, 12, 16, 24, 32, 48). Card padding is 24px (16px for tight cards); grid gaps are 16px; form fields sit 18px apart with labels 7px above. Grids step down 4 → 2 columns at 1100px and 2/3 → 1 at 800px.
+### Mobile
 
-Tables keep their actions visible in a sticky right column and turn into stacked cards on tablet, phone and high zoom; no page-wide horizontal scroll. Long flows (crawling) use a step row plus a sticky action bar at the bottom of the viewport.
+Everything must work on a phone. Breakpoints 960px and 640px: grids collapse to one column, the landing top bar
+becomes a sheet, the login hero hides under 900px, the app uses the bottom `.mobilenav`. Tap targets at least 44px,
+no horizontal scroll, headlines scale with `clamp()`.
 
 ## Elevation & Depth
 
-A hybrid: dark tonal layering does most of the work (Ink Black → Surface Alt → Surface → Surface Raised), every surface carries a 1px top highlight (`--edge`), and real shadows are deep and diffuse, reserved for things that float. Light, not shadow, signals importance: glow on primary elements and luminous gradient edges on featured cards.
-
-### Shadow Vocabulary
-- **Rest** (`box-shadow: 0 1px 0 rgba(255,255,255,0.03) inset, 0 1px 2px rgba(0,0,0,0.5)`): cards and stat tiles at rest.
-- **Lifted** (`box-shadow: 0 18px 40px -18px rgba(0,0,0,0.8), 0 2px 8px -2px rgba(0,0,0,0.6)`): hovered organization cards, welcome panel.
-- **Floating** (`box-shadow: 0 40px 90px -30px rgba(0,0,0,0.9), 0 12px 30px -12px rgba(0,0,0,0.7)`): modals, menus, toasts.
-- **Glow soft** (`box-shadow: 0 0 24px -6px rgba(139,108,255,0.45)`): primary buttons, active tabs, user bubbles, count pills at rest.
-- **Glow** (`box-shadow: 0 0 0 1px rgba(34,230,214,0.35), 0 8px 28px -8px rgba(34,230,214,0.55), 0 10px 40px -12px rgba(139,108,255,0.55)`): primary button on hover.
-- **Focus** (`box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px rgba(62,235,221,0.75)`): every focus-visible element.
-
-### Named Rules
-**The Light Not Weight Rule.** Importance is shown with glow or a luminous edge, never with a heavier drop shadow.
-
-**The Glass Chrome Rule.** Only persistent or floating chrome is frosted (sidebar, sticky bars, toasts, modal backdrop): blur 6–18px over a 72%-opaque surface. Content cards are solid.
+Flat by default. Cards are separated by background (white on grey) and a 1px `#E8E8ED` line; shadows only for things
+that float: menus and dialogs (`0 30px 60px -18px rgba(0,0,0,.22)`), the product shot on the landing, the widget.
+No coloured glows.
 
 ## Shapes
 
-Soft, generous rounding that grows with the size of the container: 8px badges, 12px buttons, inputs and nav items, 14px sections, callouts and tables, 18px cards and stat tiles, 22px modals, 28px for the welcome panel; pills (999px) for chips, theme switch, count bubbles and progress bars. Chat bubbles are 16px with the corner nearest the speaker cut to 5px. Borders are always 1px hairlines; the luminous edge is a gradient drawn on the border box (`padding-box` / `border-box` backgrounds), not a thicker line. Dashed 1.5px borders mean "create something new".
+Pills (`980px`) for primary buttons, segmented controls and chips; 12px for app buttons and fields; 16–20px for
+cards; 24px for dialogs and the auth card; 28–36px for landing panels. Avatars are circles.
 
 ## Components
 
-### Buttons
-Confident and luminous; the primary button is the brightest thing on the screen.
-- **Shape:** gently rounded (12px); small 9px; large 14px.
-- **Primary:** full gradient background, On Gradient text, Geist 600 13px, padding 10px 16px, glow soft at rest; on hover the full glow plus brightness 1.06.
-- **Default:** Surface Raised with a strong hairline; on hover the border turns teal and the text goes to Heading.
-- **Ghost:** transparent, secondary text; teal-tinted fill on hover.
-- **Danger:** coral text and border on transparent; `danger-solid` fills coral with white text for the final confirm.
-- **Press / Disabled:** 1px down and 0.99 scale on press; disabled at 40% opacity with glow removed.
+- **Buttons**: primary red pill; ink pill for the secondary call to action on the landing; white with a line in the app.
+- **Segmented controls** (`.tabs`, `.ig-tablist`, `.theme-switch`, `.mobilenav`): grey track, the selected item a
+  white pill with a soft shadow.
+- **Navigation**: active sidebar item red text on a 8% red tint; everything else ink/grey.
+- **Chat bubbles**: visitor in ink (or the client's colour in widget and portal), assistant on `#F2F2F4`.
+- **Widget** (`widget/chat-ui.js`): Inter, white/`#1C1C1E` panels, the client's colour for launcher, send and the
+  visitor's bubble; the default look is ink with a white figure.
+- **Emails** (`supabase/functions/_shared/email.ts`): white card on `#F5F5F7`, 24px corners, logo image
+  `/brand/wisiagent-email.png` (text fallback), red pill button, link repeated as text, footer "Parte dell'ecosistema
+  WiSiVERSE". A client's report email shows the client's logo and colour bar instead.
+- **PDF reports**: ink text, WiSi red only as the default accent when the client chose no colour; the client's logo
+  and colour when set; a "WiSi AGENT" wordmark when there is no logo.
 
-### Chips
-- **Style:** pill, Surface Alt, hairline border, Geist Mono 12px in secondary text; used for patterns, URLs and filters, with an optional remove × that turns coral on hover.
-- **Badges** (8px radius, 12px label) carry status: green, amber or red text on a soft fill, with a 6px glowing dot.
+## Logo
 
-### Cards / Containers
-- **Corner Style:** 18px (tight cards 14px).
-- **Background:** Surface, with the top-edge highlight.
-- **Shadow Strategy:** Rest; featured cards and stat tiles swap the border for the luminous gradient edge. Stat tiles add a soft violet radial light in the top-right corner.
-- **Border:** 1px hairline.
-- **Internal Padding:** 24px (16px tight; 0 for flush cards holding a table).
-- **Callouts:** 14px radius, Surface Alt, with warn / danger / ok variants in the status soft fills.
+The WiSi oval (`public/brand/wisi.png`, ink on transparent) with **AGENT** under it in red Syne 800 capitals, letter
+spaced, centred: `Logo` in `src/components/Brand.jsx`. Files in `public/brand/`:
 
-### Inputs / Fields
-- **Style:** Surface Alt well, strong hairline, 12px radius, padding 11px 13px; label above in Geist 500 13px Heading; hint below in 12px muted.
-- **Focus:** border turns Link Teal, a 3px teal-tinted ring plus a soft teal glow, background lifts to Surface.
-- **Error / Disabled:** errors use coral border and text; disabled at 60% opacity.
+- `wisiagent.png` — lockup for light backgrounds; `wisiagent-white.png` — for dark backgrounds (white oval, AGENT
+  `#FF5147`); `wisi.png` / `wisi-white.png` — the oval alone; `wisiagent-email.png` — for emails.
+- Favicon: `public/favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`, `brand/favicon-192.png`, `brand/icon-512.png`.
+- Social preview: `public/og.jpg` (1200×630, white).
 
-### Navigation
-- **Sidebar:** frosted glass, items Geist 500 with 18px icons in secondary text; hover tints teal; active gets the soft gradient fill, a teal inset hairline, a 3px glowing gradient bar on the left edge and a teal icon. Count pills are small gradient pills.
-- **Segmented tabs:** a Surface Alt track (13px radius, 3px padding); the active tab is filled with the gradient and glows.
-- **Inline sub-tabs:** pill links; active uses the soft gradient fill and teal border.
-- **Portal tabs:** plain text tabs on a hairline; the active one gets a 2px gradient underline that scales in.
-- **Mobile:** under 900px the sidebar becomes a top bar.
+On dark surfaces use the `on-dark` tone (oval inverted, AGENT `#FF5147`). Never recolour the oval, stretch it, or put
+it on a busy photo.
 
-### Chat bubbles
-The user's message is a gradient bubble with On Gradient text and glow; the assistant's is Surface Raised with a hairline; a human operator's adds a 3px coral inset on the left. The same language is used in the widget, the standalone chat page and the Prova tab, with the client's colour replacing the gradient.
+## Footer
 
-### Brand mark and login hero (signature)
-The mark is a stylised nuraghe (three courses of stone and a doorway) filled with the gradient, with a Coral light on top: the watchtower that guides. It is the one place Coral is decorative. In the sidebar it sits beside the Unbounded wordmark (19px, −0.04em) with a teal-violet drop-shadow glow. The login hero is the most cinematic surface: two blurred aurora blobs (teal top-left, violet bottom-right) drifting slowly, a faint grid, the mark at 420px as a glowing tower, the Hero headline in white, and a woven neon band at the bottom; the form panel sits beside it with the theme switch.
-
-### Crawl steps and action bar
-A row of step pills: the current one has a gradient number dot and a teal tint, finished ones a green dot. A sticky, frosted action bar at the bottom carries the primary action (full width on phones). A pulsing teal dot in the nav marks a crawl in progress.
+Every public page ends with "Parte dell'ecosistema WiSiVERSE" linking to https://wisiverse.com (`SiteFooter` in
+`src/pages/Landing.jsx`, the app footer in `src/components/Layout.jsx`), plus Privacy, Termini and the contact
+ciao@wisiagent.com (`CONTACT_EMAIL`).
 
 ## Do's and Don'ts
 
-### Do:
-- **Do** take every colour, radius, shadow and duration from `src/styles/tokens.css`; add a token there before using a new value.
-- **Do** keep dark as the reference and check every change in the light theme too, where Link Teal becomes Deep Teal (#07766F) for AA contrast.
-- **Do** reserve the gradient and glow for primary, active, live and measured things (The Shoreline Rule).
-- **Do** use Unbounded 600 with tight negative tracking for titles and big numbers, and tabular figures for every number.
-- **Do** let the client's colour replace teal and violet on the portal, widget and PDFs, deriving readable text and on-colour from it.
-- **Do** animate with the house easing `cubic-bezier(0.2, 0.8, 0.2, 1)` at 0.15s (state) or 0.28s (entrances, `sd-rise` 10px), and honour reduced motion.
-- **Do** keep table actions visible and switch tables to cards on small screens and high zoom.
+### Do
 
-### Don't:
-- **Don't** produce a generic template look: no stock card grids with a default blue, no unstyled system components, no decoration that ignores the Cala Elettrica light.
-- **Don't** use coral for anything but alerts, errors and destructive actions (the light on top of the nuraghe mark is the single exception).
-- **Don't** use Electric Teal or Dusk Violet alone as body text, and never Electric Teal as text on light backgrounds.
-- **Don't** add heavier drop shadows to show importance; use glow or the luminous edge (The Light Not Weight Rule).
-- **Don't** frost content cards; glass is for chrome only.
-- **Don't** show Sardesk's teal-violet gradient on a client surface that has its own colour or hides Sardesk.
+- Let real content (a chat, a booking, a report page) carry the page.
+- Keep one red action per view; make everything else ink or white.
+- Use the client's own colour on every client-facing surface that has one.
+- Check every screen at 375px wide.
+
+### Don't
+
+- No gradients, glows, neon or decorative blobs; no teal or violet.
+- No red for decoration, large backgrounds or body text.
+- No second display font; Syne only for "AGENT".
+- Don't write "Sardesk" anywhere a person can read it.

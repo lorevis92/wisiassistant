@@ -43,7 +43,7 @@ export async function sendReport(sb: any, report: any, client: any) {
     body: [],
     extra: figuresEmailHtml(keyFigures(report.stats), custom ? brand.color : null) + mdToEmailHtml(report.body_md || ''),
     width: 680,
-    footer: `Report generato automaticamente da Sardesk per ${String(client.name).replace(/</g, '&lt;')}. In allegato la versione PDF. Ricevi questa email perché sei tra i destinatari dei report.`,
+    footer: `Report generato automaticamente da WiSiAgent per ${String(client.name).replace(/</g, '&lt;')}. In allegato la versione PDF. Ricevi questa email perché sei tra i destinatari dei report.`,
   })
   const to = reportRecipients(report, client)
   if (!to.length) throw new Error('Nessun destinatario')

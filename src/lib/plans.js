@@ -1,6 +1,6 @@
 /**
- * Sardesk plans: the one place their numbers live (landing page and comparison, waiting list, account settings, admin).
- * One scale for whoever uses Sardesk for their own business and whoever resells it to clients.
+ * WiSiAgent plans: the one place their numbers live (landing page and comparison, waiting list, account settings, admin).
+ * One scale for whoever uses it for their own business and whoever resells it to clients.
  * Informative only for now: the database enforces no plan limit (migration 0013), conversations and reports are not
  * counted against a quota and there are no payments yet.
  *
@@ -26,7 +26,7 @@ export const PLANS = [
  * Features the plans promise that do not exist yet: wherever plans are listed (landing price table and use cases,
  * Settings › Piano) they carry the "In arrivo" label. When one ships, set it to false here and the label goes away.
  */
-export const SOON = { bookings: true, portalDomain: true, reportFromYou: true }
+export const SOON = { bookings: false, portalDomain: true, reportFromYou: true }
 export const SOON_LABEL = 'In arrivo'
 /** The cheapest plan with bookings ("Prenotazioni da Starter"). */
 export const BOOKINGS_FROM = PLANS.find((p) => p.bookings)

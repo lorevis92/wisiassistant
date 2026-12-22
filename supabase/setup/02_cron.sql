@@ -1,10 +1,10 @@
 -- =====================================================================================================================
--- Sardesk — JOB PIANIFICATI CON SEGRETI (pg_cron + pg_net). Da eseguire DOPO 01_schema.sql, nel SQL Editor.
+-- WiSiAgent — JOB PIANIFICATI CON SEGRETI (pg_cron + pg_net). Da eseguire DOPO 01_schema.sql, nel SQL Editor.
 --
 -- Prima di eseguire sostituisci i 4 segnaposto (senza lasciare < >):
 --   <PROJECT_REF>       identificativo del NUOVO progetto (Project Settings → General → Project ID)
 --   <SERVICE_ROLE_KEY>  chiave service_role del NUOVO progetto (Project Settings → API Keys → Legacy API keys)
---   <CRAWLER_URL>       URL pubblico del crawler su Railway, senza slash finale (es. https://sardesk-crawler.up.railway.app)
+--   <CRAWLER_URL>       URL pubblico del crawler su Railway, senza slash finale (es. https://wisiassistant-crawler.up.railway.app)
 --   <CRAWLER_SECRET>    lo stesso valore della variabile CRAWLER_SECRET del crawler su Railway
 -- Idempotente: rieseguendolo i job vengono ricreati con i valori nuovi.
 --   wa_reports  ogni giorno 06:00 UTC → edge function generate-report (report periodici)

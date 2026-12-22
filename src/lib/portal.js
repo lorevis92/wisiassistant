@@ -2,15 +2,15 @@ import { supabase, FUNCTIONS_URL, SUPABASE_ANON_KEY } from './supabase'
 
 /**
  * Client portal (portal Edge Function, migration 0026). The portal page never reads the database: every request goes
- * through the function with the portal session token (or, for the Sardesk preview, the Sardesk session).
+ * through the function with the portal session token (or, for the WiSiAgent preview, the WiSiAgent session).
  */
 const KEY = (slug) => `sardesk-portal:${slug}`
 
 export class PortalAuthError extends Error {}
 
-async function post(body, sardesk = false) {
+async function post(body, member = false) {
   let auth = SUPABASE_ANON_KEY
-  if (sardesk) { const { data: { session } } = await supabase.auth.getSession(); auth = session?.access_token || SUPABASE_ANON_KEY }
+  if (member) { const { data: { session } } = await supabase.auth.getSession(); auth = session?.access_token || SUPABASE_ANON_KEY }
   return fetch(`${FUNCTIONS_URL}/portal`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${auth}` },
@@ -45,7 +45,7 @@ export const portalInfo = (slug) => post({ mode: 'info', slug }).then(asJson)
 export const portalLogin = (slug, username, password) => post({ mode: 'login', slug, username, password }).then(asJson)
 export const portalLogout = (token) => post({ mode: 'logout', token }).then(asJson).catch(() => {})
 
-/** Sardesk side (signed-in member with access to the client). */
+/** WiSiAgent side (signed-in member with access to the client). */
 export const portalAdmin = (mode, body) => post({ mode, ...body }, true).then(asJson)
 
 /** API of a portal session: api(mode, body) → JSON, apiFile(mode, body) → { blob, filename } */
@@ -55,7 +55,7 @@ export function sessionApi(slug, token) {
     apiFile: (mode, body = {}) => post({ mode, slug, token, ...body }).then(asFile),
   }
 }
-/** API of the Sardesk preview: same data, as the client sees it, with the settings being edited. */
+/** API of the WiSiAgent preview: same data, as the client sees it, with the settings being edited. */
 export function previewApi(clientId, settings) {
   return {
     api: (mode, body = {}) => post({ mode, preview: true, client_id: clientId, settings, ...body }, true).then(asJson),

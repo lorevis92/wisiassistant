@@ -7,6 +7,7 @@ import { answerQuestion } from './answer.ts'
 import { getFeatures, withFeatures } from './features.ts'
 import { langOf, pendingReply, prepareActions } from './actions/index.ts'
 import { blocksToText } from './actions/blocks.ts'
+import { appUrl } from './brand.ts'
 
 export type RunOpts = {
   /** request timer started when the request arrived (chat function), for the per-answer timings */
@@ -193,11 +194,11 @@ export async function saveBot(sb: any, row: any) {
 async function notifyEscalation(sb: any, client: any, conv: any, reason: string) {
   if (!client.escalation_email) return
   const { data: msgs } = await sb.from('wa_messages').select('role,content,created_at').eq('conversation_id', conv.id).order('created_at')
-  const app = Deno.env.get('PUBLIC_APP_URL') || ''
+  const app = appUrl()
   const who = (r: string) => (r === 'user' ? 'Visitatore' : r === 'human' ? 'Operatore' : 'Assistente')
-  const thread = (msgs || []).map((m: any) => `<tr><td style="padding:10px 0;border-top:1px solid #E1E5EE;font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3A4254"><b style="color:#0B1020">${who(m.role)}</b> <span style="color:#6B7385;font-size:12px">${new Date(m.created_at).toLocaleString('it-CH')}</span><br>${escHtml(m.content).replace(/\n/g, '<br>')}</td></tr>`).join('')
+  const thread = (msgs || []).map((m: any) => `<tr><td style="padding:10px 0;border-top:1px solid #E8E8ED;font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3A4254"><b style="color:#1D1D1F">${who(m.role)}</b> <span style="color:#6B7385;font-size:12px">${new Date(m.created_at).toLocaleString('it-CH')}</span><br>${escHtml(m.content).replace(/\n/g, '<br>')}</td></tr>`).join('')
   const facts = [['Motivo', reason], ['Canale', conv.channel], ['Nome', conv.lead_name], ['Email', conv.lead_email], ['Pagina', conv.page_url]]
-    .filter(([, v]) => v).map(([k, v]) => `<b style="color:#0B1020">${k}:</b> ${escHtml(v)}`).join('<br>')
+    .filter(([, v]) => v).map(([k, v]) => `<b style="color:#1D1D1F">${k}:</b> ${escHtml(v)}`).join('<br>')
   const mail = {
     preheader: `${reason}: una conversazione aspetta un operatore.`,
     title: 'Una conversazione chiede un operatore',
@@ -205,7 +206,7 @@ async function notifyEscalation(sb: any, client: any, conv: any, reason: string)
     body: [p(facts)],
     button: app ? { label: 'Apri in Inbox', url: escHtml(`${app}/clients/${client.id}/inbox`) } : undefined,
     extra: thread ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 10px">${thread}</table>` : '',
-    footer: `Ricevi questa email perché è l’indirizzo di escalation di ${escHtml(client.name)} su Sardesk.`,
+    footer: `Ricevi questa email perché è l’indirizzo di escalation di ${escHtml(client.name)} su WiSiAgent.`,
   }
   const html = emailHtml(mail)
   await sendEmail([client.escalation_email], `[${client.name}] Richiesta di intervento umano`, html, emailText(mail))

@@ -1,5 +1,5 @@
 """
-Sardesk — crawler service (Crawl4AI + FastAPI), deployed on Railway/Render.
+WiSiAgent — crawler service (Crawl4AI + FastAPI), deployed on Railway/Render.
 
 Endpoints (Bearer = Supabase user JWT verified against Supabase Auth, or CRAWLER_SECRET for system calls).
 Every endpoint with a client_id checks, server side, that the user can access that client (database function
@@ -89,7 +89,7 @@ log_env_diagnostics()
 if not SUPABASE_URL or not SERVICE_KEY:
     raise RuntimeError("SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY sono obbligatorie")
 
-app = FastAPI(title="Sardesk crawler")
+app = FastAPI(title="WiSiAgent crawler")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 SB_HEADERS = {"apikey": SERVICE_KEY, "Authorization": f"Bearer {SERVICE_KEY}", "Content-Type": "application/json"}

@@ -18,7 +18,7 @@ export const SECTION_NAME: Record<string, string> = {
   cover: 'Copertina', index: 'Indice', intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni',
   faq: 'Domande più frequenti', quality: 'Qualità e lacune', examples: 'Esempi di conversazioni', conclusions: 'Conclusioni e priorità',
 }
-const INK = '#0B1020', TEXT = '#3A4254', MUTED = '#6B7385', LINE = '#E1E5EE', SOFT = '#F4F6FA'
+const INK = '#1D1D1F', TEXT = '#424245', MUTED = '#6E6E73', LINE = '#E8E8ED', SOFT = '#F5F5F7'
 
 export type BrandV2 = {
   color: string
@@ -72,7 +72,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
   doc.setTitle(`Report Assistente Virtuale ${name}${period ? ` · ${period}` : ''}`)
   doc.setAuthor(brand.manager?.name || name)
   doc.setSubject(period ? `Report dell’assistente virtuale, ${period}` : 'Report dell’assistente virtuale')
-  doc.setCreator('Sardesk'); doc.setProducer('Sardesk'); doc.setLanguage('it-IT')
+  doc.setCreator('WiSiAgent'); doc.setProducer('WiSiAgent'); doc.setLanguage('it-IT')
   doc.setCreationDate(new Date(report.created_at || Date.now()))
 
   const accentHex = brandColor(brand.color)

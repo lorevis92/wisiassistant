@@ -80,7 +80,7 @@ export function NewOrgModal({ open, onClose }) {
 
 const STEPS = [
   ['Crea un cliente', 'Uno per ogni sito o ente che segui: nome e indirizzo del sito bastano per cominciare.'],
-  ['Addestra l’assistente', 'Sardesk legge le pagine del sito e i documenti che carichi, e risponde con quei contenuti.'],
+  ['Addestra l’assistente', 'WiSiAgent legge le pagine del sito e i documenti che carichi, e risponde con quei contenuti.'],
   ['Incorporalo nel sito', 'Copia una riga di codice nel sito, oppure condividi la pagina chat pronta.'],
 ]
 

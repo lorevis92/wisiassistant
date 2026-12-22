@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { Modal } from '../../components/ui'
-import { AVATAR_PRESETS, DEFAULT_AVATAR, avatarMarkup, presetSvg, resolveAvatar } from '../../../widget/avatars.js'
+import { AVATAR_PRESETS, DEFAULT_AVATAR, avatarMarkup, normalizeColor, presetSvg, resolveAvatar } from '../../../widget/avatars.js'
 import { DEFAULT_DISCLAIMER, mountChat } from '../../../widget/chat-ui.js'
 
 const BUCKET = 'wa-avatars'
@@ -52,7 +52,7 @@ export default function Appearance({ client, widget, setWidget, setToast, bare =
             <div className="field"><label className="label">Nome dell’assistente</label>
               <input className="input" value={widget.title || ''} onChange={(e) => setWidget({ title: e.target.value })} maxLength={80} /></div>
             <div className="field"><label className="label">Colore principale</label>
-              <ColorField value={widget.color} onChange={(v) => setWidget({ color: v })} /></div>
+              <ColorField value={normalizeColor(widget.color)} onChange={(v) => setWidget({ color: v })} /></div>
           </div>
           <div className="field"><label className="label" id="wa-theme-label">Tema</label>
             <div className="tabs" role="radiogroup" aria-labelledby="wa-theme-label">
@@ -221,7 +221,7 @@ function LivePreview({ client, widget }) {
   // the frame imitates the client's site: light or dark page behind the widget
   const frame = {
     position: 'relative', borderRadius: 14, overflow: 'hidden', border: '1px solid var(--border)',
-    background: site === 'dark' ? 'radial-gradient(120% 90% at 80% 0%, rgba(139,108,255,.18), transparent 60%), #07090E' : 'radial-gradient(120% 90% at 80% 0%, rgba(34,230,214,.14), transparent 60%), #F4F5F9',
+    background: site === 'dark' ? '#111113' : '#F5F5F7',
   }
   return (
     <div className="col" style={{ gap: 10, position: 'sticky', top: 80 }}>

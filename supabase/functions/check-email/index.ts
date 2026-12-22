@@ -2,7 +2,7 @@
 import { admin, json, err, CORS } from '../_shared/common.ts'
 
 /**
- * Public, used by the Sardesk sign-up page: { email } → { exists: boolean } and nothing else.
+ * Public, used by the WiSiAgent sign-up page: { email } → { exists: boolean } and nothing else.
  * "exists" = an account with that email and a confirmed address (database function wa_email_has_account, service role).
  * Abuse limits (wa_check_rate_limit, 1-hour windows): 30 checks per IP and 600 in total for the whole service.
  */

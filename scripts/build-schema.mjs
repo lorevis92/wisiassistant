@@ -1,4 +1,4 @@
-// Builds supabase/setup/01_schema.sql: the whole Sardesk schema for an EMPTY Supabase project, in one script.
+// Builds supabase/setup/01_schema.sql: the whole WiSiAgent schema for an EMPTY Supabase project, in one script.
 // It is the migrations 0001 → latest in order (the same SQL that runs in production), with three things removed:
 //   - 0002 and the cron part of 0003: they need secrets → supabase/setup/02_cron.sql (placeholders)
 //   - the "first admin by e-mail" blocks of 0001/0005 → supabase/setup/03_first_admin.sql
@@ -32,7 +32,7 @@ const parts = files.map((f) => `-- ${'='.repeat(117)}\n-- >>> ${f}\n-- ${'='.rep
 const last = files[files.length - 1]
 
 const header = `-- =====================================================================================================================
--- Sardesk — SCHEMA COMPLETO per un progetto Supabase VUOTO (generato da scripts/build-schema.mjs, non modificare a mano)
+-- WiSiAgent — SCHEMA COMPLETO per un progetto Supabase VUOTO (generato da scripts/build-schema.mjs, non modificare a mano)
 --
 -- Contiene, nell'ordine, le migrazioni ${files[0].slice(0, 4)} → ${last.slice(0, 4)} di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
 -- pg_net), tabelle wa_, funzioni, trigger, policy RLS, realtime, bucket di storage wa-documents (privato) e wa-avatars
@@ -41,7 +41,7 @@ const header = `-- =============================================================
 -- NON contiene: i job pg_cron con segreti (setup/02_cron.sql) e il primo amministratore (setup/03_first_admin.sql).
 --
 -- Uso: SQL Editor del nuovo progetto → incolla tutto → Run. Idempotente: si può rieseguire.
--- Nota: crea anche l'organizzazione "Sardesk" (vuota, senza membri): 03_first_admin.sql ti rende owner.
+-- Nota: crea anche l'organizzazione "Sardesk" (nome interno storico, rinominabile; vuota, senza membri): 03_first_admin.sql ti rende owner.
 -- =====================================================================================================================
 
 `
@@ -58,11 +58,11 @@ begin
                     'wa_leads','wa_reports','wa_rate_limits','wa_admins','wa_organizations','wa_org_members',
                     'wa_client_assignments','wa_invites','wa_settings']) t
   where to_regclass('public.' || t) is null;
-  if missing is not null then raise exception 'Sardesk: tabelle mancanti: %', missing; end if;
+  if missing is not null then raise exception 'WiSiAgent: tabelle mancanti: %', missing; end if;
   if (select count(*) from storage.buckets where id in ('wa-documents', 'wa-avatars')) < 2 then
-    raise exception 'Sardesk: bucket di storage mancanti';
+    raise exception 'WiSiAgent: bucket di storage mancanti';
   end if;
-  raise notice 'Sardesk: schema completo (fino a ${last}).';
+  raise notice 'WiSiAgent: schema completo (fino a ${last}).';
 end $$;
 
 notify pgrst, 'reload schema';

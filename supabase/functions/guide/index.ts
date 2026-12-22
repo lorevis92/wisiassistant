@@ -143,7 +143,7 @@ async function checkSite(client: any, raw?: unknown) {
   if (!own.some((h) => host === h || host.endsWith(`.${h}`))) return { ok: false, code: 'not_own', info: { domains: own } }
   let html = ''
   try {
-    const r = await fetch(url.toString(), { redirect: 'follow', signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; SardeskCheck/1.0)', Accept: 'text/html' } })
+    const r = await fetch(url.toString(), { redirect: 'follow', signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; WiSiAgentCheck/1.0)', Accept: 'text/html' } })
     if (!r.ok) return { ok: false, code: 'unreachable', detail: `HTTP ${r.status}`, info: { url: url.toString() } }
     html = (await r.text()).slice(0, 3_000_000)
   } catch (e) {

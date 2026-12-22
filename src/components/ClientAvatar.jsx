@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { DEFAULT_COLOR } from '../../widget/avatars.js'
+import { DEFAULT_COLOR, normalizeColor } from '../../widget/avatars.js'
 
 /** Only the widget fields the avatar needs (PostgREST JSON paths): add to a wa_clients select instead of the whole widget. */
 export const AVATAR_COLS = 'av_header:widget->header_avatar,av_launcher:widget->avatar,av_url:widget->>avatar_url,av_color:widget->>color'
@@ -13,7 +13,7 @@ export function clientImage(c) {
   const w = c?.widget || {}
   return imageOf(c?.av_header ?? w.header_avatar) || imageOf(c?.av_launcher ?? w.avatar) || okUrl(c?.av_url ?? w.avatar_url)
 }
-const clientColor = (c) => { const v = c?.av_color ?? c?.widget?.color; return /^#[0-9a-f]{6}$/i.test(v || '') ? v : DEFAULT_COLOR }
+const clientColor = (c) => { const v = normalizeColor(c?.av_color ?? c?.widget?.color); return /^#[0-9a-f]{6}$/i.test(v || '') ? v : DEFAULT_COLOR }
 
 /**
  * Small round picture of a client, decorative (the name is always written next to it): the initial on a soft tint of

@@ -8,7 +8,7 @@ import ErrorBoundary from '../../components/ErrorBoundary'
 import { fmtDateTime } from '../../lib/utils'
 
 /**
- * "Portale cliente" (Impostazioni dell'assistente): link, single access (username + password: hash for the login, and in clear for Sardesk since 0029, via the
+ * "Portale cliente" (Impostazioni dell'assistente): link, single access (username + password: hash for the login, and in clear for WiSiAgent since 0029, via the
  * portal function), branding, privacy of the conversations, preview "come lo vede il cliente", and the clients'
  * suggestions with their status. Settings are read and written only through the portal function (the table holds the
  * password and is closed to the browser); suggestions are read here directly (RLS: access to the client).
@@ -177,7 +177,7 @@ export default function PortalSettings({ client }) {
             <span className="label">Colore principale</span>
             <div className="row wrap" style={{ gap: 8 }}>
               <input type="color" value={color || '#07766F'} onChange={(e) => setS('color', e.target.value)} aria-label="Colore principale del portale" style={{ width: 44, height: 32, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'none' }} />
-              <span className="mono small">{color || 'colori Sardesk'}</span>
+              <span className="mono small">{color || 'colori WiSiAgent'}</span>
               {color && <button type="button" className="btn sm ghost" onClick={() => setS('color', '')}>Togli</button>}
             </div>
             <div className="hint">Nel tema chiaro e in quello scuro il colore viene schiarito o scurito quanto basta per restare leggibile.</div>
@@ -194,7 +194,7 @@ export default function PortalSettings({ client }) {
           </div>
           <label className="row" style={{ gap: 8 }}>
             <input type="checkbox" className="checkbox" checked={f.settings.hide_brand} onChange={(e) => setS('hide_brand', e.target.checked)} />
-            <span className="small"><b>Nascondi Sardesk</b>: nessun riferimento al marchio (testi, colori, titolo e icona della scheda del browser).</span>
+            <span className="small"><b>Nascondi WiSiAgent</b>: nessun riferimento al marchio (testi, colori, titolo e icona della scheda del browser).</span>
           </label>
         </div>
       </div>

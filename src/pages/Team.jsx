@@ -406,7 +406,7 @@ function InviteModal({ open, onClose, org, isOrgAdmin, clients, onCreated, setTo
           <div aria-live="polite">
             {who.kind === 'checking' && <div className="hint">Controllo…</div>}
             {who.kind === 'member' && <div className="hint" style={{ color: 'var(--danger)' }}>Fa già parte dell’organizzazione.</div>}
-            {who.kind === 'existing' && <div className="hint" style={{ color: 'var(--heading)' }}>Ha già un account: vedrà l’invito dentro Sardesk dopo l’accesso. Non partirà un’email di iscrizione.</div>}
+            {who.kind === 'existing' && <div className="hint" style={{ color: 'var(--heading)' }}>Ha già un account: vedrà l’invito dentro WiSiAgent dopo l’accesso. Non partirà un’email di iscrizione.</div>}
             {who.kind === 'new' && <div className="hint" style={{ color: 'var(--heading)' }}>Non ha ancora un account: partirà l’email di iscrizione e, confermato l’indirizzo, entrerà da sola.</div>}
             {(!who.kind || who.kind === 'unknown') && <div className="hint">La persona dovrà accedere (o registrarsi) con questo indirizzo.</div>}
           </div></div>

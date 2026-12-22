@@ -12,11 +12,11 @@ export function Avatar({ profile, size = 34 }) {
   )
 }
 
-/** Organization tile: initials on a gradient picked from the name (no logo field in the database). */
+/** Organization tile: initials on an ink tile tinted by the name (no logo field in the database). */
 export function OrgMark({ name, size = 44 }) {
   let h = 0
   for (const ch of String(name || '')) h = (h * 31 + ch.charCodeAt(0)) % 95
-  // teal to violet only (hue 175–270, the gradient ends 55° further): never the green, amber or coral of a status
+  // a hue from the name, kept almost grey (DESIGN.md: ink and greys, red only where it matters)
   return (
     <span className="org-mark" style={{ width: size, height: size, fontSize: Math.max(12, Math.round(size * 0.36)), '--h': 175 + h }} aria-hidden="true">
       {initials(name)}

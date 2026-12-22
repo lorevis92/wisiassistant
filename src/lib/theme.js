@@ -6,14 +6,15 @@ import { useEffect, useState } from 'react'
  * The resolved theme lives on <html data-theme="light|dark">, which the CSS tokens (src/styles/tokens.css) and the
  * chat UI in page mode read.
  */
+// storage key and event name kept from before the rename, so everyone's saved choice still applies
 export const THEME_KEY = 'sardesk-theme'
 export const THEMES = ['light', 'dark', 'auto']
 
 const mq = () => (typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null)
 
 export function getThemePref() {
-  // dark-first: dark is the default until the user picks something else
-  try { const v = localStorage.getItem(THEME_KEY); return THEMES.includes(v) ? v : 'dark' } catch { return 'dark' }
+  // light first: light is the default until the user picks something else
+  try { const v = localStorage.getItem(THEME_KEY); return THEMES.includes(v) ? v : 'light' } catch { return 'light' }
 }
 
 export function resolveTheme(pref) {
@@ -26,7 +27,7 @@ export function applyTheme(pref) {
   root.dataset.theme = theme
   root.dataset.themePref = pref
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#05070B' : '#F6F7FB')
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#000000' : '#F5F5F7')
   window.dispatchEvent(new CustomEvent('sardesk-theme', { detail: { pref, theme } }))
 }
 

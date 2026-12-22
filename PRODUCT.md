@@ -8,7 +8,7 @@ web
 
 ## Users
 
-- **Primary: the agency running Sardesk (the owner and a small team).** Sardesk is a B2B SaaS of AI customer-support assistants, used today as an agency tool: one organization manages many client assistants from the management dashboard. Daily jobs: set up a client (crawl the site, add documents and FAQs, pick the model, write instructions), test answers in the Prova tab, read conversations and frequent questions, fix knowledge gaps, generate, review and approve periodic reports, configure channels and the client portal. Team members join by invite, with owner / admin / collaborator roles and per-client access.
+- **Primary: the agency running WiSiAgent (the owner and a small team).** WiSiAgent is a B2B SaaS of AI customer-support assistants, used today as an agency tool: one organization manages many client assistants from the management dashboard. Daily jobs: set up a client (crawl the site, add documents and FAQs, pick the model, write instructions), test answers in the Prova tab, read conversations and frequent questions, fix knowledge gaps, generate, review and approve periodic reports, configure channels and the client portal. Team members join by invite, with owner / admin / collaborator roles and per-client access.
 - **The agency's clients.** Mainly public bodies (municipalities, public agencies, institutions, mostly in Italy), but also businesses, tourism and private organizations. They see a read-only, white-label client portal with their own logo and colours: published reports, frequent questions, conversations (complete, anonymised or hidden, as the agency decides), and a form to send suggestions. They also receive report PDFs.
 - **End visitors.** Citizens and customers who ask questions through the widget on the client's site, the standalone chat page `/c/<slug>`, Telegram, WhatsApp, Instagram/Messenger or email, by text or voice.
 - Open signup and multiple organizations exist in the code, but agencies or resellers running their own organizations are not the current audience.
@@ -34,13 +34,13 @@ An agency-run service rather than a self-serve chatbot builder: the agency curat
 - Multi-provider model per client (Anthropic, OpenAI, Google, Mistral, xAI, Groq); a small fixed model for frequent-question titles.
 - Voice input transcribed server-side and never stored; the assistant always replies in writing.
 - Privacy: anonymisation of user-written data in report examples; portal never reads the database directly; conversation privacy per portal.
-- Technical names keep the first version's `wa_` prefix and the `wisiassistant` repository name; the product name is **Sardesk** (`src/lib/brand.js`).
+- Technical names keep the first version's `wa_` prefix and the `wisiassistant` repository name; the product name is **WiSiAgent**, part of the **WiSiVERSE** ecosystem (`src/lib/brand.js`, `supabase/functions/_shared/brand.ts`). Some internal keys keep the former name `sardesk` (storage keys, an org slug, a calendar event property) so that existing sessions, data and events keep working.
 - Plans exist in definition only, with no limits enforced.
 - Undecided: whether and when the dashboard opens to outside agencies or resellers.
 
 ## Brand Commitments
 
-- Name: **Sardesk** (sardo + desk: "the assistant that helps you"). The client portal can hide Sardesk entirely ("Nascondi Sardesk").
+- Name: **WiSiAgent** (WiSi + AGENT), a product of the WiSiVERSE ecosystem, domain wisiagent.com, contact ciao@wisiagent.com. The client portal can hide WiSiAgent entirely ("Nascondi WiSiAgent").
 - Voice: professional but warm. Italian first: the interface and every client-facing text are written in Italian (`<html lang="it">`); other languages are secondary.
 - Visual constraint stated by the owner: no generic template look.
 - White label: the portal, widget and reports take the client's logo and colours; the manager's brand (name, logo, site, email) can appear in reports.

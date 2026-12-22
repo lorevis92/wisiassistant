@@ -175,7 +175,7 @@ function DeleteAccount() {
           <div>
             <b>Elimina definitivamente il tuo account</b>
             <div className="small secondary">
-              Esci da {others === 1 ? 'l’organizzazione di cui fai parte' : others > 1 ? `tutte le ${others} organizzazioni di cui fai parte` : 'Sardesk'} e
+              Esci da {others === 1 ? 'l’organizzazione di cui fai parte' : others > 1 ? `tutte le ${others} organizzazioni di cui fai parte` : 'WiSiAgent'} e
               perdi l’accesso. Clienti e conversazioni delle organizzazioni restano a loro. Non si può annullare.
             </div>
           </div>
@@ -275,7 +275,7 @@ function Plan() {
               <tr key={p.id}>
                 <td className="cell-main"><span style={{ fontWeight: 600, color: 'var(--heading)' }}>{p.name}</span>
                   {p.id === 'free' ? <div className="small secondary">Conversazioni in tutto sull’account · senza prenotazioni</div>
-                    : <div className="small secondary">Prenotazioni{SOON.bookings ? ` ${SOON_LABEL.toLowerCase()}` : ''}{p.reportAuto ? ' · report inviato da solo al cliente' : ''}{p.reportFromYou ? ` · email dei report dal tuo indirizzo${SOON.reportFromYou ? ` (${SOON_LABEL.toLowerCase()})` : ''}` : ''}</div>}
+                    : <div className="small secondary">Prenotazioni su Google Calendar{SOON.bookings ? ` ${SOON_LABEL.toLowerCase()}` : ''}{p.reportAuto ? ' · report inviato da solo al cliente' : ''}{p.reportFromYou ? ` · email dei report dal tuo indirizzo${SOON.reportFromYou ? ` (${SOON_LABEL.toLowerCase()})` : ''}` : ''}</div>}
                 </td>
                 <td className="mono nowrap" data-label="Prezzo">€{p.price} al mese</td>
                 <td className="mono" data-label="Assistenti">{fmtNum(p.assistants)}</td>

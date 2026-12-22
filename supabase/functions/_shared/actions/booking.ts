@@ -564,7 +564,7 @@ async function slotTaken(ctx: ActionCtx, row: ActionRow, cfg: Cfg, svc: Svc, ymd
 function eventFor(ctx: ActionCtx, b: any) {
   return {
     summary: `${b.service_name} · ${b.customer_name || 'Cliente'}`,
-    description: [`Prenotato tramite l'assistente di ${ctx.client.name} (Sardesk).`, b.customer_name ? `Cliente: ${b.customer_name}` : '', b.customer_contact ? `Recapito: ${b.customer_contact}` : '', b.notes ? `Note: ${b.notes}` : '', `Codice prenotazione: ${b.code}`].filter(Boolean).join('\n'),
+    description: [`Prenotato tramite l'assistente di ${ctx.client.name} (WiSiAgent).`, b.customer_name ? `Cliente: ${b.customer_name}` : '', b.customer_contact ? `Recapito: ${b.customer_contact}` : '', b.notes ? `Note: ${b.notes}` : '', `Codice prenotazione: ${b.code}`].filter(Boolean).join('\n'),
     start: Date.parse(b.start_at), end: Date.parse(b.end_at), timezone: b.timezone, bookingId: b.id,
   }
 }

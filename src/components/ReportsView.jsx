@@ -282,7 +282,7 @@ export default function ReportsView({ client }) {
             <p style={{ margin: 0 }}>Il cliente potrà vedere e scaricare il PDF del report <b>{toPublish.report.content?.period?.label || periodLabel(toPublish.report.kind, toPublish.report.period_start, toPublish.report.period_end)}</b> nel portale cliente, con i testi salvati (non viene inviata nessuna email).</p>
             {toPublish.report.status === 'draft' && <div className="callout warn small" role="note" style={{ marginTop: 10 }}>È ancora una <b>bozza</b>: il cliente la vedrà così com’è salvata ora. Le modifiche che salverai dopo compariranno anche nel portale.</div>}
           </>
-        ) : <p style={{ margin: 0 }}>Il report non sarà più visibile né scaricabile nel portale cliente. Il report resta qui in Sardesk.</p>)}
+        ) : <p style={{ margin: 0 }}>Il report non sarà più visibile né scaricabile nel portale cliente. Il report resta qui in WiSiAgent.</p>)}
       </ConfirmModal>
 
       <Modal open={genOpen} title="Genera report" onClose={() => setGenOpen(false)} width={640}>

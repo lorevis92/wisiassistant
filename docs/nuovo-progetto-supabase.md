@@ -1,6 +1,6 @@
-# Sardesk su un progetto Supabase dedicato
+# WiSiAgent su un progetto Supabase dedicato
 
-Checklist per spostare Sardesk dal progetto condiviso a un **progetto Supabase nuovo e vuoto**. I dati attuali
+Checklist per spostare WiSiAgent dal progetto condiviso a un **progetto Supabase nuovo e vuoto**. I dati attuali
 sono di prova e non vengono migrati: si ricrea tutto da zero. Segui i passi **in ordine**.
 
 I file usati:
@@ -38,7 +38,7 @@ I file usati:
    - Lo script abilita da solo le estensioni `vector` (pgvector), `pgcrypto`, `pg_cron` e `pg_net`.
      Se dà un errore di permesso su un'estensione, abilitala a mano da **Database → Extensions**: cerca `vector`,
      `pg_cron`, `pg_net`, poi rilancia lo script.
-   - In fondo deve comparire il messaggio `Sardesk: schema completo (fino a 00xx_….sql)`.
+   - In fondo deve comparire il messaggio `WiSiAgent: schema completo (fino a 00xx_….sql)`.
    - Lo script si può rieseguire senza problemi.
 3. Controlla quanto segue.
    - **Storage**: ci sono i bucket `wa-documents` (privato) e `wa-avatars` (pubblico). Lo script li crea da solo,
@@ -61,15 +61,15 @@ I file usati:
 ## 3. Autenticazione: URL, email, iscrizioni
 
 1. **Authentication → URL Configuration**:
-   - **Site URL** = l'indirizzo pubblico dell'app, es. `https://sardesk.ai` (oppure l'URL di produzione Vercel).
+   - **Site URL** = l'indirizzo pubblico dell'app, es. `https://wisiagent.com` (oppure l'URL di produzione Vercel).
    - **Redirect URLs**: aggiungi
-     - `https://sardesk.ai/**` (lo stesso dominio del Site URL, con `/**`). Copre `/`, `/welcome`, `/reset` e `/invite/…`.
+     - `https://wisiagent.com/**` (lo stesso dominio del Site URL, con `/**`). Copre `/`, `/welcome`, `/reset` e `/invite/…`.
      - se usi l'indirizzo Vercel: `https://<progetto>.vercel.app/**`
      - per lo sviluppo in locale: `http://localhost:5173/**`
 2. **Authentication → Sign In / Providers → Email**:
    - Email attivo.
    - **Confirm email** attivo.
-   - **Allow new users to sign up** attivo. Serve agli inviti; chi può creare organizzazioni lo decide Sardesk con
+   - **Allow new users to sign up** attivo. Serve agli inviti; chi può creare organizzazioni lo decide WiSiAgent con
      `public_signup`.
 3. **Authentication → Emails → SMTP Settings**: consigliato un SMTP tuo, es. Resend: host `smtp.resend.com`,
    porta 465, utente `resend`, password = una chiave API di Resend, mittente sul tuo dominio verificato. L'SMTP
@@ -83,7 +83,7 @@ I file usati:
    **Auto Confirm User**.
 2. SQL Editor: apri `supabase/setup/03_first_admin.sql`.
    - Scrivi la tua email al posto di `TUA_EMAIL` (riga `← la tua email`).
-   - Se vuoi, cambia il nome dell'organizzazione (default "Sardesk").
+   - Se vuoi, cambia il nome dell'organizzazione (default "Sardesk", il nome storico: rinominala per esempio in "WiSiAgent").
    - **Run**. Deve comparire `Fatto: … è amministratore della piattaforma e owner di "…"`.
 3. Da qui in poi tutto si fa dall'app:
    - le altre organizzazioni si creano dalla home con *+ Nuova organizzazione*;
@@ -111,8 +111,8 @@ Imposta i segreti con `supabase secrets set NOME=valore …`, oppure da Dashboar
 | `XAI_API_KEY` | se usi Grok | Modelli xAI |
 | `GROQ_API_KEY` | se usi Groq | Modelli Groq |
 | `RESEND_API_KEY` | consigliato | Email di inviti, report ed escalation |
-| `REPORT_FROM_EMAIL` | consigliato | Mittente, es. `Sardesk <assistant@sardesk.ai>` |
-| `PUBLIC_APP_URL` | consigliato | Indirizzo dell'app nei link delle email, es. `https://sardesk.ai` |
+| `REPORT_FROM_EMAIL` | consigliato | Mittente, es. `WiSiAgent <ciao@wisiagent.com>` |
+| `PUBLIC_APP_URL` | consigliato | Indirizzo dell'app nei link delle email, es. `https://wisiagent.com` |
 | `TELEGRAM_WEBHOOK_SECRET` | se usi Telegram | Verifica delle chiamate di Telegram |
 | `META_VERIFY_TOKEN` | se usi WhatsApp/Messenger | Verifica del webhook Meta |
 

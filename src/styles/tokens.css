@@ -1,105 +1,109 @@
 /*
- * Sardesk design tokens: "Cala Elettrica". Everything visual derives from here: colours, gradients, glows, type,
- * radii, shadows, spacing, motion.
+ * WiSiAgent design tokens. Everything visual derives from here: colours, type, radii, shadows, spacing, motion.
+ * Direction: Apple-like, light first (see DESIGN.md). White and near-white greys, a lot of space, large compact titles,
+ * soft corners. One accent: WiSi red #E8352A, only where it matters (the primary action, the live or current thing).
  *
- * Dark is the primary theme (default). html[data-theme="light"|"dark"] is set by src/lib/theme.js (and by the inline
- * script in index.html before first paint) from the user's choice: light / dark / auto.
+ * Light is the default theme. html[data-theme="light"|"dark"] is set by src/lib/theme.js (and by the inline script in
+ * index.html before first paint) from the user's choice: light / dark / auto.
  *
- * Core palette
- *   Ink black      #05070B   page (dark)          Paper   #F6F7FB   page (light)
- *   Electric teal  #22E6D6   accent 1             Violet  #8B6CFF   accent 2
- *   Coral          #FF6B7A   rare third accent: alerts and errors only
- * Gradient: teal → violet, on primary buttons, charts, highlights, active borders and glows.
- * Text on the gradient is near-black (#04070C): ≥ 7:1 on both ends.
+ * Some names come from the earlier system and are kept so every component keeps working:
+ *   --grad      the fill of primary actions and live states. Now a flat red (a "gradient" of one colour).
+ *   --grad-soft the faint tint behind something current (selected row, active nav).
+ *   --teal / --violet / --coral: neutral or red aliases, never the old cyan and violet.
  */
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
-  /* accents (shared) */
-  --teal: #22E6D6;
-  --violet: #8B6CFF;
-  --coral: #FF6B7A;
-  --grad: linear-gradient(115deg, #22E6D6 0%, #5FA8F2 45%, #8B6CFF 100%);
-  --grad-soft: linear-gradient(115deg, rgba(34, 230, 214, 0.16), rgba(139, 108, 255, 0.16));
-  --grad-text: linear-gradient(100deg, #5CF2E5 0%, #A48BFF 100%);
-  --onGrad: #04070C;
+  /* brand */
+  --red: #E8352A;                 /* WiSi red: fills (buttons, badges, the dot that says "now") */
+  --redHover: #D42D22;
+  --redInk: #C4261C;              /* red for text on white: 5.4:1 */
+  --ink: #1D1D1F;
+
+  /* legacy accent names, mapped onto the new palette */
+  --teal: #E8352A;
+  --violet: #6E6E73;
+  --coral: #E8352A;
+  --grad: linear-gradient(#E8352A, #E8352A);
+  --grad-soft: linear-gradient(rgba(232, 53, 42, 0.07), rgba(232, 53, 42, 0.07));
+  --grad-text: linear-gradient(#C4261C, #C4261C);
+  --onGrad: #FFFFFF;
+  --liveEdge: rgba(232, 53, 42, 0.38);   /* border of a card that has something live in it */
 
   /* surfaces */
-  --bg: #05070B;
-  --bgMesh:
-    radial-gradient(900px 520px at 8% -10%, rgba(34, 230, 214, 0.10), transparent 60%),
-    radial-gradient(800px 600px at 100% 0%, rgba(139, 108, 255, 0.13), transparent 60%),
-    radial-gradient(700px 500px at 50% 120%, rgba(139, 108, 255, 0.06), transparent 60%);
-  --surface: #0B0F17;
-  --surfaceAlt: #080B12;
-  --surfaceRaised: #10151F;
-  --glass: rgba(11, 15, 23, 0.72);
-  --border: rgba(160, 190, 255, 0.09);
-  --borderStrong: rgba(160, 190, 255, 0.18);
-  --edge: inset 0 1px 0 rgba(255, 255, 255, 0.045);   /* top highlight on surfaces */
+  --bg: #F5F5F7;
+  --bgMesh: none;
+  --surface: #FFFFFF;
+  --surfaceAlt: #F5F5F7;
+  --surfaceRaised: #FFFFFF;
+  --glass: rgba(255, 255, 255, 0.86);
+  --border: #E8E8ED;
+  --borderStrong: #D2D2D7;
+  --edge: 0 0 0 0 transparent;
 
   /* text */
-  --heading: #FFFFFF;
-  --text: #E6EAF2;
-  --textSecondary: #A3AEC2;
-  --textMuted: #7D889D;           /* ≥ 4.5:1 on --surface */
+  --heading: #1D1D1F;
+  --text: #1D1D1F;
+  --textSecondary: #424245;
+  --textMuted: #6E6E73;           /* 4.8:1 on #F5F5F7, 5.1:1 on white */
 
   /* brand roles */
-  --primary: #3EEBDD;             /* links, focus, solid accents */
-  --primaryHover: #7AF3EA;
-  --onPrimary: #04070C;
-  --primaryLight: rgba(34, 230, 214, 0.09);
-  --primaryBorder: rgba(34, 230, 214, 0.38);
-  --accent: #FF6B7A;              /* coral, rare */
-  --accentSoft: rgba(255, 107, 122, 0.12);
+  --primary: #C4261C;             /* links, focus, solid accents in text */
+  --primaryHover: #A51F17;
+  --onPrimary: #FFFFFF;
+  --primaryLight: rgba(232, 53, 42, 0.07);
+  --primaryBorder: rgba(232, 53, 42, 0.32);
+  --accent: #B25000;              /* a person writing instead of the assistant; rare */
+  --accentSoft: rgba(178, 80, 0, 0.08);
 
   /* status */
-  --green: #4BE3A4;
-  --greenSoft: rgba(75, 227, 164, 0.12);
-  --yellow: #FFC864;
-  --yellowSoft: rgba(255, 200, 100, 0.12);
-  --danger: #FF6B7A;
-  --dangerSoft: rgba(255, 107, 122, 0.11);
-  --dangerBorder: rgba(255, 107, 122, 0.40);
+  --green: #007A55;
+  --greenSoft: rgba(0, 122, 85, 0.09);
+  --yellow: #8F5400;
+  --yellowSoft: rgba(184, 112, 0, 0.11);
+  --danger: #C4161C;
+  --dangerSoft: rgba(196, 22, 28, 0.07);
+  --dangerBorder: rgba(196, 22, 28, 0.32);
 
   /* data */
-  --chartFrom: #22E6D6;
-  --chartTo: #8B6CFF;
-  --chart: #5FA8F2;
-  --chartGrid: rgba(160, 190, 255, 0.08);
+  --chartFrom: #1D1D1F;
+  --chartTo: #48484A;
+  --chart: #1D1D1F;
+  --chartGrid: rgba(0, 0, 0, 0.06);
 
-  /* glow */
-  --glow: 0 0 0 1px rgba(34, 230, 214, 0.35), 0 8px 28px -8px rgba(34, 230, 214, 0.55), 0 10px 40px -12px rgba(139, 108, 255, 0.55);
-  --glow-soft: 0 0 24px -6px rgba(139, 108, 255, 0.45);
-  --focus: 0 0 0 2px var(--bg), 0 0 0 4px rgba(62, 235, 221, 0.75);
+  /* glow: gone. Kept as quiet shadows so the components that used them still look lifted. */
+  --glow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 16px -6px rgba(0, 0, 0, 0.12);
+  --glow-soft: 0 0 0 0 transparent;
+  --focus: 0 0 0 2px var(--bg), 0 0 0 4px rgba(232, 53, 42, 0.55);
 
-  /* type */
-  --font-display: 'Unbounded', 'Geist', system-ui, sans-serif;
-  --font-ui: 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  /* type: Inter for everything; titles large, bold and tight */
+  --font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+  --font-logo: 'Syne', 'Inter', sans-serif;   /* only the word AGENT under the WiSi oval */
   --fs-xs: 12px;
   --fs-sm: 13px;
-  --fs-md: 14.5px;
-  --fs-lg: 16px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
   --fs-h3: 17px;
-  --fs-h2: 22px;
-  --fs-h1: 34px;
+  --fs-h2: 24px;
+  --fs-h1: 36px;
   --fs-stat: 40px;
-  --fs-hero: 58px;
+  --fs-hero: 64px;
   --w-body: 400;
 
-  /* shape */
-  --r-card: 18px;
-  --r-section: 14px;
+  /* shape: soft corners */
+  --r-card: 20px;
+  --r-section: 16px;
   --r-btn: 12px;
   --r-input: 12px;
-  --r-badge: 8px;
-  --r-pill: 999px;
+  --r-badge: 980px;
+  --r-pill: 980px;
 
-  /* elevation */
-  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 1px 2px rgba(0, 0, 0, 0.5);
-  --shadow-2: 0 18px 40px -18px rgba(0, 0, 0, 0.8), 0 2px 8px -2px rgba(0, 0, 0, 0.6);
-  --shadow-3: 0 40px 90px -30px rgba(0, 0, 0, 0.9), 0 12px 30px -12px rgba(0, 0, 0, 0.7);
+  /* elevation: barely there */
+  --shadow-1: 0 0 0 0 transparent;
+  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.04), 0 20px 50px -20px rgba(0, 0, 0, 0.12);
+  --shadow-3: 0 30px 60px -20px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.05);
 
   /* spacing */
   --s-1: 4px;
@@ -111,64 +115,66 @@
   --s-7: 48px;
 
   /* motion */
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
   --t-fast: 0.15s;
   --t-med: 0.28s;
 
-  --backdrop: rgba(2, 3, 6, 0.7);
+  --backdrop: rgba(0, 0, 0, 0.32);
   --sidebar-w: 248px;
 }
 
-:root[data-theme="light"] {
-  color-scheme: light;
+:root[data-theme="dark"] {
+  color-scheme: dark;
 
-  --grad-text: linear-gradient(100deg, #0A9E95 0%, #6A45F0 100%);
-  --grad-soft: linear-gradient(115deg, rgba(34, 230, 214, 0.14), rgba(139, 108, 255, 0.14));
+  --red: #E8352A;
+  --redHover: #F04A3F;
+  --redInk: #FF6A5F;
+  --ink: #F5F5F7;
+  --teal: #FF5147;
+  --violet: #A1A1A6;
+  --coral: #FF5147;
+  --grad-soft: linear-gradient(rgba(255, 81, 71, 0.12), rgba(255, 81, 71, 0.12));
+  --grad-text: linear-gradient(#FF6A5F, #FF6A5F);
+  --liveEdge: rgba(255, 81, 71, 0.45);
 
-  --bg: #F6F7FB;
-  --bgMesh:
-    radial-gradient(900px 520px at 8% -10%, rgba(34, 230, 214, 0.16), transparent 60%),
-    radial-gradient(800px 600px at 100% 0%, rgba(139, 108, 255, 0.14), transparent 60%);
-  --surface: #FFFFFF;
-  --surfaceAlt: #F2F3F8;
-  --surfaceRaised: #FFFFFF;
-  --glass: rgba(255, 255, 255, 0.74);
-  --border: rgba(20, 24, 60, 0.09);
-  --borderStrong: rgba(20, 24, 60, 0.18);
-  --edge: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --bg: #000000;
+  --surface: #161618;
+  --surfaceAlt: #1F1F22;
+  --surfaceRaised: #1C1C1E;
+  --glass: rgba(22, 22, 24, 0.82);
+  --border: rgba(255, 255, 255, 0.09);
+  --borderStrong: rgba(255, 255, 255, 0.18);
 
-  --heading: #05070B;
-  --text: #141824;
-  --textSecondary: #4A5266;
-  --textMuted: #646C80;
+  --heading: #F5F5F7;
+  --text: #E8E8ED;
+  --textSecondary: #C7C7CC;
+  --textMuted: #98989D;
 
-  --primary: #07766F;             /* teal dark enough for text: 5.5:1 on white, 5:1 on --surfaceAlt */
-  --primaryHover: #05645E;
-  --primaryLight: rgba(7, 118, 111, 0.08);
-  --primaryBorder: rgba(7, 118, 111, 0.35);
-  --accent: #E0384A;
-  --accentSoft: rgba(224, 56, 74, 0.09);
+  --primary: #FF6A5F;
+  --primaryHover: #FF8A80;
+  --primaryLight: rgba(255, 81, 71, 0.12);
+  --primaryBorder: rgba(255, 81, 71, 0.42);
+  --accent: #FF9F0A;
+  --accentSoft: rgba(255, 159, 10, 0.12);
 
-  --green: #067046;               /* 5.3:1 on its own soft fill (badges), margin for tinted backdrops */
-  --greenSoft: rgba(6, 112, 70, 0.10);
-  --yellow: #9A6200;
-  --yellowSoft: rgba(154, 98, 0, 0.10);
-  --danger: #D6283C;
-  --dangerSoft: rgba(214, 40, 60, 0.08);
-  --dangerBorder: rgba(214, 40, 60, 0.32);
+  --green: #30D158;
+  --greenSoft: rgba(48, 209, 88, 0.13);
+  --yellow: #FFD60A;
+  --yellowSoft: rgba(255, 214, 10, 0.12);
+  --danger: #FF6961;
+  --dangerSoft: rgba(255, 105, 97, 0.12);
+  --dangerBorder: rgba(255, 105, 97, 0.42);
 
-  --chartFrom: #14C9BB;
-  --chartTo: #7B56FF;
-  --chart: #4A8FE0;
-  --chartGrid: rgba(20, 24, 60, 0.07);
+  --chartFrom: #F5F5F7;
+  --chartTo: #C7C7CC;
+  --chart: #F5F5F7;
+  --chartGrid: rgba(255, 255, 255, 0.08);
 
-  --glow: 0 0 0 1px rgba(20, 201, 187, 0.35), 0 8px 24px -10px rgba(20, 201, 187, 0.55), 0 10px 30px -14px rgba(123, 86, 255, 0.5);
-  --glow-soft: 0 0 22px -8px rgba(123, 86, 255, 0.35);
-  --focus: 0 0 0 2px var(--bg), 0 0 0 4px rgba(7, 118, 111, 0.6);
+  --glow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 20px -8px rgba(0, 0, 0, 0.7);
+  --focus: 0 0 0 2px var(--bg), 0 0 0 4px rgba(255, 81, 71, 0.7);
 
-  --shadow-1: 0 1px 2px rgba(15, 20, 50, 0.05), 0 0 0 0 transparent;
-  --shadow-2: 0 18px 40px -20px rgba(15, 20, 50, 0.25), 0 2px 6px -2px rgba(15, 20, 50, 0.08);
-  --shadow-3: 0 40px 80px -30px rgba(15, 20, 50, 0.35), 0 10px 24px -12px rgba(15, 20, 50, 0.15);
+  --shadow-2: 0 20px 50px -20px rgba(0, 0, 0, 0.8);
+  --shadow-3: 0 30px 70px -20px rgba(0, 0, 0, 0.9);
 
-  --backdrop: rgba(10, 12, 25, 0.38);
+  --backdrop: rgba(0, 0, 0, 0.6);
 }

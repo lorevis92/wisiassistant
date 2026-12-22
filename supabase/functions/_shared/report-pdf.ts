@@ -4,10 +4,10 @@
  * A real PDF built on the server with pdf-lib: selectable text, Geist embedded (subset) so Italian accents, €, quotes
  * and dashes render the same everywhere; no browser printing involved.
  *
- * Layout: header with the client's logo (or the Sardesk mark), client name, period and generation date; "In numeri"
+ * Layout: header with the client's logo (or the WiSiAgent mark), client name, period and generation date; "In numeri"
  * (key figures as tiles + conversations per channel as a bar chart, from the report's stats); the report text
  * (markdown: headings, paragraphs, lists, tables, quotes, links); footer with the page number on every page.
- * Brand: wa_clients.report_brand { logo_url, color } (migration 0020) replaces the Sardesk accent and mark.
+ * Brand: wa_clients.report_brand { logo_url, color } (migration 0020) replaces the WiSiAgent accent and mark.
  * Nothing about the report's data changes here: it only presents report.body_md and report.stats.
  */
 import { PDFDocument, PDFName, PDFString, rgb, type PDFFont, type PDFImage, type PDFPage } from 'npm:pdf-lib@1.17.1'
@@ -17,8 +17,9 @@ import SEMIBOLD from './fonts/geist-semibold.ts'
 import ITALIC from './fonts/geist-italic.ts'
 
 // ------------------------------------------------------------------ brand & page
-export const SARDESK_ACCENT = '#07766F' // Sardesk teal, dark enough for print and for text on white
-const INK = '#0B1020', TEXT = '#3A4254', MUTED = '#6B7385', LINE = '#E1E5EE', SOFT = '#F4F6FA'
+// default accent when the client chose no colour: WiSi red, dark enough for print and for text on white (5.4:1)
+export const PLATFORM_ACCENT = '#C4261C'
+const INK = '#1D1D1F', TEXT = '#424245', MUTED = '#6E6E73', LINE = '#E8E8ED', SOFT = '#F5F5F7'
 const W = 595.28, H = 841.89
 const MX = 56, TOP = 54, BOTTOM = 70
 
@@ -28,11 +29,11 @@ export type ReportBrand = { color?: string | null; logo?: Uint8Array | null }
 
 export const hex = (h: string) => {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(h || '').trim())
-  const n = parseInt(m ? m[1] : SARDESK_ACCENT.slice(1), 16)
+  const n = parseInt(m ? m[1] : PLATFORM_ACCENT.slice(1), 16)
   return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255)
 }
-/** A valid #rrggbb or the Sardesk accent. */
-export const brandColor = (c?: string | null) => (/^#[0-9a-f]{6}$/i.test(String(c || '').trim()) ? String(c).trim() : SARDESK_ACCENT)
+/** A valid #rrggbb or the WiSiAgent accent. */
+export const brandColor = (c?: string | null) => (/^#[0-9a-f]{6}$/i.test(String(c || '').trim()) ? String(c).trim() : PLATFORM_ACCENT)
 /** Relative luminance: a light brand colour is used for bars and rules only, never for text. */
 export function luminance(h: string) {
   const n = parseInt(h.slice(1), 16)
@@ -166,8 +167,8 @@ export async function renderReportPdf(report: any, client: any, brand: ReportBra
   doc.setTitle(report.subject || `Report dell’assistente · ${name}`)
   doc.setAuthor(name)
   doc.setSubject(period ? `Report dell’assistente, ${period}` : 'Report dell’assistente')
-  doc.setCreator('Sardesk')
-  doc.setProducer('Sardesk')
+  doc.setCreator('WiSiAgent')
+  doc.setProducer('WiSiAgent')
   doc.setLanguage('it-IT')
   doc.setCreationDate(new Date(report.created_at || Date.now()))
 
@@ -266,10 +267,10 @@ export async function renderReportPdf(report: any, client: any, brand: ReportBra
     const s = Math.min(150 / logo.width, 44 / logo.height, 1)
     page.drawImage(logo, { x: MX, y: headTop - logo.height * s, width: logo.width * s, height: logo.height * s })
   } else {
-    // Sardesk mark: triangle + wordmark
+    // WiSiAgent wordmark: WiSi in ink, AGENT in red small caps
     const tx = MX, ty = headTop - 15
-    page.drawSvgPath('M 0 0 L 7 -12 L 14 0 Z', { x: tx, y: ty + 12, color: accent })
-    text('Sardesk', tx + 20, ty + 1, 14, F.bold, hex(INK))
+    text('WiSi', tx, ty + 1, 15, F.bold, hex(INK))
+    text('AGENT', tx + width('WiSi', 15, F.bold) + 4, ty + 1.5, 8, F.bold, hex('#E8352A'))
   }
   const kicker = 'REPORT DELL’ASSISTENTE'
   text(kicker, W - MX - width(kicker, 8, F.bold), headTop - 10, 8, F.bold, hex(MUTED))

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { BRAND } from '../lib/brand'
+import { BRAND, ECOSYSTEM, ECOSYSTEM_URL } from '../lib/brand'
 import { Logo } from './Brand'
 import { AccountMenu, OrgMark } from './Account'
 import ErrorBoundary from './ErrorBoundary'
@@ -40,7 +40,7 @@ export function Sidebar() {
   )
   return (
     <aside className="sidebar">
-      <Link to="/" className="brand-link" aria-label={`${BRAND}, le tue organizzazioni`}><Logo /></Link>
+      <Link to="/" className="brand-link" aria-label={`${BRAND}, le tue organizzazioni`}><Logo size={26} /></Link>
       {session && (
         <nav className="sidenav" aria-label="Sezioni">
           {link(HOME)}
@@ -67,7 +67,7 @@ function Topbar() {
   return (
     <>
       <header className="topbar">
-        <Link to="/" aria-label={`${BRAND}, le tue organizzazioni`} style={{ display: 'inline-flex' }}><Logo size={26} /></Link>
+        <Link to="/" aria-label={`${BRAND}, le tue organizzazioni`} style={{ display: 'inline-flex' }}><Logo size={22} /></Link>
         {inOrg && <span className="topbar-org" title={org.name}>{org.name}</span>}
         <div className="right">{session && <AccountMenu compact inOrg={inOrg} />}</div>
       </header>
@@ -83,7 +83,10 @@ function Topbar() {
 export function Footer() {
   return (
     <footer className="footer">
-      <div className="footer-inner">© {new Date().getFullYear()} {BRAND}</div>
+      <div className="footer-inner">
+        <span>© {new Date().getFullYear()} {BRAND}</span>
+        <a href={ECOSYSTEM_URL} target="_blank" rel="noopener">Parte dell’ecosistema {ECOSYSTEM}</a>
+      </div>
     </footer>
   )
 }

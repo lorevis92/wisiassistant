@@ -1,5 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4'
+import { fromEmail } from './brand.ts'
 
 export const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 export const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -586,7 +587,7 @@ const toBase64 = (b: Uint8Array) => { let s = ''; for (let i = 0; i < b.length; 
 
 export async function sendEmail(to: string[], subject: string, html: string, text?: string, attachments: EmailAttachment[] = []) {
   const key = Deno.env.get('RESEND_API_KEY')
-  const from = Deno.env.get('REPORT_FROM_EMAIL') || 'Sardesk <onboarding@resend.dev>'
+  const from = fromEmail()
   if (!key) throw new EmailNotConfigured(emailStatus().reason || 'RESEND_API_KEY mancante')
   const r = await fetch('https://api.resend.com/emails', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },

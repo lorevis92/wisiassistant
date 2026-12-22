@@ -1,3 +1,4 @@
+import { BRAND } from './brand'
 import { fmtDateTime } from './utils'
 
 const CH = { web: 'Widget sito', standalone: 'Pagina standalone', telegram: 'Telegram', whatsapp: 'WhatsApp', instagram: 'Instagram', messenger: 'Messenger', email: 'Email' }
@@ -26,7 +27,7 @@ export async function exportConversationsPdf({ clientName, from, to, conversatio
   doc.setFont('helvetica', 'bold'); doc.setFontSize(16)
   doc.text(safe(`${clientName} - Conversazioni`), M, y); y += 20
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(102)
-  doc.text(safe(`Periodo: ${from} -> ${to} · ${conversations.length} conversazioni · generato con Sardesk il ${fmtDateTime(new Date())}`), M, y); y += 24
+  doc.text(safe(`Periodo: ${from} -> ${to} · ${conversations.length} conversazioni · generato con ${BRAND} il ${fmtDateTime(new Date())}`), M, y); y += 24
   doc.setTextColor(17)
 
   for (const c of conversations) {
@@ -48,8 +49,8 @@ export async function exportConversationsPdf({ clientName, from, to, conversatio
       const bh = lines.length * 12 + 22
       ensure(bh + 6)
       const x = isUser ? W - M - bw : M
-      // Sardesk palette: violet (user), coral outline (operator), paper grey (assistant)
-      if (isUser) { doc.setFillColor(107, 69, 240); doc.setTextColor(255) } else if (m.role === 'human') { doc.setFillColor(255, 255, 255); doc.setDrawColor(224, 56, 74); doc.setTextColor(20, 24, 36) } else { doc.setFillColor(242, 243, 248); doc.setDrawColor(222, 224, 234); doc.setTextColor(20, 24, 36) }
+      // WiSiAgent palette: ink (visitor), red outline (operator), light grey (assistant)
+      if (isUser) { doc.setFillColor(29, 29, 31); doc.setTextColor(255) } else if (m.role === 'human') { doc.setFillColor(255, 255, 255); doc.setDrawColor(232, 53, 42); doc.setTextColor(29, 29, 31) } else { doc.setFillColor(245, 245, 247); doc.setDrawColor(232, 232, 237); doc.setTextColor(29, 29, 31) }
       doc.roundedRect(x, y, bw, bh, 5, 5, isUser ? 'F' : 'FD')
       doc.text(lines, x + 8, y + 14)
       doc.setFontSize(7); doc.setTextColor(isUser ? 255 : 170)

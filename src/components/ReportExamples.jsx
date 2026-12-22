@@ -24,7 +24,7 @@ function Bubbles({ messages, max = 40 }) {
     <div className="col" style={{ gap: 6 }}>
       {(messages || []).slice(0, max).map((m, i) => (
         <div key={i} style={{ alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '82%', padding: '7px 10px', borderRadius: 10, fontSize: 13, lineHeight: 1.45, whiteSpace: 'pre-wrap',
-          background: m.role === 'user' ? 'color-mix(in srgb, var(--teal, #22E6D6) 14%, var(--surface))' : 'var(--surfaceAlt)', border: '1px solid var(--border)' }}>
+          background: m.role === 'user' ? 'color-mix(in srgb, var(--ink) 7%, var(--surface))' : 'var(--surfaceAlt)', border: '1px solid var(--border)' }}>
           {m.role === 'human' && <div className="small secondary" style={{ fontWeight: 600 }}>Operatore</div>}
           <Marked text={m.text ?? m.content} />
           {m.feedback === 1 && <div className="small secondary">Feedback positivo</div>}

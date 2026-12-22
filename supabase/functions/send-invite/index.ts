@@ -1,6 +1,7 @@
 // deno-lint-ignore-file no-explicit-any
 import { admin, json, err, CORS, getUser, userClient, sendEmail } from '../_shared/common.ts'
 import { emailHtml, emailText, escHtml, p, type EmailParts } from '../_shared/email.ts'
+import { appUrl } from '../_shared/brand.ts'
 
 /**
  * Delivers an invitation (migration 0007). The Team page calls it right after creating / renewing an invite.
@@ -32,47 +33,47 @@ const hasResend = () => !!Deno.env.get('RESEND_API_KEY')
 /** Team invitation email (same layout as the Supabase Auth templates in docs/email-templates). */
 function inviteEmail(org: string, role: string, link: string, expires: string, existing: boolean): EmailParts {
   return {
-    preheader: `Entra nel team di ${org} su Sardesk.`,
+    preheader: `Entra nel team di ${org} su WiSiAgent.`,
     title: `Ti hanno invitato in ${org}`,
     body: [
-      p(`Ciao, sei stato invitato a entrare in <b style="color:#0B1020">${escHtml(org)}</b> su Sardesk come <b style="color:#0B1020">${escHtml(role)}</b>.`),
+      p(`Ciao, sei stato invitato a entrare in <b style="color:#1D1D1F">${escHtml(org)}</b> su WiSiAgent come <b style="color:#1D1D1F">${escHtml(role)}</b>.`),
       p(existing
         ? 'Accedi con il tuo account: trovi l’invito nella pagina iniziale, da accettare o rifiutare. Oppure apri il pulsante qui sotto.'
         : 'Crea il tuo account con questo indirizzo email: appena confermato, entri nel team.'),
     ],
     button: { label: 'Apri l’invito', url: escHtml(link) },
     note: `L’invito scade il ${escHtml(expires)}.`,
-    footer: 'Hai ricevuto questa email perché qualcuno ti ha invitato su Sardesk. Se non te lo aspettavi, puoi ignorarla.',
+    footer: 'Hai ricevuto questa email perché qualcuno ti ha invitato su WiSiAgent. Se non te lo aspettavi, puoi ignorarla.',
   }
 }
 
 /** "Your place is ready" email for the waiting list. */
 function waitlistEmail(link: string, expires: string, existing: boolean): EmailParts {
   return {
-    preheader: 'Il tuo posto su Sardesk è pronto.',
+    preheader: 'Il tuo posto su WiSiAgent è pronto.',
     title: 'Il tuo posto è pronto',
     body: [
-      p('Ciao, grazie per l’attesa: puoi entrare in Sardesk e creare il tuo assistente.'),
+      p('Ciao, grazie per l’attesa: puoi entrare in WiSiAgent e creare il tuo assistente.'),
       p(existing
         ? 'Accedi con il tuo account: nella pagina iniziale trovi “Crea la tua organizzazione”.'
         : 'Crea il tuo account con questo indirizzo email. Dopo la conferma, crei la tua organizzazione e il primo assistente.'),
     ],
-    button: { label: existing ? 'Accedi a Sardesk' : 'Crea il tuo account', url: escHtml(link) },
+    button: { label: existing ? 'Accedi a WiSiAgent' : 'Crea il tuo account', url: escHtml(link) },
     note: `Il link vale fino al ${escHtml(expires)}.`,
-    footer: 'Hai ricevuto questa email perché ti sei messo in lista d’attesa su Sardesk. Se non sei stato tu, puoi ignorarla.',
+    footer: 'Hai ricevuto questa email perché ti sei messo in lista d’attesa su WiSiAgent. Se non sei stato tu, puoi ignorarla.',
   }
 }
 
 async function sendWaitlist(req: Request, b: any) {
   const { data: isAdmin } = await userClient(req).rpc('wa_is_admin')
-  if (isAdmin !== true) return err('Solo per gli amministratori di Sardesk', 403)
+  if (isAdmin !== true) return err('Solo per gli amministratori di WiSiAgent', 403)
   const sb = admin()
   const { data: w } = await sb.from('wa_waitlist').select('id,email,invite_token_hash,invite_expires_at,invite_target_existed').eq('id', b.id).maybeSingle()
   if (!w || !w.invite_token_hash) return err('Richiesta non trovata', 404)
   if (new Date(w.invite_expires_at) <= new Date()) return err('Invito scaduto: crealo di nuovo', 400)
   if (typeof b.token !== 'string' || (await sha256(b.token)) !== w.invite_token_hash) return err('Link non valido', 403)
   const origin = req.headers.get('Origin') || ''
-  const base = (Deno.env.get('PUBLIC_APP_URL') || (/^https?:\/\/[^\s/]+$/i.test(origin) ? origin : '')).replace(/\/+$/, '')
+  const base = (appUrl() || (/^https?:\/\/[^\s/]+$/i.test(origin) ? origin : '')).replace(/\/+$/, '')
   const existing = w.invite_target_existed === true
   const link = existing ? `${base}/login` : `${base}/signup?invito=${b.token}`
   const expires = new Date(w.invite_expires_at).toLocaleDateString('it-CH')
@@ -80,12 +81,12 @@ async function sendWaitlist(req: Request, b: any) {
   try {
     if (hasResend()) {
       const mail = waitlistEmail(link, expires, existing)
-      await sendEmail([w.email], 'Il tuo posto su Sardesk è pronto', emailHtml(mail), emailText(mail))
+      await sendEmail([w.email], 'Il tuo posto su WiSiAgent è pronto', emailHtml(mail), emailText(mail))
       await record({ invite_sent_at: new Date().toISOString(), invite_channel: 'resend', invite_error: null })
       return json({ sent: true, channel: 'resend' })
     }
     if (!existing) {
-      const { error } = await sb.auth.admin.inviteUserByEmail(w.email, { redirectTo: base ? `${base}/welcome` : undefined, data: { invited_by_app: 'sardesk', waitlist: true } })
+      const { error } = await sb.auth.admin.inviteUserByEmail(w.email, { redirectTo: base ? `${base}/welcome` : undefined, data: { invited_by_app: 'sardesk' /* internal tag, kept as it was */, waitlist: true } })
       if (!error) {
         await record({ invite_sent_at: new Date().toISOString(), invite_channel: 'supabase', invite_error: null })
         return json({ sent: true, channel: 'supabase' })
@@ -118,8 +119,8 @@ Deno.serve(async (req) => {
   if (typeof b.token !== 'string' || (await sha256(b.token)) !== inv.token_hash) return err('Link non valido', 403)
 
   const origin = req.headers.get('Origin') || ''
-  const base = (Deno.env.get('PUBLIC_APP_URL') || (/^https?:\/\/[^\s/]+$/i.test(origin) ? origin : '')).replace(/\/+$/, '')
-  const org = (inv as any).org?.name || 'Sardesk'
+  const base = (appUrl() || (/^https?:\/\/[^\s/]+$/i.test(origin) ? origin : '')).replace(/\/+$/, '')
+  const org = (inv as any).org?.name || 'WiSiAgent'
   const role = inv.role === 'admin' ? 'amministratore' : 'collaboratore'
   const expires = new Date(inv.expires_at).toLocaleDateString('it-CH')
   const link = `${base}/invite/${b.token}`
@@ -128,7 +129,7 @@ Deno.serve(async (req) => {
 
   const viaResend = async (existing: boolean) => {
     const mail = inviteEmail(org, role, link, expires, existing)
-    await sendEmail([inv.email], `Invito a ${org} su Sardesk`, emailHtml(mail), emailText(mail))
+    await sendEmail([inv.email], `Invito a ${org} su WiSiAgent`, emailHtml(mail), emailText(mail))
     await record({ email_sent_at: new Date().toISOString(), email_channel: 'resend', email_error: null })
     return json({ sent: true, channel: 'resend', in_app: existing, resend: true })
   }
@@ -138,7 +139,7 @@ Deno.serve(async (req) => {
       // new account: Supabase Auth invitation email (template "Invite user" of the project)
       const { error } = await sb.auth.admin.inviteUserByEmail(inv.email, {
         redirectTo: base ? `${base}/welcome` : undefined,
-        data: { invited_by_app: 'sardesk' },
+        data: { invited_by_app: 'sardesk' /* internal tag, kept as it was */ },
       })
       if (!error) {
         await record({ email_sent_at: new Date().toISOString(), email_channel: 'supabase', email_error: null })

@@ -3,6 +3,7 @@ import { sendEmail, emailStatus, type ToolCall, type ToolDef } from '../common.t
 import { emailHtml, emailText, escHtml, p } from '../email.ts'
 import { type Block, cleanBlocks } from './blocks.ts'
 import { bookingAction } from './booking.ts'
+import { appUrl } from '../brand.ts'
 
 /**
  * AZIONI: what the assistant can DO during a conversation, through the model's tool calling.
@@ -333,14 +334,14 @@ async function leaveContact(args: any, row: ActionRow, ctx: ActionCtx): Promise<
 export async function notifyOwner(sb: any, client: any, row: ActionRow | null, n: { subject: string; title: string; lines: string[] }) {
   const to = String(row?.config?.notify_email || client.escalation_email || '').split(/[,;\s]+/).filter((x) => /@/.test(x))
   if (!to.length || !emailStatus().configured) return
-  const app = Deno.env.get('PUBLIC_APP_URL') || ''
+  const app = appUrl()
   const mail = {
     preheader: n.title,
     title: n.title,
     brandSuffix: client.name,
     body: [p(n.lines.filter(Boolean).map((l) => escHtml(l)).join('<br>'))],
     button: app ? { label: 'Apri le azioni', url: escHtml(`${app}/clients/${client.id}/integrations/google-calendar`) } : undefined,
-    footer: `Ricevi questa email perché è l’indirizzo per le notifiche delle azioni di ${escHtml(client.name)} su Sardesk.`,
+    footer: `Ricevi questa email perché è l’indirizzo per le notifiche delle azioni di ${escHtml(client.name)} su WiSiAgent.`,
   }
   await sendEmail(to, `[${client.name}] ${n.subject}`, emailHtml(mail), emailText(mail))
 }

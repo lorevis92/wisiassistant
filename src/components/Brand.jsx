@@ -1,42 +1,25 @@
-import { useId } from 'react'
 import { useTheme } from '../lib/theme'
 import { BRAND } from '../lib/brand'
 
 /**
- * Sardesk symbol: a stylised nuraghe (three courses of stone, a doorway) in the teal → violet gradient, with the coral
- * light on top: the watchtower that guides. The glow comes from CSS (.brand .mark). `flat` paints it in currentColor.
+ * WiSiAgent logo: the WiSi oval (public/brand/wisi.png, black on transparent) with AGENT under it in WiSi red, as in the
+ * approved screens. In the dark theme, or with tone="dark" on a dark band, the oval turns white (CSS invert) and AGENT
+ * a lighter red. Ready-made files of the whole lockup for other uses: public/brand/wisiagent.png (light backgrounds),
+ * wisiagent-white.png (dark backgrounds), wisiagent-email.png (emails), icon-512.png and the favicons.
+ * `size` is the height of the oval in pixels.
  */
-export function Mark({ size = 28, light = 'var(--coral)', className = 'mark', flat = false }) {
-  const id = `sd-g-${useId().replace(/:/g, '')}`
-  const fill = flat ? 'currentColor' : `url(#${id})`
+export function Logo({ size = 28, tone }) {
   return (
-    <svg className={className} width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-      {!flat && (
-        <defs>
-          <linearGradient id={id} x1="6" y1="27" x2="26" y2="8" gradientUnits="userSpaceOnUse">
-            <stop offset="0" stopColor="#22E6D6" />
-            <stop offset="0.5" stopColor="#5FA8F2" />
-            <stop offset="1" stopColor="#8B6CFF" />
-          </linearGradient>
-        </defs>
-      )}
-      <g fill={fill}>
-        <path fillRule="evenodd" d="M6.4 27 8 21h16l1.6 6Zm8.1 0v-2.6a1.5 1.5 0 0 1 3 0V27Z" />
-        <path d="M8.4 19.4 9.7 14.4h12.6l1.3 5Z" />
-        <path d="M10.1 12.8 11 9.2h10l.9 3.6Z" />
-      </g>
-      <circle cx="16" cy="5.4" r="2" fill={light} />
-    </svg>
+    <span className={`brand${tone ? ` on-${tone}` : ''}`} role="img" aria-label={BRAND}>
+      <img className="brand-oval" src="/brand/wisi.png" alt="" height={size} width={Math.round(size * 1.963)} draggable="false" />
+      <span className="brand-agent" aria-hidden="true" style={{ fontSize: Math.max(7, Math.round(size * 0.34)) }}>AGENT</span>
+    </span>
   )
 }
 
-export function Logo({ size = 28 }) {
-  return (
-    <span className="brand" aria-label={BRAND}>
-      <Mark size={size} />
-      <span className="word" aria-hidden="true">{BRAND}</span>
-    </span>
-  )
+/** The WiSi oval alone (avatars, small marks). `size` is its height. */
+export function Mark({ size = 28, className = 'brand-mark' }) {
+  return <img className={className} src="/brand/wisi.png" alt="" height={size} width={Math.round(size * 1.963)} draggable="false" aria-hidden="true" />
 }
 
 const ICONS = {

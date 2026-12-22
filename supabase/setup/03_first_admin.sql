@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — PRIMO AMMINISTRATORE E PRIMA ORGANIZZAZIONE. Da eseguire DOPO 01_schema.sql, nel SQL Editor.
+-- WiSiAgent — PRIMO AMMINISTRATORE E PRIMA ORGANIZZAZIONE. Da eseguire DOPO 01_schema.sql, nel SQL Editor.
 --
 -- Prima: crea il tuo utente in Authentication → Users → Add user → Create new user (email + password,
 -- spunta "Auto Confirm User"). Poi scrivi la stessa email nella riga segnata "← la tua email" (e, se vuoi, il nome
@@ -15,7 +15,7 @@
 do $$
 declare
   v_email text := lower(trim('TUA_EMAIL'));   -- ← la tua email
-  v_org_name text := 'Sardesk';              -- ← nome della prima organizzazione
+  v_org_name text := 'WiSiAgent';            -- ← nome della prima organizzazione
   v_user uuid;
   v_org uuid;
 begin

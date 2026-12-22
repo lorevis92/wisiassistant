@@ -8,13 +8,13 @@
  *   - login    { slug, username, password }      → { token, expires_at }. Password hashed (PBKDF2-SHA256), failures
  *                                                  limited per address and per portal, session with expiry
  *   - logout   { token }
- *   - data modes, with { token } (or, for the Sardesk preview, a Sardesk session with access to the client and
+ *   - data modes, with { token } (or, for the WiSiAgent preview, a WiSiAgent session with access to the client and
  *     { preview: true, client_id }): dashboard, faq, answers, conversation, reports, report_pdf, suggestions,
  *     suggest (the only write: "Suggerisci una miglioria"; refused in the preview).
  *   The session only ever reads the data of its own assistant, real conversations only (no tests), and never the
  *   assistant's configuration (instructions, pages, model, settings).
  *
- *  Sardesk side (users with access to the client, wa_can_access_client):
+ *  WiSiAgent side (users with access to the client, wa_can_access_client):
  *   - admin_get  { client_id }                    → portal settings (never the password hash)
  *   - admin_save { client_id, enabled, slug, username, settings, password? } → a new password logs every session out
  */
@@ -37,7 +37,7 @@ const WEAK_MARGIN = 0.06       // "weak" answer: best relevance less than this a
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{1,58}[a-z0-9])$/
 const USERNAME = /^[A-Za-z0-9._@-]{3,60}$/
 const DAY = /^\d{4}-\d{2}-\d{2}$/
-const RESERVED = new Set(['login', 'admin', 'api', 'app', 'portal', 'sardesk', 'www', 'static', 'assets'])
+const RESERVED = new Set(['login', 'admin', 'api', 'app', 'portal', 'sardesk', 'wisiagent', 'wisi', 'wisiverse', 'www', 'static', 'assets'])
 
 const enc = new TextEncoder()
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u))
@@ -121,7 +121,7 @@ Deno.serve(async (req) => {
   } catch (e) {
     console.error('portal', b?.mode, e)
     // messages written for the reader (with a status) pass; a technical failure is told plainly to the client and in
-    // full to Sardesk (admin modes), so the cause can be found
+    // full to WiSiAgent (admin modes), so the cause can be found
     if ((e as any).status) return err((e as Error).message, (e as any).status)
     if (String(b?.mode || '').startsWith('admin')) return err(`Salvataggio non riuscito: ${(e as Error).message || 'errore del server'}`, 500)
     return err('Non sono riuscito a caricare i dati. Riprova tra qualche minuto.', 500)
@@ -159,7 +159,7 @@ async function modeInfo(sb: any, b: any) {
   return json({ name: v.name, logo_url: v.logo_url, color: v.color, welcome: v.welcome, hide_brand: v.hide_brand, support: v.support })
 }
 
-/** Data requests: a portal session, or the Sardesk preview (a member with access to the client). */
+/** Data requests: a portal session, or the WiSiAgent preview (a member with access to the client). */
 async function context(sb: any, req: Request, b: any): Promise<Ctx | Response> {
   if (b.preview === true) {
     const denied = await requireClientAccess(req, b.client_id)
@@ -238,7 +238,7 @@ async function modeLogin(sb: any, req: Request, b: any) {
   return json({ token, expires_at: expires })
 }
 
-// ------------------------------------------------------------------ Sardesk side
+// ------------------------------------------------------------------ WiSiAgent side
 
 async function adminGet(sb: any, req: Request, b: any) {
   const denied = await requireClientAccess(req, b.client_id)
@@ -543,7 +543,7 @@ async function modeReportPdf(sb: any, ctx: Ctx, b: any) {
   if (typeof b.report_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(b.report_id)) return err('Report non valido')
   const { data: pub } = await sb.from('wa_portal_reports').select('report_id').eq('report_id', b.report_id).eq('client_id', ctx.client.id).maybeSingle()
   if (!pub) return err('Report non disponibile', 404)
-  // the same PDF as in Sardesk (report-pdf function, called by the system)
+  // the same PDF as in WiSiAgent (report-pdf function, called by the system)
   const r = await fetch(`${SUPABASE_URL}/functions/v1/report-pdf`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${SERVICE_KEY}` },
     body: JSON.stringify({ report_id: b.report_id }),

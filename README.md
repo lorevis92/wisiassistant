@@ -1,7 +1,9 @@
-# Sardesk
+# WiSiAgent
 
-Piattaforma di customer support AI (sardo + desk: l'assistente che ti aiuta).
-I nomi tecnici restano quelli della prima versione: prefisso `wa_` di tabelle/funzioni/bucket, nome del repository e variabili.
+Piattaforma per costruire assistenti AI che rispondono ai clienti e prendono prenotazioni. Un prodotto
+dell'ecosistema [WiSiVERSE](https://wisiverse.com) — wisiagent.com, ciao@wisiagent.com.
+I nomi tecnici restano quelli della prima versione: prefisso `wa_` di tabelle/funzioni/bucket, nome del repository e variabili
+(il prodotto si chiamava WiSiAgent: vedi "Nome e dominio" più sotto per gli identificativi interni rimasti).
 Un admin (tu) gestisce N clienti; ogni cliente ha la propria knowledge base (sito crawlato + documenti + FAQ),
 il proprio modello AI, il proprio widget e i propri canali.
 
@@ -32,7 +34,7 @@ wisiassistant/
 ## Setup (una volta sola)
 
 ### 1. Supabase
-Sardesk usa un **progetto Supabase dedicato**. Per crearlo da zero segui, in ordine,
+WiSiAgent usa un **progetto Supabase dedicato**. Per crearlo da zero segui, in ordine,
 **[docs/nuovo-progetto-supabase.md](docs/nuovo-progetto-supabase.md)**. In breve:
 1. SQL Editor → `supabase/setup/01_schema.sql`: lo schema completo, con estensioni, policy, bucket e `wa_settings`.
 2. Crea il tuo utente (Authentication → Users), poi esegui `supabase/setup/03_first_admin.sql`: diventi amministratore
@@ -210,7 +212,7 @@ rigenera con `node scripts/build-schema.mjs` dopo averne aggiunta una.
   in `_shared/fonts`), quindi accenti, €, virgolette e trattini sono identici ovunque. Le emoji vengono tolte. Lo
   stesso file serve per l'anteprima, il download e l'allegato dell'email.
 - **Contenuto**:
-  - intestazione con logo (o marchio Sardesk), nome del cliente, periodo e data di generazione;
+  - intestazione con logo (o marchio WiSiAgent), nome del cliente, periodo e data di generazione;
   - "In numeri", con le cifre chiave e le conversazioni per canale come grafico a barre;
   - il testo del report, con titoli, elenchi, tabelle (intestazione ripetuta a cambio pagina), citazioni e link
     cliccabili;
@@ -333,17 +335,17 @@ che cambia, domanda sulla data).
 
 Un portale white label in sola lettura per ogni assistente, da condividere con il cliente: `<APP_URL>/p/<nome>`.
 
-- **Sardesk → cliente → Impostazioni → Portale cliente:** attivazione, link, un solo accesso (nome utente e password, anche generata), logo, nome, colore, testo di benvenuto, "Nascondi Sardesk", privacy delle conversazioni (complete, anonimizzate, nascoste), anteprima "come lo vede il cliente" ed elenco "Suggerimenti dei clienti" (nuovo, preso in carico, risolto, con nota interna).
+- **WiSiAgent → cliente → Impostazioni → Portale cliente:** attivazione, link, un solo accesso (nome utente e password, anche generata), logo, nome, colore, testo di benvenuto, "Nascondi WiSiAgent", privacy delle conversazioni (complete, anonimizzate, nascoste), anteprima "come lo vede il cliente" ed elenco "Suggerimenti dei clienti" (nuovo, preso in carico, risolto, con nota interna).
 - **Report → menu del report → "Pubblica nel portale cliente" / "Rimuovi dal portale":** il cliente vede e scarica solo i report pubblicati. Nessuna email.
 - **Il cliente vede:** dashboard con periodo (7, 30, 90 giorni, mese, mese scorso, personalizzato) e confronto col periodo precedente; argomenti e domande frequenti (stesso raggruppamento della home, stessa cache); pollici su e giù con l'elenco delle risposte e la conversazione; domande senza risposta e risposte deboli (pertinenza appena sopra la soglia); "Suggerisci una miglioria"; i propri suggerimenti con lo stato; i report pubblicati. Mai istruzioni, pagine, modello o impostazioni.
 - **Cosa vede il cliente:** in apertura una frase da portare ai superiori ("12 domande dei visitatori in 9 conversazioni, tutte con risposta"), poi i riquadri come prove (conversazioni, domande, percentuale con risposta, visitatori). Il **Report** è la seconda scheda; quando ne viene pubblicato uno nuovo, la Panoramica lo annuncia finché il cliente non lo apre o preme "Già visto" (ricordato in questo browser). Periodi: ultimi 30 giorni, questo mese, mese scorso, personalizzato.
 - **Conversazioni (seconda scheda, poi Report):** tutte le conversazioni vere del periodo scelto (mai quelle di prova), dalla più recente, 30 alla volta con "Mostra altre", senza limite. Ognuna mostra data e ora, canale, la prima domanda, il numero di messaggi, i pollici su e giù, "senza risposta" e "suggerimento inviato". Filtri rapidi con il loro numero: tutte, con pollice su, con pollice giù, senza risposta, con suggerimento inviato. La ricerca per parola guarda il testo come lo vede il cliente: con "anonimizzate" un nome o un'email nascosti non fanno trovare la conversazione; oltre 400 conversazioni trovate lo dice. Cliccando si apre la conversazione intera con "Suggerisci una miglioria" sulle risposte. Con privacy "nascoste" restano solo data, canale, messaggi e pollici: niente testi, niente ricerca, la conversazione non si apre. Funzione `portal`, modo `conversations`; nessuna migrazione.
 - **Da migliorare:** visibile al cliente, ma senza saluti, ringraziamenti e domande fuori tema: stesso filtro delle domande frequenti (regola sui saluti più le domande che il modello ha classificato fuori tema, salvate nella cache come `excluded_ids`; i risultati salvati prima vengono ricalcolati una volta).
-- **Pagina di accesso:** "Contatto per assistenza" (email o telefono, testo libero) sotto il pulsante Accedi, con link `mailto:`/`tel:`; avviso "La sessione è scaduta" quando la sessione finisce a portale aperto. Con "Nascondi Sardesk" e durante il caricamento nessuna traccia del marchio: titolo "Portale", icona tonda nel colore del cliente (o il suo logo), sfondo senza il bagliore teal/viola; il bagliore dei campi segue il colore del cliente.
+- **Pagina di accesso:** "Contatto per assistenza" (email o telefono, testo libero) sotto il pulsante Accedi, con link `mailto:`/`tel:`; avviso "La sessione è scaduta" quando la sessione finisce a portale aperto. Con "Nascondi WiSiAgent" e durante il caricamento nessuna traccia del marchio: titolo "Portale", icona tonda nel colore del cliente (o il suo logo), sfondo senza il bagliore teal/viola; il bagliore dei campi segue il colore del cliente.
 - **Errori:** sempre in italiano e con "Riprova", mai codici o nomi della piattaforma. Il testo di un suggerimento resta salvato (per quella risposta, in questa scheda del browser) finché non viene inviato.
 - **Telefono:** al posto delle schede un menu "Sezione" sempre visibile; campi a 16px; pulsanti di almeno 40px.
-- **Accesso (migrazione 0029):** sempre con nome utente e password, nessuna modalità senza. In Impostazioni → Portale cliente nome utente e password sono sempre visibili in chiaro, con "Copia", e si cambiano scrivendo il nuovo valore e salvando. La password è salvata due volte: l'hash per verificare l'accesso e la copia in chiaro (`wa_portals.password_plain`) per Sardesk. La tabella resta chiusa al browser e la legge solo la funzione `portal`, per chi ha accesso al cliente. Nessun limite di lunghezza. Le password impostate prima della 0029 funzionano ancora ma risultano "Da reimpostare" finché non se ne scrive una nuova. Se la migrazione manca, il salvataggio lo dice ("nel database manca la migrazione 0029"). Dopo 5 tentativi sbagliati dallo stesso indirizzo (25 in tutto) la pagina di accesso blocca il modulo per 15 minuti e mostra il "Contatto per assistenza". Una password nuova toglie subito il blocco.
-- **Sicurezza:** il portale non legge mai il database. Tutto passa dalla Edge Function `portal` (`verify_jwt = false`, controlla da sola sessione o accesso Sardesk). Password con hash PBKDF2-SHA256 (più la copia in chiaro per Sardesk, 0029); blocco di 15 minuti dopo 5 tentativi falliti dallo stesso indirizzo (25 in tutto); sessione di 12 ore (nel database solo l'hash del token); una nuova password chiude le sessioni aperte. Sola lettura, tranne l'invio dei suggerimenti. Le conversazioni di prova non compaiono mai.
+- **Accesso (migrazione 0029):** sempre con nome utente e password, nessuna modalità senza. In Impostazioni → Portale cliente nome utente e password sono sempre visibili in chiaro, con "Copia", e si cambiano scrivendo il nuovo valore e salvando. La password è salvata due volte: l'hash per verificare l'accesso e la copia in chiaro (`wa_portals.password_plain`) per WiSiAgent. La tabella resta chiusa al browser e la legge solo la funzione `portal`, per chi ha accesso al cliente. Nessun limite di lunghezza. Le password impostate prima della 0029 funzionano ancora ma risultano "Da reimpostare" finché non se ne scrive una nuova. Se la migrazione manca, il salvataggio lo dice ("nel database manca la migrazione 0029"). Dopo 5 tentativi sbagliati dallo stesso indirizzo (25 in tutto) la pagina di accesso blocca il modulo per 15 minuti e mostra il "Contatto per assistenza". Una password nuova toglie subito il blocco.
+- **Sicurezza:** il portale non legge mai il database. Tutto passa dalla Edge Function `portal` (`verify_jwt = false`, controlla da sola sessione o accesso WiSiAgent). Password con hash PBKDF2-SHA256 (più la copia in chiaro per WiSiAgent, 0029); blocco di 15 minuti dopo 5 tentativi falliti dallo stesso indirizzo (25 in tutto); sessione di 12 ore (nel database solo l'hash del token); una nuova password chiude le sessioni aperte. Sola lettura, tranne l'invio dei suggerimenti. Le conversazioni di prova non compaiono mai.
 - **Tabelle nuove:** `wa_portals`, `wa_portal_sessions`, `wa_portal_login_attempts` (solo service role); `wa_portal_reports`, `wa_portal_suggestions` (membri con accesso al cliente). Nessuna tabella esistente modificata.
 - **Deploy:** migrazione `0026_client_portal.sql`; `supabase functions deploy portal` e `supabase functions deploy faq` (la cache delle domande frequenti ora è in `_shared/faq-cache.ts`, stesso comportamento); redeploy di Vercel.
 
@@ -592,8 +594,29 @@ Crawler locale: `cd crawler && pip install -r requirements.txt && playwright ins
 - `wa_match_chunks` usa similarità coseno su HNSW; la soglia di confidenza per cliente decide quando il bot "non sa".
 - Per aggiungere un modello: una riga in `src/lib/models.js` (provider/id). Provider supportati in `supabase/functions/_shared/common.ts`.
 
+## Nome e dominio
+
+Nome, ecosistema, contatto e indirizzo pubblico sono in un solo posto per parte:
+
+- **App web** (`src/lib/brand.js`): `VITE_PUBLIC_APP_URL` (snippet del widget, link alla chat; `vite.config.js` lo usa
+  anche per canonical, Open Graph e dati strutturati; senza, l'URL di produzione di Vercel) e `VITE_CONTACT_EMAIL`.
+- **Edge Functions** (`supabase/functions/_shared/brand.ts`): `PUBLIC_APP_URL` (link e logo nelle email) e
+  `REPORT_FROM_EMAIL` (mittente di tutte le email via Resend).
+- **Modelli email di Supabase Auth** (`docs/email-templates`): il logo segue il *Site URL* di Supabase.
+
+Cambiare dominio non tocca il codice: si cambiano queste variabili. Widget già installati (`<dominio>/widget.js`),
+link a chat (`/c/…`), portali (`/p/…`), guide (`/guida/…`) e inviti (`/invite/…`) restano validi dopo un redirect
+che conservi il percorso; webhook di Telegram e Meta puntano a Supabase, non al dominio dell'app.
+
+Identificativi interni che conservano il vecchio nome, per non rompere niente: chiavi del browser `sardesk-theme`,
+`sardesk-org`, `sardesk-portal:*`, `sardesk-portal-report-seen:*`, `sardesk-portal-draft:*`,
+`sardesk-invites-later` e l'evento `sardesk-theme`; lo slug dell'organizzazione `sardesk` (migrazione 0006,
+`03_first_admin.sql`); `invited_by_app: 'sardesk'` nei metadati degli inviti; la proprietà `sardesk_booking` degli
+eventi di Google Calendar (serve a riconoscere le prenotazioni già scritte); `sardesk` tra i nomi di portale riservati;
+il colore `#22E6D6` salvato come default nei widget creati prima, letto come il nuovo default (`normalizeColor`).
+
 ## Prefisso wa_
-Sardesk è nato in un progetto Supabase condiviso con altre app. Per questo tutti i suoi oggetti hanno il prefisso
+WiSiAgent è nato in un progetto Supabase condiviso con altre app. Per questo tutti i suoi oggetti hanno il prefisso
 `wa_` (tabelle, funzioni, policy, job cron) o `wa-` (bucket `wa-documents` privato, `wa-avatars` pubblico in lettura).
 Ora il progetto è dedicato (vedi `docs/nuovo-progetto-supabase.md`), ma il prefisso resta: le nuove migrazioni lo
 mantengono.
