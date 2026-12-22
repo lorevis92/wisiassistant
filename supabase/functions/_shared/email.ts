@@ -113,7 +113,7 @@ ${e.note ? `<p style="margin:0 0 16px;font-family:${FONT};font-size:13px;line-he
 </td></tr>
 <tr><td style="padding:16px 8px 0;font-family:${FONT};font-size:12px;line-height:1.55;color:${C.muted};text-align:center">
 ${e.footer || `Hai ricevuto questa email da ${BRAND}.`}
-${e.brand?.logoUrl ? '' : `<br><span style="color:#86868B">${BRAND} &middot; Parte dell’ecosistema <a href="${ECOSYSTEM_URL}" style="color:#86868B;text-decoration:underline">${ECOSYSTEM}</a></span>`}
+${e.brand?.logoUrl ? '' : `<br><span style="color:${C.muted}">${BRAND} &middot; Parte dell’ecosistema <a href="${ECOSYSTEM_URL}" style="color:${C.muted};text-decoration:underline">${ECOSYSTEM}</a></span>`}
 </td></tr>
 </table>
 </td></tr>
