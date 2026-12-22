@@ -1,6 +1,7 @@
 // deno-lint-ignore-file no-explicit-any
 import type { ToolDef } from '../common.ts'
 import { mailCustomer } from './mail.ts'
+import { emit } from './events.ts'
 import type { ActionCtx, ActionDef, ActionRow, ExecOutcome, ToolOutcome } from './index.ts'
 import { langOf, t as tGeneric } from './texts.ts'
 import type { Block } from './blocks.ts'
@@ -478,7 +479,10 @@ export const bookingAction: ActionDef = {
         const start = zonedToUtc(i.date, i.time, cfg.tz)!
         const end = start + svc.minutes * 60_000
         const w = when(i.date, i.time, lang)
-        if (ctx.isTest) return { ok: true, text: tGeneric(lang, 'test'), after: receipt(lang, T(lang).done_book(), 'PROVA', false), result: { simulated: true } }
+        if (ctx.isTest) {
+          emit(ctx.sb, ctx.client, 'booking.created', bookingEvent({ code: 'PROVA', service_name: svc.name, start_at: new Date(start).toISOString(), end_at: new Date(end).toISOString(), timezone: cfg.tz, customer_name: run.customer_name, customer_contact: run.customer_contact, notes: i.notes, conversation_id: run.conversation_id }, { channel: ctx.channel }), { isTest: true })
+          return { ok: true, text: tGeneric(lang, 'test'), after: receipt(lang, T(lang).done_book(), 'PROVA', false), result: { simulated: true } }
+        }
 
         let booking: any = null
         for (let k = 0; k < 3 && !booking; k++) {
@@ -500,6 +504,7 @@ export const bookingAction: ActionDef = {
           await ctx.sb.from('wa_bookings').delete().eq('id', booking.id) // not in the calendar: the time is released
           throw e
         }
+        emit(ctx.sb, ctx.client, 'booking.created', bookingEvent(booking, { channel: ctx.channel }))
         const mailed = await mailCustomer('booked', booking, ctx.client, row.config, lang).catch((e) => { console.error('booking mail', e.message); return false })
         return {
           ok: true, text: T(lang).booked(svc.name, w, booking.code, mailed),
@@ -534,6 +539,7 @@ export const bookingAction: ActionDef = {
           await ctx.sb.from('wa_bookings').update(prev).eq('id', b.id) // calendar unchanged: keep the old time
           throw e
         }
+        emit(ctx.sb, ctx.client, 'booking.rescheduled', bookingEvent(up.data, { previous_start: prev.start_at, channel: ctx.channel }))
         await mailCustomer('moved', up.data, ctx.client, row.config, lang).catch((e) => console.error('booking mail', e.message))
         return {
           ok: true, text: T(lang).moved(w, b.code),
@@ -551,6 +557,7 @@ export const bookingAction: ActionDef = {
           try { await deleteEvent(cfg.calendarId, b.calendar_event_id) }
           catch (e) { calendarNote = `L'evento nel calendario non è stato cancellato (${(e as Error).message}): toglilo a mano.`; console.error('booking cancel event', (e as Error).message) }
         }
+        emit(ctx.sb, ctx.client, 'booking.cancelled', bookingEvent(b, { cancelled_by: 'customer', channel: ctx.channel }))
         await mailCustomer('cancelled', b, ctx.client, row.config, lang).catch((e) => console.error('booking mail', e.message))
         return {
           ok: true, text: T(lang).cancelled(was.when),
@@ -567,6 +574,11 @@ export const bookingAction: ActionDef = {
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+/** A booking as the webhook events carry it. */
+const bookingEvent = (b: any, extra: Record<string, unknown> = {}) => ({
+  code: b.code, service: b.service_name, start: b.start_at, end: b.end_at, timezone: b.timezone, customer_name: b.customer_name || null,
+  customer_contact: b.customer_contact || null, notes: b.notes || null, conversation_id: b.conversation_id || null, ...extra,
+})
 const opLabel = (op: string) => ({ book: 'Nuova prenotazione', reschedule: 'Spostamento', cancel: 'Cancellazione' } as any)[op] || op
 
 /** The time was taken between the summary and the confirmation: the visitor gets the next free times right away. */
@@ -615,6 +627,7 @@ export async function ownerCancel(sb: any, client: any, row: ActionRow, bookingI
     const { data: r } = await sb.from('wa_action_runs').select('input').eq('id', b.run_id).maybeSingle()
     lang = langOf(r?.input?.language, client)
   }
+  emit(sb, client, 'booking.cancelled', bookingEvent(b, { cancelled_by: 'owner' }))
   const mailed = await mailCustomer('cancelled', b, client, row.config, lang, { byOwner: true }).catch((e) => { console.error('booking mail', e.message); return false })
   await sb.from('wa_action_runs').insert({
     client_id: client.id, action_id: row.id, kind: 'booking', operation: 'cancel', conversation_id: b.conversation_id, status: 'done', source: 'owner',

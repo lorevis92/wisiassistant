@@ -349,6 +349,31 @@ Un portale white label in sola lettura per ogni assistente, da condividere con i
 - **Tabelle nuove:** `wa_portals`, `wa_portal_sessions`, `wa_portal_login_attempts` (solo service role); `wa_portal_reports`, `wa_portal_suggestions` (membri con accesso al cliente). Nessuna tabella esistente modificata.
 - **Deploy:** migrazione `0026_client_portal.sql`; `supabase functions deploy portal` e `supabase functions deploy faq` (la cache delle domande frequenti ora è in `_shared/faq-cache.ts`, stesso comportamento); redeploy di Vercel.
 
+## Webhook e API personalizzata (migrazione 0038)
+
+Due integrazioni nel gruppo Azioni, costruite sul sistema della 0036.
+
+- **Webhook** (`wa_actions` kind `webhook`, `config.endpoints`). Eventi: `contact.created`, `booking.created`,
+  `booking.rescheduled`, `booking.cancelled`, `conversation.started`, `question.unanswered`, `handoff.requested`.
+  - Partono in background (`EdgeRuntime.waitUntil`), quindi la chat non aspetta mai: 8 s di attesa massima e al
+    massimo 1000 eventi all'ora per assistente.
+  - Ogni messaggio è firmato con lo schema Standard Webhooks (`webhook-id`, `webhook-timestamp`, `webhook-signature`).
+    La chiave `sign_<id>` sta in `wa_action_secrets` e si vede una volta sola.
+  - Storico in `wa_webhook_deliveries`, conservato 30 giorni. Se un invio fallisce si riprova dopo 1, 5, 30 minuti,
+    2 e 6 ore, con il job `wa_webhook_retries` che chiama `actions` in mode `webhook_retry`. C'è anche "Invia di
+    nuovo", che rimanda lo stesso `id`.
+  - Nella scheda Prova gli eventi restano "simulati": vengono registrati ma non inviati.
+- **API personalizzata** (`wa_actions` kind `api`, `config.items`). Ogni azione è un tool `api_<id>`.
+  - "Solo lettura" parte subito. "Modifica qualcosa" passa sempre dal riepilogo con Conferma (`wa_action_runs`,
+    con claim atomico: nessuna doppia operazione). In Prova le modifiche sono simulate.
+  - La credenziale `auth_<id>` è cifrata e non torna mai al browser. Viene tolta anche dalle risposte che la ripetono.
+  - L'assistente vede solo le parti scelte dal titolare, presentate come dati e non come istruzioni.
+  - Limiti: 10 s, 256 KB, 30 chiamate al minuto per assistente e 12 per conversazione ogni 10 minuti.
+- **Rete** (`_shared/net.ts`): solo https pubblici, sulle porte 443 o 8443. Il nome viene risolto e rifiutato se
+  punta a reti private, loopback, link-local o metadata. Lo stesso controllo vale a ogni redirect, fino a 3.
+- **Errori**: il cliente riceve un messaggio generico e la proposta di lasciare un recapito. Il dettaglio va nel
+  registro e nell'email al titolare.
+
 ## Integrazioni (migrazione 0037)
 
 Ogni assistente ha una sezione **Integrazioni**, separata dalle Impostazioni: tutto quello che lo collega al mondo esterno. Le Impostazioni tengono solo l'assistente stesso (cosa sa, come parla, come appare, lingue, voce, report).

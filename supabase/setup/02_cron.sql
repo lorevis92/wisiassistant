@@ -9,6 +9,7 @@
 -- Idempotente: rieseguendolo i job vengono ricreati con i valori nuovi.
 --   wa_reports  ogni giorno 06:00 UTC → edge function generate-report (report periodici)
 --   wa_report_sends ogni 5 minuti → edge function send-report (report con invio programmato)
+--   wa_webhook_retries ogni minuto → edge function actions (nuovi tentativi dei webhook non consegnati)
 --   wa_recrawl  ogni giorno 02:30 UTC → crawler POST /recrawl/scheduled (il crawler decide chi è in scadenza; parte solo
 --               nella finestra notturna e controlla anche da solo ogni 10 minuti)
 -- (wa_ratelimit_cleanup, senza segreti, è già in 01_schema.sql)
@@ -41,6 +42,20 @@ select cron.schedule(
   $$
 );
 
+-- webhook (migrazione 0038): ogni minuto riprova gli invii non consegnati
+select cron.unschedule('wa_webhook_retries') where exists (select 1 from cron.job where jobname = 'wa_webhook_retries');
+select cron.schedule(
+  'wa_webhook_retries',
+  '* * * * *',
+  $$
+  select net.http_post(
+    url := 'https://<PROJECT_REF>.supabase.co/functions/v1/actions',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer <SERVICE_ROLE_KEY>'),
+    body := jsonb_build_object('mode', 'webhook_retry')
+  );
+  $$
+);
+
 select cron.unschedule('wa_recrawl') where exists (select 1 from cron.job where jobname = 'wa_recrawl');
 
 select cron.schedule(
@@ -56,5 +71,5 @@ select cron.schedule(
   $$
 );
 
--- controllo: devono comparire wa_ratelimit_cleanup, wa_recrawl, wa_report_sends, wa_reports
+-- controllo: devono comparire wa_ratelimit_cleanup, wa_recrawl, wa_report_sends, wa_reports, wa_webhook_retries
 select jobname, schedule, active from cron.job where jobname like 'wa\_%' order by jobname;

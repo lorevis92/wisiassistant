@@ -1,4 +1,4 @@
-import { Art, Win, Phone, Bubble, Side, H, Lines, Field, Btn, Row, Menu, Code, Check } from '../../components/integrations/Art'
+import { Art, Win, Phone, Bubble, Side, H, Lines, Field, Btn, Row, Menu, Code, Check, Grid } from '../../components/integrations/Art'
 
 /**
  * Integrazioni: everything that connects an assistant to the outside world. Channels (where it answers) and actions
@@ -10,7 +10,8 @@ import { Art, Win, Phone, Bubble, Side, H, Lines, Field, Btn, Row, Menu, Code, C
  *   name, tagline, tint (icon colour)
  *   soon       true → "In arrivo" card, no page
  *   shareable  true → "Manda la guida al cliente" (the public page shows only the guide; edge function `guide`)
- *   status(s)  'connected' | 'todo' from the catalog summary { client, webChats, booking }
+ *   status(s)  'connected' | 'todo' from the catalog summary { client, webChats, booking, actions: { kind: row } }
+ *   shareWhat  what the client owns, in "Manda la guida al cliente" ("il sito", "il bot"…)
  *   guide      the page's content, the same in the app and on the public page:
  *     why, example          two or three concrete lines and an example from real life
  *     needs []              what you need before you start
@@ -518,6 +519,246 @@ const calendar = {
   },
 }
 
+// ------------------------------------------------------------------ Webhook
+
+const SHEET = <Grid cols={['Data', 'Nome', 'Email', 'Telefono', 'Richiesta']} rows={[['21/12', 'Luca B.', 'luca@…', '347…', 'Colore'], ['22/12', 'Maria Rossi', 'maria@…', '333…', 'Preventivo']]} hl={1} />
+
+/** Where the receiving end comes from: Zapier, Make, n8n. Each tab is the full example "new contact → Google Sheets". */
+const HOOK_TABS = [
+  {
+    id: 'zapier', label: 'Zapier',
+    steps: [
+      <>Su {b('zapier.com')} premi {b('Create › Zaps')}. Come trigger (l’evento che fa partire tutto) cerca {b('Webhooks by Zapier')} e scegli l’evento {b('Catch Hook')}, poi {b('Continue')}.</>,
+      <>Nella scheda {b('Test')} Zapier mostra il {b('Webhook URL')}, che inizia con <code className="ig-code">https://hooks.zapier.com/</code>. Copialo: è l’indirizzo del passaggio 2.</>,
+    ],
+    note: 'Webhooks by Zapier è incluso nei piani a pagamento di Zapier. In alternativa Make e n8n hanno piani gratuiti.',
+    art: (
+      <Art label="Zapier: trigger Webhooks by Zapier, evento Catch Hook, il Webhook URL da copiare">
+        <Win url="zapier.com/editor">
+          <H>1. Webhooks by Zapier</H>
+          <Field label="Trigger event" value="Catch Hook" select />
+          <Field label="Webhook URL" value="https://hooks.zapier.com/hooks/catch/…" mono hl />
+          <Row end><Btn>Copy</Btn><Btn primary>Continue</Btn></Row>
+        </Win>
+      </Art>
+    ),
+  },
+  {
+    id: 'make', label: 'Make',
+    steps: [
+      <>Su {b('make.com')} premi {b('Create a new scenario')}, poi il grande {b('+')}. Cerca {b('Webhooks')} e scegli {b('Custom webhook')}.</>,
+      <>Premi {b('Add')}, scrivi un nome (es. «Contatti dall’assistente») e {b('Save')}. Make mostra un indirizzo che inizia con <code className="ig-code">https://hook.eu…make.com/</code>: premi {b('Copy address to clipboard')}.</>,
+      <>Lascia aperta la finestra: Make scrive {b('Determine data structure')} e aspetta un esempio, che manderai al passaggio 3.</>,
+    ],
+    note: 'Nel piano gratuito di Make lo scenario può partire al massimo ogni 15 minuti; con «Immediately» parte appena arriva l’evento.',
+    art: (
+      <Art label="Make: modulo Custom webhook con l’indirizzo da copiare">
+        <Win url="make.com/scenarios">
+          <H>Webhooks · Custom webhook</H>
+          <Field label="Webhook" value="Contatti dall’assistente" select />
+          <Field value="https://hook.eu2.make.com/abc123…" mono hl />
+          <Row><Btn hl>Copy address to clipboard</Btn></Row>
+        </Win>
+      </Art>
+    ),
+  },
+  {
+    id: 'n8n', label: 'n8n',
+    steps: [
+      <>In n8n crea un nuovo workflow e aggiungi il nodo {b('Webhook')}. In {b('HTTP Method')} scegli {b('POST')}.</>,
+      <>Copia il {b('Production URL')}, non il Test URL: il Test URL funziona solo mentre n8n è in ascolto. Per ricevere l’evento di prova del passaggio 3 premi però {b('Listen for test event')}.</>,
+    ],
+    note: 'Con n8n installato sul tuo server, l’indirizzo deve essere raggiungibile da internet con https: gli indirizzi di una rete interna non sono ammessi.',
+    art: (
+      <Art label="n8n: nodo Webhook con metodo POST e Production URL">
+        <Win title="Webhook">
+          <Field label="HTTP Method" value="POST" select />
+          <Field label="Production URL" value="https://n8n.tuodominio.it/webhook/…" mono hl />
+          <Row end><Btn>Listen for test event</Btn></Row>
+        </Win>
+      </Art>
+    ),
+  },
+]
+
+const SHEET_TABS = [
+  {
+    id: 'zapier', label: 'Zapier',
+    steps: [
+      <>Prepara un foglio Google con le colonne {b('Data, Nome, Email, Telefono, Richiesta')}.</>,
+      <>In Zapier premi {b('Test trigger')}: compare l’evento di prova. Se hai scelto più eventi, aggiungi {b('Filter by Zapier')} con <code className="ig-code">Type</code> {b('(Text) Exactly matches')} <code className="ig-code">contact.created</code>.</>,
+      <>Aggiungi l’azione {b('Google Sheets › Create Spreadsheet Row')}, collega l’account Google e scegli foglio e scheda.</>,
+      <>Collega le colonne: Data ← {b('Created At')}, Nome ← {b('Data Name')}, Email ← {b('Data Email')}, Telefono ← {b('Data Phone')}, Richiesta ← {b('Data Request')}. Premi {b('Publish')}.</>,
+    ],
+    art: <Art label="Il foglio Google con la riga del nuovo contatto"><Win url="docs.google.com/spreadsheets">{SHEET}</Win></Art>,
+  },
+  {
+    id: 'make', label: 'Make',
+    steps: [
+      <>Prepara un foglio Google con le colonne {b('Data, Nome, Email, Telefono, Richiesta')}.</>,
+      <>Dopo l’evento di prova Make scrive {b('Successfully determined')}. Aggiungi il modulo {b('Google Sheets › Add a Row')}, collega l’account e scegli foglio e scheda.</>,
+      <>Collega le colonne: Data ← {b('created_at')}, Nome ← {b('data › name')}, Email ← {b('data › email')}, Telefono ← {b('data › phone')}, Richiesta ← {b('data › request')}. Se hai scelto più eventi, sul collegamento tra i due moduli aggiungi un filtro: {b('type')} uguale a <code className="ig-code">contact.created</code>.</>,
+      <>Premi {b('Save')} e accendi lo scenario con l’interruttore in basso ({b('ON')}), con {b('Immediately')}.</>,
+    ],
+    art: <Art label="Il foglio Google con la riga del nuovo contatto"><Win url="docs.google.com/spreadsheets">{SHEET}</Win></Art>,
+  },
+  {
+    id: 'n8n', label: 'n8n',
+    steps: [
+      <>Prepara un foglio Google con le colonne {b('Data, Nome, Email, Telefono, Richiesta')}.</>,
+      <>Dopo il nodo Webhook aggiungi {b('If')} con la condizione <code className="ig-code">{'{{ $json.body.type }}'}</code> uguale a <code className="ig-code">contact.created</code> (serve solo se hai scelto più eventi).</>,
+      <>Aggiungi {b('Google Sheets › Append Row in Sheet')}, collega l’account e scegli foglio e scheda. Colonne: Nome ← <code className="ig-code">{'{{ $json.body.data.name }}'}</code>, Email ← <code className="ig-code">{'{{ $json.body.data.email }}'}</code>, Telefono ← <code className="ig-code">{'{{ $json.body.data.phone }}'}</code>, Richiesta ← <code className="ig-code">{'{{ $json.body.data.request }}'}</code>, Data ← <code className="ig-code">{'{{ $json.body.created_at }}'}</code>.</>,
+      <>Salva e accendi il workflow con l’interruttore {b('Active')}.</>,
+    ],
+    art: <Art label="Il foglio Google con la riga del nuovo contatto"><Win url="docs.google.com/spreadsheets">{SHEET}</Win></Art>,
+  },
+]
+
+const webhook = {
+  key: 'webhook', group: 'azioni', name: 'Webhook', tint: '#C2410C', shareable: true, shareWhat: 'il programma che riceve i dati',
+  tagline: 'Avvisa altri programmi quando succede qualcosa: Zapier, Make, n8n, il tuo gestionale.',
+  status: (s) => (s.actions?.webhook?.enabled && (s.actions.webhook.config?.endpoints || []).some((e) => e.enabled) ? 'connected' : 'todo'),
+  guide: {
+    why: 'Quando nella chat succede qualcosa che conta (un nuovo contatto, una prenotazione, una domanda a cui l’assistente non sa rispondere) lo mandiamo subito a un altro programma. Con Zapier, Make o n8n finisce in un foglio Google, nel CRM, su Slack o in una email, senza scrivere codice.',
+    example: 'Ogni volta che un cliente lascia nome e telefono in chat, nel foglio «Contatti» del salone compare una riga nuova; la mattina dopo la segreteria li richiama uno per uno.',
+    needs: [
+      'Un account Zapier, Make o n8n, oppure un tuo server che riceve messaggi su un indirizzo https',
+      'Un foglio Google, se segui l’esempio del nuovo contatto',
+      'Dieci minuti',
+    ],
+    steps: (v, mode) => [
+      { id: 'receiver', title: 'Prepara il punto d’arrivo', body: <>È un indirizzo https che riceve i dati. Scegli il programma che usi; l’esempio completo è «ogni nuovo contatto finisce in un foglio Google».</>, tabs: HOOK_TABS, tabsLabel: 'Programma che riceve i dati' },
+      mode === 'app'
+        ? { id: 'add', title: 'Incolla l’indirizzo e scegli gli eventi', body: 'Incolla qui l’indirizzo e premi Aggiungi. Per l’esempio basta «Nuovo contatto»; gli altri eventi si scelgono nelle Impostazioni qui sotto, anche più indirizzi.', slot: 'add' }
+        : { id: 'send', title: 'Manda l’indirizzo a chi gestisce il tuo assistente', body: 'Incollalo nel modulo in fondo alla pagina: arriva solo a chi ti ha mandato questa guida, che lo aggiunge e sceglie gli eventi con te.' },
+      mode === 'app'
+        ? { id: 'test', title: 'Invia un evento di prova', body: <>Zapier e Make imparano i campi da un esempio: premi il pulsante mentre aspettano (in n8n dopo {b('Listen for test event')}). L’esempio ha dati inventati e il campo <code className="ig-code">test</code> a <code className="ig-code">true</code>.</>, slot: 'test' }
+        : { id: 'test', title: 'Ricevi l’evento di prova', body: <>Quando l’indirizzo è aggiunto, chiedi a chi gestisce l’assistente di premere {b('Invia un evento di prova')} mentre Zapier o Make aspettano l’esempio.</> },
+      { id: 'sheet', title: 'Collega il foglio Google e accendi', body: 'Ora dici al programma cosa fare con i dati: aggiungere una riga al foglio. Poi accendi lo scenario, altrimenti gli eventi veri non vengono usati.', tabs: SHEET_TABS, tabsLabel: 'Programma che riceve i dati' },
+      {
+        id: 'live', title: 'Prova dal vivo',
+        body: <>Apri la pagina chat o il sito e lascia un contatto, come farebbe un cliente. In pochi secondi la riga compare nel foglio. Le conversazioni della scheda {b('Prova')} non mandano niente: nello storico compaiono come {b('Simulato')}.</>,
+        art: <Art label="La chat e la riga del nuovo contatto nel foglio"><Win url="docs.google.com/spreadsheets">{SHEET}</Win></Art>,
+      },
+    ],
+    check: {
+      intro: 'Mandiamo un evento di prova a tutti gli indirizzi attivi e guardiamo cosa rispondono.',
+      ok: (i) => <>Funziona: {i?.results?.length === 1 ? 'l’indirizzo ha' : `tutti gli indirizzi (${i?.results?.length || 0}) hanno`} risposto e ricevuto l’evento di prova.</>,
+      codes: {
+        none: 'Non c’è ancora nessun indirizzo attivo: aggiungilo al passaggio 2.',
+        failed: (i) => <>Qualche indirizzo non ha ricevuto l’evento: {(i?.results || []).filter((r) => !r.ok).map((r) => `${r.url} (${hookError(r)})`).join('; ')}.</>,
+        error: 'La verifica non è riuscita: riprova tra poco.',
+      },
+    },
+    troubles: [
+      { q: 'Zapier o Make non vedono l’evento di prova', a: 'Devono essere in attesa quando lo mandi: in Zapier premi Test trigger subito dopo, in Make lascia aperta la finestra «Determine data structure», in n8n premi Listen for test event. Poi premi di nuovo «Invia un evento di prova».' },
+      { q: 'L’evento di prova arriva, quelli veri no', a: 'Lo scenario è spento: in Zapier premi Publish, in Make accendi ON, in n8n attiva Active e usa il Production URL. Controlla anche di aver scelto l’evento giusto e che la conversazione non sia una Prova.' },
+      { q: 'Nello storico c’è «Nuovo tentativo programmato»', a: 'L’indirizzo non ha risposto o ha dato errore: riproviamo da soli dopo 1, 5 e 30 minuti, poi dopo 2 e 6 ore. Quando l’hai sistemato puoi premere «Invia di nuovo». La chat non viene mai rallentata.' },
+      { q: 'Arriva due volte lo stesso evento', a: 'Succede se un invio è ripetuto (un nuovo tentativo o «Invia di nuovo»). Ogni evento ha un identificativo nel campo id e nell’intestazione webhook-id: se lo hai già visto, ignoralo.' },
+      { q: 'Come so che il messaggio arriva davvero da noi?', a: 'Ogni messaggio è firmato con la chiave di firma dell’indirizzo, come previsto da Standard Webhooks (intestazioni webhook-id, webhook-timestamp e webhook-signature). Nelle Impostazioni trovi l’esempio di codice per controllarla. Con Zapier, Make e n8n puoi anche farne a meno.' },
+      { q: 'Il mio indirizzo non viene accettato', a: 'Servono indirizzi https raggiungibili da internet. Indirizzi di una rete interna, localhost o indirizzi IP privati non sono ammessi, nemmeno tramite un reindirizzamento.' },
+    ],
+    handoff: { intro: 'Incolla qui l’indirizzo (https) che ti ha dato Zapier, Make o n8n.', fields: [{ key: 'webhook_url', label: 'Indirizzo del webhook', placeholder: 'https://hooks.zapier.com/…', pattern: /^https:\/\/[^\s<>"']{4,500}$/, bad: 'Serve un indirizzo che inizia con https://, copiato intero.' }] },
+  },
+}
+
+/** A delivery's error in words (also used by the history in the app). */
+export function hookError(r) {
+  const e = String(r?.error || r?.last_error || '')
+  if (/^timeout/.test(e)) return 'non ha risposto entro 8 secondi'
+  if (/^private/.test(e)) return 'indirizzo di una rete interna, non ammesso'
+  if (/^not_https/.test(e)) return 'serve un indirizzo https'
+  if (/^dns/.test(e)) return 'il nome non esiste'
+  if (/^bad_url/.test(e)) return 'indirizzo non valido'
+  if (/^redirects/.test(e)) return 'troppi reindirizzamenti'
+  if (/^limit/.test(e)) return 'troppi eventi in un’ora, invio sospeso'
+  const code = r?.code || r?.last_code
+  if (code === 404 || code === 410) return `l’indirizzo non esiste più (${code}): ricopialo`
+  if (code === 401 || code === 403) return `accesso rifiutato (${code})`
+  if (code) return `ha risposto con un errore (${code})`
+  return 'connessione non riuscita'
+}
+
+// ------------------------------------------------------------------ API personalizzata
+
+const api = {
+  key: 'api', group: 'azioni', name: 'API personalizzata', tint: '#0F766E', shareable: true, shareWhat: 'il sistema',
+  tagline: 'L’assistente usa un tuo sistema mentre risponde: stato di un ordine, disponibilità, ticket.',
+  status: (s) => (s.actions?.api?.enabled && (s.actions.api.config?.items || []).some((i) => i.enabled !== false) ? 'connected' : 'todo'),
+  guide: {
+    why: 'Durante la conversazione l’assistente può chiedere informazioni a un altro sistema (lo stato di un ordine, se un prodotto è disponibile) oppure farci qualcosa, come aprire una richiesta di assistenza. Le azioni che modificano qualcosa partono solo dopo che il cliente ha visto il riepilogo e ha confermato.',
+    example: '«Dov’è il mio ordine 1043?» L’assistente chiede anche l’email usata per l’ordine, chiede al gestionale del negozio e risponde: spedito ieri, numero di spedizione XY123.',
+    needs: [
+      'L’indirizzo del sistema (inizia con https://) e la sua documentazione: se non la conosci, chiedila a chi te lo ha fatto, o mandagli questa guida',
+      'La chiave o il token di accesso, se il sistema ne chiede uno',
+      'Un caso vero per la prova, per esempio un numero d’ordine con la sua email',
+      'Quindici minuti',
+    ],
+    steps: (v, mode) => [
+      mode === 'app'
+        ? { id: 'template', title: 'Scegli da dove partire', body: 'Un modello compila già quasi tutto: cambi solo l’indirizzo e i nomi dei campi del tuo sistema. Il percorso guidato si apre qui sotto, nelle Impostazioni.', slot: 'templates' }
+        : { id: 'collect', title: 'Cosa serve a chi configura l’assistente', body: <>L’indirizzo da chiamare e il metodo (GET per leggere, POST per creare qualcosa), come si accede (token, chiave in un’intestazione…), i nomi dei dati da mandare (es. <code className="ig-code">order_id</code>, <code className="ig-code">email</code>) e un esempio della risposta. Mandaci indirizzo e documentazione con il modulo in fondo; la chiave d’accesso consegnala a voce o inseriscila tu nell’app, non per email.</> },
+      { id: 'when', title: 'Dai un nome e spiega quando usarla', body: <>Scrivilo come lo diresti a un collaboratore: «quando un cliente chiede a che punto è il suo ordine». L’assistente la usa solo in quei casi. Poi scegli il tipo: {b('Solo lettura')} se legge e basta, {b('Modifica qualcosa')} se crea o cambia dati (in questo caso il cliente conferma sempre prima).</> },
+      { id: 'address', title: 'Indirizzo e accesso', body: <>Incolla l’indirizzo del sistema. Le parti che cambiano a ogni richiesta vanno tra doppie graffe, con lo stesso nome del dato da chiedere: <code className="ig-code">{'https://negozio.it/api/orders/{{numero_ordine}}'}</code>. Se serve una chiave, incollala nel campo apposito: la salviamo cifrata e dopo non la vede più nessuno, nemmeno tu o l’assistente.</> },
+      {
+        id: 'ask', title: 'Dati da chiedere al cliente, senza esporre quelli degli altri',
+        body: <>Elenca i dati che l’assistente deve chiedere. Per proteggere i dati personali chiedine sempre due che solo il cliente conosce insieme, per esempio {b('numero d’ordine ed email')}, e fai controllare al tuo sistema che corrispondano: mai solo uno dei due, altrimenti chiunque potrebbe provare numeri a caso e leggere gli ordini degli altri. Non chiedere più del necessario.</>,
+        art: (
+          <Art label="La chat: l’assistente chiede numero d’ordine ed email prima di leggere l’ordine">
+            <Phone title="Assistente" sub="online">
+              <Bubble me>Dov’è il mio ordine?</Bubble>
+              <Bubble>Mi dai il numero dell’ordine e l’email che hai usato?</Bubble>
+              <Bubble me hl>1043, maria@esempio.it</Bubble>
+              <Bubble>È stato spedito ieri: il tracking è XY123.</Bubble>
+            </Phone>
+          </Art>
+        ),
+      },
+      { id: 'test', title: 'Prova con dati di esempio e scegli cosa può dire', body: <>Premi {b('Prova')}: vedi la risposta vera del sistema e scegli le parti che l’assistente può usare (es. stato, data di spedizione, tracking). Tutto il resto non lo vede. Sotto compare cosa risponderebbe a un cliente.</> },
+      { id: 'on', title: 'Attivala e provala in chat', body: <>Premi {b('Salva e attiva')}, poi apri la scheda {b('Prova')} e fai la domanda come un cliente. Nella Prova le letture sono vere e le azioni che modificano qualcosa sono simulate.</> },
+    ],
+    check: {
+      intro: 'Chiamiamo le azioni attive di sola lettura con i dati di esempio che hai salvato, e controlliamo che rispondano.',
+      ok: (i) => <>Funziona: {i?.results?.length === 1 ? 'l’azione risponde' : `le azioni (${i?.results?.length || 0}) rispondono`} correttamente.</>,
+      codes: {
+        none: 'Non c’è ancora nessuna azione di sola lettura attiva con dati di esempio da provare.',
+        failed: (i) => <>Qualcosa non risponde: {(i?.results || []).filter((r) => !r.ok).map((r) => `«${r.name}» (${apiError(r)})`).join('; ')}.</>,
+        error: 'La verifica non è riuscita: riprova tra poco.',
+      },
+    },
+    troubles: [
+      { q: 'La prova risponde 401 o 403', a: 'La chiave d’accesso manca, è sbagliata o non ha i permessi. Controlla il tipo di accesso (token, chiave in un’intestazione…) e incolla di nuovo la chiave.' },
+      { q: 'La prova risponde 404', a: 'L’indirizzo non è giusto, oppure con i dati di esempio non c’è niente. Controlla le parti tra doppie graffe e prova con un caso che sai esistere.' },
+      { q: 'L’assistente non usa l’azione', a: 'Riscrivi «quando usarla» con le parole dei clienti («dov’è il mio pacco», «a che punto è l’ordine») e controlla che l’azione sia attiva.' },
+      { q: 'L’assistente dice cose che non sono nella risposta', a: 'Vede solo le parti che hai spuntato: se manca un’informazione, aggiungila al passaggio della prova. Se una parte non deve uscire, togli la spunta.' },
+      { q: 'Il sistema è sulla nostra rete interna', a: 'Per sicurezza chiamiamo solo indirizzi https raggiungibili da internet: reti interne, localhost e indirizzi privati non sono ammessi, nemmeno tramite un reindirizzamento. Serve un indirizzo pubblico protetto da una chiave.' },
+      { q: 'Cosa succede se il sistema non risponde?', a: 'Aspettiamo al massimo 10 secondi. Il cliente non vede errori tecnici: l’assistente si scusa e propone di lasciare un recapito. Il dettaglio lo trovi nel registro qui sotto.' },
+    ],
+    handoff: {
+      intro: 'Incolla l’indirizzo del sistema e, se c’è, il link alla documentazione. La chiave d’accesso non scriverla qui.',
+      fields: [
+        { key: 'api_url', label: 'Indirizzo del sistema', placeholder: 'https://negozio.it/api/orders', pattern: /^https:\/\/[^\s<>"']{4,500}$/, bad: 'Serve un indirizzo che inizia con https://.' },
+        { key: 'docs_url', label: 'Link alla documentazione', placeholder: 'https://…', pattern: /^https?:\/\/[^\s<>"']{4,500}$/, bad: 'Incolla il link intero, con https://.' },
+      ],
+    },
+  },
+}
+
+export function apiError(r) {
+  const c = String(r?.code || '')
+  if (c === 'timeout') return 'nessuna risposta entro 10 secondi'
+  if (c === 'private') return 'indirizzo di una rete interna, non ammesso'
+  if (c === 'not_https') return 'serve un indirizzo https'
+  if (c === 'dns') return 'il nome non esiste'
+  if (c === 'too_big') return 'risposta troppo grande (oltre 256 KB)'
+  if (c === 'bad_url') return 'indirizzo non valido'
+  if (c === 'redirects') return 'troppi reindirizzamenti'
+  if (c === 'sample') return 'mancano i dati di esempio'
+  const m = c.match(/^http_(\d+)$/)
+  if (m) return ({ 401: 'accesso rifiutato (401): controlla la chiave', 403: 'accesso rifiutato (403): controlla i permessi della chiave', 404: 'non trovato (404)', 429: 'troppe richieste (429)' })[m[1]] || `il sistema ha risposto con un errore (${m[1]})`
+  return 'connessione non riuscita'
+}
+
 // ------------------------------------------------------------------ in arrivo
 
 const soon = (key, group, name, tagline) => ({ key, group, name, tagline, soon: true, status: () => 'soon' })
@@ -540,7 +781,7 @@ export const INTEGRATIONS = [
   site, pageChat, telegram, whatsapp, metaChannel('instagram', 'Instagram'), metaChannel('messenger', 'Messenger'),
   soon('email', 'canali', 'Email', 'Risposte alle email che arrivano alla tua casella.'),
   calendar,
-  soon('webhook', 'azioni', 'Webhook e API', 'Manda i dati delle conversazioni ai tuoi sistemi, o leggi i dati dei tuoi gestionali.'),
+  webhook, api,
   soon('shopify', 'azioni', 'Shopify', 'Prodotti, disponibilità e stato degli ordini del tuo negozio.'),
   soon('woocommerce', 'azioni', 'WooCommerce', 'Prodotti e ordini del negozio WordPress.'),
   soon('stripe', 'azioni', 'Stripe', 'Link di pagamento per caparre e servizi, direttamente in chat.'),

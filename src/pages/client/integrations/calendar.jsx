@@ -164,7 +164,7 @@ export function useCalendarModel(client, setToast) {
   const extras = row ? (
     <>
       <Bookings client={client} reload={reload} onChange={() => setReload((n) => n + 1)} setToast={setToast} />
-      <Registry client={client} reload={reload} />
+      <Registry client={client} reload={reload} kind="booking" />
     </>
   ) : null
 
@@ -396,30 +396,32 @@ export function Bookings({ client, reload, onChange, setToast }) {
   )
 }
 
-const OPS = { book: 'Prenotazione', reschedule: 'Spostamento', cancel: 'Cancellazione', contact: 'Richiesta di contatto' }
+const OPS = { book: 'Prenotazione', reschedule: 'Spostamento', cancel: 'Cancellazione', contact: 'Richiesta di contatto', read: 'Lettura', call: 'Operazione' }
 const STATUS = {
   pending: ['In attesa di conferma', 'yellow'], running: ['In corso', 'blue'], done: ['Fatta', 'green'], failed: ['Non riuscita', 'red'],
   cancelled: ['Annullata dal cliente', 'muted'], expired: ['Scaduta senza conferma', 'muted'], superseded: ['Sostituita da un’altra richiesta', 'muted'],
 }
-export function Registry({ client, reload }) {
+/** The log of wa_action_runs, of one kind of action ('booking', 'api'), or of all when kind is not given. */
+export function Registry({ client, reload, kind, title = 'Registro delle azioni', empty }) {
   const [runs, setRuns] = useState(null)
   const [filter, setFilter] = useState('all')
   useEffect(() => {
     let q = supabase.from('wa_action_runs').select('*').eq('client_id', client.id).eq('is_test', false).order('created_at', { ascending: false }).limit(200)
+    if (kind) q = q.eq('kind', kind)
     if (filter === 'done') q = q.eq('status', 'done')
     else if (filter === 'failed') q = q.eq('status', 'failed')
     else q = q.neq('status', 'superseded')
     q.then(({ data, error }) => setRuns(error ? [] : data || []))
-  }, [client.id, filter, reload])
+  }, [client.id, filter, reload, kind])
   return (
     <section className="card" aria-labelledby="act-log-h" style={{ marginTop: 16 }}>
       <div className="row wrap" style={{ justifyContent: 'space-between', gap: 12, marginBottom: 10 }}>
-        <h2 className="card-title" id="act-log-h" style={{ margin: 0 }}>Registro delle azioni</h2>
+        <h2 className="card-title" id="act-log-h" style={{ margin: 0 }}>{title}</h2>
         <select className="select" style={{ width: 'auto' }} aria-label="Filtra il registro" value={filter} onChange={(e) => setFilter(e.target.value)}>
           <option value="all">Tutte</option><option value="done">Fatte</option><option value="failed">Non riuscite</option>
         </select>
       </div>
-      {!runs ? <div className="secondary">Caricamento…</div> : !runs.length ? <div className="secondary small">Ancora niente: qui compaiono tutte le operazioni chieste all’assistente, anche quelle annullate o non riuscite.</div> : (
+      {!runs ? <div className="secondary">Caricamento…</div> : !runs.length ? <div className="secondary small">{empty || 'Ancora niente: qui compaiono tutte le operazioni chieste all’assistente, anche quelle annullate o non riuscite.'}</div> : (
         <div className="table-scroll">
           <table className="table stack">
             <thead><tr><th>Data</th><th>Operazione</th><th>Cliente</th><th>Dettagli</th><th>Esito</th></tr></thead>
@@ -429,7 +431,7 @@ export function Registry({ client, reload }) {
                 return (
                   <tr key={r.id}>
                     <td className="nowrap mono small" data-label="Data">{fmtDateTime(r.created_at)}</td>
-                    <td data-label="Operazione">{OPS[r.operation] || r.operation}{r.source === 'owner' && <div className="small secondary">dal titolare</div>}</td>
+                    <td data-label="Operazione">{r.kind === 'api' ? (r.summary?.title || r.input?.item_name || OPS[r.operation]) : (OPS[r.operation] || r.operation)}{r.source === 'owner' && <div className="small secondary">dal titolare</div>}</td>
                     <td data-label="Cliente">{r.customer_name || '—'}{r.customer_contact && <div className="small secondary mono">{r.customer_contact}</div>}</td>
                     <td data-label="Dettagli" className="small">
                       {(r.summary?.lines || []).filter((l) => l !== r.customer_name && l !== r.customer_contact).join(' · ') || r.input?.request || '—'}

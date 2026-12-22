@@ -49,6 +49,15 @@ export function Field({ label, value, hl, mono, tall, select }) {
 }
 export const Btn = ({ hl, primary, children }) => <span className={`mk-btn${primary ? ' primary' : ''}${hl ? ' mk-hl' : ''}`}>{children}</span>
 export const Row = ({ children, end }) => <div className={`mk-row${end ? ' end' : ''}`}>{children}</div>
+/** A spreadsheet: header row and a few rows, one of them highlighted (the row the webhook adds). */
+export function Grid({ cols, rows, hl }) {
+  return (
+    <div className="mk-grid" style={{ gridTemplateColumns: `repeat(${cols.length}, minmax(0, 1fr))` }}>
+      {cols.map((c) => <span key={c} className="mk-grid-h">{c}</span>)}
+      {rows.map((r, i) => r.map((v, j) => <span key={`${i}-${j}`} className={i === hl ? 'mk-hl' : ''}>{v}</span>))}
+    </div>
+  )
+}
 export function Menu({ items }) {
   return <div className="mk-menu">{items.map((it, i) => { const o = typeof it === 'string' ? { t: it } : it; return <div key={i} className={o.hl ? 'mk-hl' : ''}>{o.t}</div> })}</div>
 }
@@ -68,7 +77,8 @@ const P = {
   messenger: <><path d="M12 3.5c-4.8 0-8.5 3.5-8.5 8 0 2.4 1 4.5 2.8 6v3l2.8-1.5c.9.3 1.9.4 2.9.4 4.8 0 8.5-3.5 8.5-8s-3.7-7.9-8.5-7.9z" /><path d="m7.5 13.5 3-3.2 2.2 2.2 3.8-2.8-3 3.3-2.2-2.2z" /></>,
   email: <><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="m4 7 8 6 8-6" /></>,
   'google-calendar': <><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 9.5h17M8 3v4M16 3v4" /><path d="m9 14.5 2 2 4-4" /></>,
-  webhook: <><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" /></>,
+  webhook: <><circle cx="6" cy="17" r="2.2" /><circle cx="18" cy="17" r="2.2" /><circle cx="12" cy="6.5" r="2.2" /><path d="M10.9 8.5 7.2 15M13.1 8.5l3.7 6.5M8.2 17h7.6" /></>,
+  api: <><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" /></>,
   shopify: <><path d="M5 8h14l-1.2 11.5H6.2z" /><path d="M9 10V7a3 3 0 0 1 6 0v3" /></>,
   woocommerce: <><path d="M3.5 5h2.2l2 10h10.5l2-7H7" /><circle cx="9.5" cy="19" r="1.3" /><circle cx="16.5" cy="19" r="1.3" /></>,
   stripe: <><rect x="3" y="6" width="18" height="13" rx="2.5" /><path d="M3 10h18M7 15h4" /></>,

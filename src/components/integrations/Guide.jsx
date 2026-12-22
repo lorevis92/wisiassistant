@@ -55,13 +55,13 @@ function useStoredSet(key) {
   return [set, toggle]
 }
 
-function Tabs({ tabs }) {
+function Tabs({ tabs, label = 'Piattaforma del sito' }) {
   const [cur, setCur] = useState(tabs[0].id)
   const uid = useId()
   const t = tabs.find((x) => x.id === cur) || tabs[0]
   return (
     <div className="ig-tabs">
-      <div className="ig-tablist" role="tablist" aria-label="Piattaforma del sito">
+      <div className="ig-tablist" role="tablist" aria-label={label}>
         {tabs.map((x) => (
           <button key={x.id} type="button" role="tab" id={`${uid}-${x.id}`} aria-selected={x.id === t.id} aria-controls={`${uid}-panel`}
             className={x.id === t.id ? 'active' : ''} onClick={() => setCur(x.id)}>{x.label}</button>
@@ -115,7 +115,7 @@ export function GuideSteps({ steps, slots = {}, progressKey, connected, startOpe
                     )}
                   </div>
                   {s.art && <div className="ig-art">{s.art}</div>}
-                  {s.tabs && <div className="ig-step-wide"><Tabs tabs={s.tabs} /></div>}
+                  {s.tabs && <div className="ig-step-wide"><Tabs tabs={s.tabs} label={s.tabsLabel} /></div>}
                 </div>
               </li>
             )

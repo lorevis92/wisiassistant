@@ -8,6 +8,8 @@ import { INTEGRATIONS, GROUPS, STATUS, byKey, guideValues } from '../../lib/inte
 import { IntegrationIcon } from '../../components/integrations/Art'
 import { GuideIntro, GuideSteps, GuideCheck, GuideTroubles, CheckResult } from '../../components/integrations/Guide'
 import { useCalendarModel } from './integrations/calendar'
+import { useWebhookModel } from './integrations/webhook'
+import { useApiModel } from './integrations/api'
 
 /**
  * Integrazioni: everything that connects the assistant to the outside world, apart from its own settings.
@@ -33,8 +35,12 @@ function useSummary(client) {
     const chats = () => supabase.from('wa_conversations').select('id', { count: 'exact', head: true }).eq('client_id', client.id).eq('channel', 'web')
     Promise.all([
       chats().eq('is_test', false).then((r) => (r.error ? chats() : r)), // is_test: migration 0023
-      supabase.from('wa_actions').select('enabled, config').eq('client_id', client.id).eq('kind', 'booking').maybeSingle(),
-    ]).then(([c, a]) => { if (alive) setS({ client, webChats: (c.count || 0) > 0, booking: a.error ? null : a.data }) })
+      supabase.from('wa_actions').select('kind, enabled, config').eq('client_id', client.id),
+    ]).then(([c, a]) => {
+      if (!alive) return
+      const actions = Object.fromEntries((a.error ? [] : a.data || []).map((r) => [r.kind, r]))
+      setS({ client, webChats: (c.count || 0) > 0, booking: actions.booking || null, actions })
+    })
     return () => { alive = false }
   }, [client])
   return s
@@ -95,6 +101,8 @@ const MODELS = {
   instagram: (client, reload, setToast) => useMetaModel(client, reload, setToast, 'instagram'),
   messenger: (client, reload, setToast) => useMetaModel(client, reload, setToast, 'messenger'),
   'google-calendar': (client, reload, setToast) => useCalendarModel(client, setToast),
+  webhook: (client, reload, setToast) => useWebhookModel(client, setToast),
+  api: (client, reload, setToast) => useApiModel(client, setToast),
 }
 
 function Detail({ def, client, reload, summary }) {
@@ -349,7 +357,7 @@ function ShareGuide({ client, def, setToast }) {
     <>
       <button type="button" className="btn" onClick={() => setOpen(true)}>Manda la guida al cliente</button>
       <Modal open={open} title="Manda la guida al cliente" onClose={() => setOpen(false)}>
-        <p className="secondary" style={{ marginTop: 0 }}>Per quando l’assistente lo configuri tu ma {def.key === 'sito' ? 'il sito' : def.key === 'google-calendar' ? 'il calendario' : def.key === 'telegram' ? 'il bot' : 'il numero'} è del tuo cliente. Il link apre una pagina con la sola guida e i dati da copiare: niente accesso all’account, alle conversazioni o alle impostazioni. {def.guide.handoff?.fields?.length ? 'Alla fine il cliente può mandarti quello che serve, e lo trovi in questa pagina.' : 'Alla fine il cliente può avvisarti che ha finito.'}</p>
+        <p className="secondary" style={{ marginTop: 0 }}>Per quando l’assistente lo configuri tu ma {def.shareWhat || (def.key === 'sito' ? 'il sito' : def.key === 'google-calendar' ? 'il calendario' : def.key === 'telegram' ? 'il bot' : 'il numero')} è del tuo cliente. Il link apre una pagina con la sola guida e i dati da copiare: niente accesso all’account, alle conversazioni o alle impostazioni. {def.guide.handoff?.fields?.length ? 'Alla fine il cliente può mandarti quello che serve, e lo trovi in questa pagina.' : 'Alla fine il cliente può avvisarti che ha finito.'}</p>
         {error === 'migration' ? <div className="callout warn">Per creare i link serve la migrazione <span className="mono">0037_guide_links.sql</span>.</div>
           : link === undefined ? <div className="secondary">Caricamento…</div>
             : link ? (

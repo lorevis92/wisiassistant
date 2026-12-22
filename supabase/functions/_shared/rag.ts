@@ -6,6 +6,7 @@ import { handoffEnabled } from './policy.ts'
 import { answerQuestion } from './answer.ts'
 import { getFeatures, withFeatures } from './features.ts'
 import { langOf, pendingConfirmBlock, pendingReply, prepareActions, t } from './actions/index.ts'
+import { emit as emitEvent } from './actions/events.ts'
 import { blocksToText, buttonTalkFilter, hasButtons, mentionsButtons, stripButtonTalk } from './actions/blocks.ts'
 import { appUrl } from './brand.ts'
 
@@ -87,9 +88,13 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
     if (ins.error && geo.country) ins = await sb.from('wa_conversations').insert(row).select().single() // 0021 not run yet
     conv = ins.data
     if (lead?.email || lead?.phone) await sb.from('wa_leads').insert({ client_id: client.id, conversation_id: conv.id, name: lead.name, email: lead.email, phone: lead.phone, channel: b.channel || 'web' })
+    // webhooks (events.ts): sent in the background, the answer never waits for them; Prova records them as simulated
+    emitEvent(sb, client, 'conversation.started', { conversation_id: conv.id, channel: conv.channel, page_url: conv.page_url || null, first_message: String(content).slice(0, 1000) }, { isTest })
+    if (lead?.email || lead?.phone) emitEvent(sb, client, 'contact.created', { name: lead.name || null, email: lead.email || null, phone: lead.phone || null, request: null, source: 'form', conversation_id: conv.id, channel: conv.channel })
   } else if (lead?.email && !conv.lead_email) {
     await sb.from('wa_conversations').update({ lead_name: lead.name, lead_email: lead.email, lead_phone: lead.phone || null }).eq('id', conv.id)
     await sb.from('wa_leads').insert({ client_id: client.id, conversation_id: conv.id, name: lead.name, email: lead.email, phone: lead.phone, channel: conv.channel })
+    emitEvent(sb, client, 'contact.created', { name: lead.name || null, email: lead.email || null, phone: lead.phone || null, request: null, source: 'form', conversation_id: conv.id, channel: conv.channel })
   }
   emit('meta', { conversation_id: conv.id })
 
@@ -185,6 +190,8 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
   const saves: Promise<unknown>[] = [saveBot(sb, row)]
   // no-answer tracking + escalation
   if (!confident && userMsg?.id) saves.push(sb.from('wa_messages').update({ no_answer: true }).eq('id', userMsg.id))
+  if (!confident) emitEvent(sb, client, 'question.unanswered', { conversation_id: conv.id, channel: conv.channel, question: String(content).slice(0, 1000) }, { isTest })
+  if ((wantsHuman || shouldEscalate) && conv.status !== 'escalated') emitEvent(sb, client, 'handoff.requested', { conversation_id: conv.id, channel: conv.channel, reason: wantsHuman ? 'Richiesta esplicita di un operatore' : 'Il bot non ha trovato risposte nella knowledge base', last_message: String(content).slice(0, 1000) }, { isTest })
   if (shouldEscalate) {
     const reason = wantsHuman ? 'Richiesta esplicita di un operatore' : 'Il bot non ha trovato risposte nella knowledge base'
     saves.push(sb.from('wa_conversations').update({ status: 'escalated', escalation_reason: reason }).eq('id', conv.id))

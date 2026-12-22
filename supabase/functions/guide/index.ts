@@ -17,12 +17,14 @@ import { serviceAccount } from '../_shared/actions/gcal.ts'
  * Deploy: supabase functions deploy guide --no-verify-jwt
  */
 
-const SHARE = new Set(['sito', 'telegram', 'whatsapp', 'google-calendar'])
+const SHARE = new Set(['sito', 'telegram', 'whatsapp', 'google-calendar', 'webhook', 'api'])
 const HANDOFF: Record<string, Record<string, RegExp>> = {
   'google-calendar': { calendar_id: /^[^\s<>"']{3,300}$/ },
   telegram: { bot_token: /^\d{4,15}:[A-Za-z0-9_-]{20,80}$/ },
   whatsapp: { phone_id: /^\d{5,40}$/, token: /^[A-Za-z0-9_\-.|]{20,1000}$/ },
   sito: {},
+  webhook: { webhook_url: /^https:\/\/[^\s<>"']{4,500}$/ },
+  api: { api_url: /^https:\/\/[^\s<>"']{4,500}$/, docs_url: /^https?:\/\/[^\s<>"']{4,500}$/ },
 }
 const verifyToken = () => Deno.env.get('META_VERIFY_TOKEN') || 'wisi-assistant'
 const webhookUrl = (name: string, slug: string) => `${SUPABASE_URL}/functions/v1/${name}?client=${encodeURIComponent(slug)}`

@@ -4,7 +4,9 @@ import { checkCalendar, GcalError, serviceAccount } from '../_shared/actions/gca
 import { ownerCancel, previewSlots, settings } from '../_shared/actions/booking.ts'
 import { saveSecret, secretsConfigured } from '../_shared/actions/secrets.ts'
 import { customerMail, mailSettings, ownerMail, sampleBooking, senderFor } from '../_shared/actions/mail.ts'
-import { sendEmail } from '../_shared/common.ts'
+import { sendEmail, requireServiceRole } from '../_shared/common.ts'
+import { EVENTS, endpointsOf, payloadOf, redeliver, retryDue, rotateKey, sampleData, sendTest } from '../_shared/actions/events.ts'
+import { itemsOf, testItem, type ApiItem } from '../_shared/actions/api.ts'
 
 /**
  * Impostazioni › Azioni (members with access to the client). The configuration itself is saved by the app in
@@ -17,7 +19,15 @@ import { sendEmail } from '../_shared/common.ts'
  *  - mail_preview   { client_id, mail: { from_name, reply_to } } → the booking emails as they would leave (unsaved values
  *                                                                  included): customer confirmation and owner notification
  *  - mail_test      { client_id, to, mail }                      → sends both to one address, with a sample booking
- *  - set_secret     { client_id, action_id, name, value }      → stores an encrypted credential (future actions)
+ *  - secrets        { client_id, kind }                        → which credentials are saved (name, hint, date), never values
+ *  - webhook_key    { client_id, endpoint_id }                 → creates / replaces an endpoint's signing key, returned once
+ *  - webhook_test   { client_id, endpoint_id?, event? }        → sends a test event now and waits for the answer
+ *  - webhook_resend { client_id, delivery_id }                 → "Invia di nuovo"
+ *  - webhook_samples {}                                         → example data of every event
+ *  - webhook_retry  (service role, job wa_webhook_retries)     → tries again the failed deliveries whose time has come
+ *  - api_test       { client_id, item, sample, secret?, confirm_write?, question? } → calls a draft API action with
+ *                                                                  sample data: answer, fields, what the assistant would say
+ *  - set_secret     { client_id, action_id, name, value }      → stores an encrypted credential (API keys of the actions)
  *  - delete_secret  { client_id, action_id, name }
  * Deploy: supabase functions deploy actions
  */
@@ -32,6 +42,13 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
   let b: any
   try { b = await req.json() } catch { return err('JSON non valido') }
+  // the scheduler's job, no client: webhooks to try again
+  if (b?.mode === 'webhook_retry') {
+    const denied = requireServiceRole(req)
+    if (denied) return denied
+    try { return json(await retryDue(admin())) } catch (e) { console.error(e); return err((e as Error).message, 500) }
+  }
+  if (b?.mode === 'webhook_samples') return json({ events: EVENTS.map((e) => ({ ...e, payload: payloadOf(e.type, { id: '00000000-0000-4000-8000-000000000000', name: 'Il tuo assistente' }, sampleData(e.type), { id: 'evt_esempio', test: false }) })) })
   const denied = await requireClientAccess(req, b?.client_id)
   if (denied) return denied
   const sb = admin()
@@ -90,6 +107,37 @@ Deno.serve(async (req) => {
         await sendEmail([to], `[Prova] ${cust.subject}`, cust.html, cust.text, cust.attachments, { from: sender.from, replyTo: ms.replyTo })
         await sendEmail([to], `[Prova] ${own.subject}`, own.html, own.text, [], { from: sender.from, replyTo: [sample.customer_contact] })
         return json({ ok: true, from: sender.from, reply_to: ms.replyTo })
+      }
+      case 'secrets': {
+        const kind = String(b.kind || '')
+        const row = await action(kind)
+        if (!row) return json({ secrets: [], configured: secretsConfigured() })
+        const { data } = await sb.from('wa_action_secrets').select('name,hint,updated_at').eq('action_id', row.id)
+        return json({ secrets: data || [], configured: secretsConfigured() })
+      }
+      case 'webhook_key': {
+        const row = await action('webhook')
+        const ep = endpointsOf(row).find((e) => e.id === b.endpoint_id)
+        if (!row || !ep) return err('Salva prima l’indirizzo', 404)
+        if (!secretsConfigured()) return err('Le chiavi di firma non sono ancora attive sulla piattaforma (segreto ACTIONS_SECRET_KEY)', 503)
+        return json({ key: await rotateKey(sb, row.id, ep.id) })
+      }
+      case 'webhook_test': {
+        const row = await action('webhook')
+        if (!row || !endpointsOf(row).length) return json({ ok: false, code: 'none', results: [] })
+        const results = await sendTest(sb, client, row, { endpointId: b.endpoint_id, type: b.event })
+        if (!results.length) return json({ ok: false, code: 'none', results })
+        return json({ ok: results.every((r) => r.ok), code: results.every((r) => r.ok) ? null : 'failed', results })
+      }
+      case 'webhook_resend':
+        return json(await redeliver(sb, client, String(b.delivery_id || '')))
+      case 'api_test': {
+        const row = await action('api')
+        const raw = b.item && typeof b.item === 'object' ? b.item : itemsOf(row).find((i) => i.id === b.item_id)
+        if (!raw) return err('Azione non trovata', 404)
+        const item = { ...raw, id: /^[a-z0-9]{4,20}$/.test(String(raw.id)) ? raw.id : 'draft' } as ApiItem
+        const sample = b.sample && typeof b.sample === 'object' ? b.sample : {}
+        return json(await testItem(sb, client, row, item, sample, { secret: typeof b.secret === 'string' ? b.secret.slice(0, 4000) : undefined, confirmWrite: b.confirm_write === true, question: typeof b.question === 'string' ? b.question.slice(0, 300) : undefined }))
       }
       case 'set_secret':
       case 'delete_secret': {
