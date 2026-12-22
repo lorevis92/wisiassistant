@@ -3,6 +3,8 @@ import { admin, json, err, CORS, requireClientAccess, emailStatus } from '../_sh
 import { checkCalendar, GcalError, serviceAccount } from '../_shared/actions/gcal.ts'
 import { ownerCancel, previewSlots, settings } from '../_shared/actions/booking.ts'
 import { saveSecret, secretsConfigured } from '../_shared/actions/secrets.ts'
+import { customerMail, mailSettings, ownerMail, sampleBooking, senderFor } from '../_shared/actions/mail.ts'
+import { sendEmail } from '../_shared/common.ts'
 
 /**
  * Impostazioni › Azioni (members with access to the client). The configuration itself is saved by the app in
@@ -12,6 +14,9 @@ import { saveSecret, secretsConfigured } from '../_shared/actions/secrets.ts'
  *  - check          { client_id, calendar_id }                 → reads the calendar and writes/deletes a test event
  *  - preview        { client_id, service_id? }                 → next 7 days of free times, as the assistant sees them
  *  - cancel_booking { client_id, booking_id }                  → the owner cancels an appointment (calendar included)
+ *  - mail_preview   { client_id, mail: { from_name, reply_to } } → the booking emails as they would leave (unsaved values
+ *                                                                  included): customer confirmation and owner notification
+ *  - mail_test      { client_id, to, mail }                      → sends both to one address, with a sample booking
  *  - set_secret     { client_id, action_id, name, value }      → stores an encrypted credential (future actions)
  *  - delete_secret  { client_id, action_id, name }
  * Deploy: supabase functions deploy actions
@@ -64,6 +69,27 @@ Deno.serve(async (req) => {
         const row = await action()
         if (!row) return err('Azione non trovata', 404)
         return json(await ownerCancel(sb, client, row, String(b.booking_id || '')))
+      }
+      case 'mail_preview':
+      case 'mail_test': {
+        const row = await action()
+        const config = { ...(row?.config || {}), mail: { ...(row?.config?.mail || {}), from_name: String(b.mail?.from_name ?? row?.config?.mail?.from_name ?? '').slice(0, 70), reply_to: String(b.mail?.reply_to ?? row?.config?.mail?.reply_to ?? '').slice(0, 300) }, ...(b.notify_email != null ? { notify_email: String(b.notify_email).slice(0, 300) } : {}) }
+        const lang = ['it', 'en', 'de', 'fr'].includes(String(client.language || '').slice(0, 2)) ? String(client.language).slice(0, 2) : 'it'
+        const sample = sampleBooking(config, config.timezone || client.timezone || 'Europe/Rome')
+        const cust = customerMail('booked', sample, client, config, lang)
+        const notice = { subject: 'Nuova prenotazione', title: `${sample.customer_name} ha prenotato ${sample.service_name}`, lines: [`Quando: ${cust.subject.split(': ').slice(1).join(': ')}`, `Cliente: ${sample.customer_name} · ${sample.customer_contact}`, `Codice: ${sample.code}`], replyTo: sample.customer_contact }
+        const own = ownerMail(notice, client, config, true)
+        const ms = mailSettings(client, config)
+        const sender = senderFor(client, config)
+        if (b.mode === 'mail_preview') {
+          return json({ from: sender.from, from_name: sender.name, address: sender.address, reply_to: ms.replyTo, notify_to: ms.notifyTo, email: emailStatus(), customer: { subject: cust.subject, html: cust.html }, owner: { subject: own.subject, html: own.html } })
+        }
+        const to = String(b.to || '').trim()
+        if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/.test(to)) return err('Indirizzo email non valido')
+        if (!emailStatus().configured) return err(emailStatus().reason || 'L’invio delle email non è configurato', 503)
+        await sendEmail([to], `[Prova] ${cust.subject}`, cust.html, cust.text, cust.attachments, { from: sender.from, replyTo: ms.replyTo })
+        await sendEmail([to], `[Prova] ${own.subject}`, own.html, own.text, [], { from: sender.from, replyTo: [sample.customer_contact] })
+        return json({ ok: true, from: sender.from, reply_to: ms.replyTo })
       }
       case 'set_secret':
       case 'delete_secret': {

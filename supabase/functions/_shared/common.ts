@@ -582,16 +582,25 @@ export function emailStatus() {
 
 export class EmailNotConfigured extends Error {}
 
-export type EmailAttachment = { filename: string; content: Uint8Array }
+export type EmailAttachment = { filename: string; content: Uint8Array; contentType?: string }
 const toBase64 = (b: Uint8Array) => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s) }
 
-export async function sendEmail(to: string[], subject: string, html: string, text?: string, attachments: EmailAttachment[] = []) {
+/**
+ * Sends one email through Resend. `opts.from` replaces the platform sender (an email on behalf of a business: see
+ * actions/mail.ts), `opts.replyTo` is where the answers go.
+ */
+export async function sendEmail(to: string[], subject: string, html: string, text?: string, attachments: EmailAttachment[] = [], opts: { from?: string; replyTo?: string[] } = {}) {
   const key = Deno.env.get('RESEND_API_KEY')
-  const from = fromEmail()
+  const from = opts.from || fromEmail()
   if (!key) throw new EmailNotConfigured(emailStatus().reason || 'RESEND_API_KEY mancante')
+  const replyTo = (opts.replyTo || []).filter(Boolean)
   const r = await fetch('https://api.resend.com/emails', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ from, to, subject, html, text, ...(attachments.length ? { attachments: attachments.map((a) => ({ filename: a.filename, content: toBase64(a.content) })) } : {}) }),
+    body: JSON.stringify({
+      from, to, subject, html, text,
+      ...(replyTo.length ? { reply_to: replyTo } : {}),
+      ...(attachments.length ? { attachments: attachments.map((a) => ({ filename: a.filename, content: toBase64(a.content), ...(a.contentType ? { content_type: a.contentType } : {}) })) } : {}),
+    }),
   })
   const j = await r.json()
   if (!r.ok) throw new Error(j.message || 'Resend error')

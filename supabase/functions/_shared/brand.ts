@@ -18,3 +18,13 @@ export const fromEmail = () => String(Deno.env.get('REPORT_FROM_EMAIL') || '').t
 
 /** The logo for emails (public/brand/wisiagent-email.png on the app), or '' when the address is not configured. */
 export const emailLogoUrl = () => (appUrl() ? `${appUrl()}/brand/wisiagent-email.png` : '')
+
+/**
+ * The bare address of the platform sender (REPORT_FROM_EMAIL without its name), for emails sent on behalf of a
+ * business: "Salone Marta" <that address>. The name shown is the business's; the address stays the platform's.
+ */
+export const fromAddress = () => {
+  const raw = fromEmail()
+  const m = raw.match(/<([^>]+)>/)
+  return (m ? m[1] : raw).trim()
+}

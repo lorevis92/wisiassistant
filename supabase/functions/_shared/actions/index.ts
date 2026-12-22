@@ -1,9 +1,8 @@
 // deno-lint-ignore-file no-explicit-any
-import { sendEmail, emailStatus, type ToolCall, type ToolDef } from '../common.ts'
-import { emailHtml, emailText, escHtml, p } from '../email.ts'
+import type { ToolCall, ToolDef } from '../common.ts'
+import { notifyOwnerMail, type OwnerNotice } from './mail.ts'
 import { type After, type Block, cleanAfter, cleanBlocks, hasButtons } from './blocks.ts'
 import { bookingAction } from './booking.ts'
-import { appUrl } from '../brand.ts'
 
 /**
  * AZIONI: what the assistant can DO during a conversation, through the model's tool calling.
@@ -53,8 +52,8 @@ export type PendingSpec = {
 }
 export type ToolOutcome = { result: Record<string, unknown>; blocks?: Block[]; pending?: PendingSpec }
 export type ExecOutcome =
-  | { ok: true; text: string; blocks?: Block[]; result?: Record<string, unknown>; notify?: { subject: string; title: string; lines: string[] }; after?: After }
-  | { ok: false; code: string; text: string; blocks?: Block[]; error: string; notify?: { subject: string; title: string; lines: string[] } }
+  | { ok: true; text: string; blocks?: Block[]; result?: Record<string, unknown>; notify?: OwnerNotice; after?: After }
+  | { ok: false; code: string; text: string; blocks?: Block[]; error: string; notify?: OwnerNotice }
 
 export interface ActionDef {
   kind: string
@@ -367,17 +366,6 @@ async function leaveContact(args: any, row: ActionRow, ctx: ActionCtx): Promise<
 }
 
 // ------------------------------------------------------------------ owner notification (email, when Resend is configured)
-export async function notifyOwner(sb: any, client: any, row: ActionRow | null, n: { subject: string; title: string; lines: string[] }) {
-  const to = String(row?.config?.notify_email || client.escalation_email || '').split(/[,;\s]+/).filter((x) => /@/.test(x))
-  if (!to.length || !emailStatus().configured) return
-  const app = appUrl()
-  const mail = {
-    preheader: n.title,
-    title: n.title,
-    brandSuffix: client.name,
-    body: [p(n.lines.filter(Boolean).map((l) => escHtml(l)).join('<br>'))],
-    button: app ? { label: 'Apri le azioni', url: escHtml(`${app}/clients/${client.id}/integrations/google-calendar`) } : undefined,
-    footer: `Ricevi questa email perché è l’indirizzo per le notifiche delle azioni di ${escHtml(client.name)} su WiSiAgent.`,
-  }
-  await sendEmail(to, `[${client.name}] ${n.subject}`, emailHtml(mail), emailText(mail))
+export async function notifyOwner(sb: any, client: any, row: ActionRow | null, n: OwnerNotice) {
+  await notifyOwnerMail(sb, client, row?.config || {}, n)
 }

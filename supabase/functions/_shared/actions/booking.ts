@@ -1,6 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
-import { sendEmail, emailStatus, type ToolDef } from '../common.ts'
-import { emailHtml, emailText, escHtml, p } from '../email.ts'
+import type { ToolDef } from '../common.ts'
+import { mailCustomer } from './mail.ts'
 import type { ActionCtx, ActionDef, ActionRow, ExecOutcome, ToolOutcome } from './index.ts'
 import { langOf, t as tGeneric } from './texts.ts'
 import type { Block } from './blocks.ts'
@@ -500,12 +500,12 @@ export const bookingAction: ActionDef = {
           await ctx.sb.from('wa_bookings').delete().eq('id', booking.id) // not in the calendar: the time is released
           throw e
         }
-        const mailed = await mailCustomer(ctx, booking, lang).catch((e) => { console.error('booking mail', e.message); return false })
+        const mailed = await mailCustomer('booked', booking, ctx.client, row.config, lang).catch((e) => { console.error('booking mail', e.message); return false })
         return {
           ok: true, text: T(lang).booked(svc.name, w, booking.code, mailed),
           after: receipt(lang, T(lang).done_book(), booking.code, true),
           result: { booking_id: booking.id, code: booking.code, start: booking.start_at, end: booking.end_at, customer_email: mailed },
-          notify: { subject: 'Nuova prenotazione', title: `${run.customer_name || 'Un cliente'} ha prenotato ${svc.name}`, lines: [`Quando: ${when(i.date, i.time, 'it')}`, `Cliente: ${who}`, `Codice: ${booking.code}`, i.notes ? `Note: ${i.notes}` : ''] },
+          notify: { subject: 'Nuova prenotazione', title: `${run.customer_name || 'Un cliente'} ha prenotato ${svc.name}`, lines: [`Quando: ${when(i.date, i.time, 'it')}`, `Cliente: ${who}`, `Codice: ${booking.code}`, i.notes ? `Note: ${i.notes}` : ''], replyTo: booking.customer_contact },
         }
       }
 
@@ -534,11 +534,12 @@ export const bookingAction: ActionDef = {
           await ctx.sb.from('wa_bookings').update(prev).eq('id', b.id) // calendar unchanged: keep the old time
           throw e
         }
+        await mailCustomer('moved', up.data, ctx.client, row.config, lang).catch((e) => console.error('booking mail', e.message))
         return {
           ok: true, text: T(lang).moved(w, b.code),
           after: receipt(lang, T(lang).done_move(), b.code, true),
           result: { booking_id: b.id, code: b.code, from: prev.start_at, to: next.start_at },
-          notify: { subject: 'Prenotazione spostata', title: `${b.customer_name || 'Un cliente'} ha spostato un appuntamento`, lines: [`${b.service_name}: da ${bookingView(b, cfg.tz, 'it').when} a ${when(i.date, i.time, 'it')}`, `Cliente: ${who}`, `Codice: ${b.code}`] },
+          notify: { subject: 'Prenotazione spostata', title: `${b.customer_name || 'Un cliente'} ha spostato un appuntamento`, lines: [`${b.service_name}: da ${bookingView(b, cfg.tz, 'it').when} a ${when(i.date, i.time, 'it')}`, `Cliente: ${who}`, `Codice: ${b.code}`], replyTo: b.customer_contact },
         }
       }
 
@@ -550,11 +551,12 @@ export const bookingAction: ActionDef = {
           try { await deleteEvent(cfg.calendarId, b.calendar_event_id) }
           catch (e) { calendarNote = `L'evento nel calendario non è stato cancellato (${(e as Error).message}): toglilo a mano.`; console.error('booking cancel event', (e as Error).message) }
         }
+        await mailCustomer('cancelled', b, ctx.client, row.config, lang).catch((e) => console.error('booking mail', e.message))
         return {
           ok: true, text: T(lang).cancelled(was.when),
           after: receipt(lang, T(lang).done_cancel(), b.code, false),
           result: { booking_id: b.id, code: b.code, ...(calendarNote ? { warning: calendarNote } : {}) },
-          notify: { subject: 'Prenotazione cancellata', title: `${b.customer_name || 'Un cliente'} ha cancellato un appuntamento`, lines: [`${b.service_name}: ${bookingView(b, cfg.tz, 'it').when}`, `Cliente: ${who}`, `Codice: ${b.code}`, calendarNote] },
+          notify: { subject: 'Prenotazione cancellata', title: `${b.customer_name || 'Un cliente'} ha cancellato un appuntamento`, lines: [`${b.service_name}: ${bookingView(b, cfg.tz, 'it').when}`, `Cliente: ${who}`, `Codice: ${b.code}`, calendarNote], replyTo: b.customer_contact },
         }
       }
       return fail('unknown_operation', `Operazione sconosciuta: ${run.operation}`)
@@ -580,28 +582,9 @@ async function slotTaken(ctx: ActionCtx, row: ActionRow, cfg: Cfg, svc: Svc, ymd
 function eventFor(ctx: ActionCtx, b: any) {
   return {
     summary: `${b.service_name} · ${b.customer_name || 'Cliente'}`,
-    description: [`Prenotato tramite l'assistente di ${ctx.client.name} (WiSiAgent).`, b.customer_name ? `Cliente: ${b.customer_name}` : '', b.customer_contact ? `Recapito: ${b.customer_contact}` : '', b.notes ? `Note: ${b.notes}` : '', `Codice prenotazione: ${b.code}`].filter(Boolean).join('\n'),
+    description: [`Prenotato tramite l'assistente di ${ctx.client.name}.`, b.customer_name ? `Cliente: ${b.customer_name}` : '', b.customer_contact ? `Recapito: ${b.customer_contact}` : '', b.notes ? `Note: ${b.notes}` : '', `Codice prenotazione: ${b.code}`].filter(Boolean).join('\n'),
     start: Date.parse(b.start_at), end: Date.parse(b.end_at), timezone: b.timezone, bookingId: b.id,
   }
-}
-
-/** Confirmation email to the visitor, when the contact is an email and email sending is configured. */
-async function mailCustomer(ctx: ActionCtx, b: any, lang: string) {
-  if (!isEmail(String(b.customer_contact || '')) || !emailStatus().configured) return false
-  const v = bookingView(b, b.timezone, lang)
-  const mail = {
-    preheader: T(lang).mail_subject(b.service_name, v.when),
-    title: T(lang).card_booked(),
-    brandSuffix: ctx.client.name,
-    body: [
-      p(`${escHtml(b.customer_name || '')}${b.customer_name ? ', ' : ''}${escHtml(T(lang).mail_intro(ctx.client.name))}`),
-      p(`<b>${escHtml(b.service_name)}</b><br>${escHtml(cap(v.when))}<br>${escHtml(T(lang).code(b.code))}`),
-      p(escHtml(T(lang).mail_hint())),
-    ],
-    footer: escHtml(ctx.client.name),
-  }
-  await sendEmail([b.customer_contact], T(lang).mail_subject(b.service_name, v.when), emailHtml(mail), emailText(mail))
-  return true
 }
 
 /** Free times preview for the owner (Impostazioni › Azioni › Anteprima): the same engine the assistant uses. */
@@ -626,11 +609,18 @@ export async function ownerCancel(sb: any, client: any, row: ActionRow, bookingI
     try { await deleteEvent(cfg.calendarId, b.calendar_event_id) }
     catch (e) { warning = `L'evento nel calendario non è stato cancellato: toglilo a mano (${(e as Error).message}).` }
   }
+  // the customer hears it from the business, in the language of the booking's conversation when known
+  let lang = langOf(null, client)
+  if (b.run_id) {
+    const { data: r } = await sb.from('wa_action_runs').select('input').eq('id', b.run_id).maybeSingle()
+    lang = langOf(r?.input?.language, client)
+  }
+  const mailed = await mailCustomer('cancelled', b, client, row.config, lang, { byOwner: true }).catch((e) => { console.error('booking mail', e.message); return false })
   await sb.from('wa_action_runs').insert({
     client_id: client.id, action_id: row.id, kind: 'booking', operation: 'cancel', conversation_id: b.conversation_id, status: 'done', source: 'owner',
     summary: { title: 'Cancellata dal titolare', lines: [b.service_name, bookingView(b, cfg.tz, 'it').when, `Codice ${b.code}`] },
     input: { booking_id: b.id, code: b.code }, result: { booking_id: b.id, ...(warning ? { warning } : {}) },
     customer_name: b.customer_name, customer_contact: b.customer_contact, decided_at: new Date().toISOString(), finished_at: new Date().toISOString(),
   })
-  return { ok: true, warning }
+  return { ok: true, warning, customer_mailed: mailed }
 }

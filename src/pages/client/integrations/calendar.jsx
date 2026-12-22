@@ -5,6 +5,7 @@ import { ConfirmModal } from '../../../components/ui'
 import { PLANS } from '../../../lib/plans'
 import { CheckResult } from '../../../components/integrations/Guide'
 import { byKey } from '../../../lib/integrations'
+import { useAuth } from '../../../lib/auth'
 
 /**
  * Integrazioni › Google Calendar (migration 0036): bookings in the owner's calendar. The configuration (not secret) is
@@ -34,6 +35,8 @@ function formFrom(row, client) {
     contact: c.contact || 'any',
     closed_dates: (c.closed_dates || []).join('\n'),
     notify_email: c.notify_email || '',
+    mail_from_name: c.mail?.from_name || '',
+    mail_reply_to: c.mail?.reply_to || '',
   }
 }
 
@@ -50,6 +53,7 @@ function configFrom(f) {
     contact: f.contact,
     closed_dates: [...new Set(f.closed_dates.split(/[\s,;]+/).map((x) => x.trim()).filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)))].sort(),
     notify_email: f.notify_email.trim(),
+    mail: { from_name: f.mail_from_name.trim(), reply_to: f.mail_reply_to.trim() },
   }
 }
 
@@ -98,7 +102,8 @@ export function useCalendarModel(client, setToast) {
     const miss = missing(cfg)
     if (nextEnabled && miss.length) { setError(`Per attivare le prenotazioni manca ${miss.join(', ')}.`); return false }
     setBusy('save')
-    const payload = { client_id: client.id, kind: 'booking', enabled: nextEnabled, config: cfg, updated_at: new Date().toISOString() }
+    // keys of config.mail this form does not edit (the future own-domain sender) are kept
+    const payload = { client_id: client.id, kind: 'booking', enabled: nextEnabled, config: { ...cfg, mail: { ...(row?.config?.mail || {}), ...cfg.mail } }, updated_at: new Date().toISOString() }
     const { data, error: e } = await supabase.from('wa_actions').upsert(payload, { onConflict: 'client_id,kind' }).select('*').single()
     setBusy('')
     if (e) { setError(`Non salvato: ${e.message}`); return false }
@@ -252,14 +257,26 @@ function CalendarSettings({ client, f, set, row, miss, dirty, busy, error, info,
           <div className="hint">Di solito quello dell’assistente ({client.timezone || 'Europe/Rome'}).</div></div>
       </div>
 
-      <h3 className="act-h">Notifiche</h3>
+      <h3 className="act-h">Email delle prenotazioni</h3>
+      <p className="small secondary" style={{ margin: '0 0 12px', maxWidth: 620 }}>
+        Conferme, spostamenti e cancellazioni partono a nome dell’attività, con il suo logo e i suoi colori, senza il nostro nome. Al cliente arriva anche il file per aggiungere l’appuntamento al calendario.
+      </p>
+      <div className="grid2">
+        <div className="field"><label className="label" htmlFor="act-from">Nome del mittente</label>
+          <input id="act-from" className="input" maxLength={70} placeholder={client.name} value={f.mail_from_name} onChange={(e) => set('mail_from_name', e.target.value)} />
+          <div className="hint">Il nome che il cliente vede nella casella di posta. Vuoto: {client.name}.</div></div>
+        <div className="field"><label className="label" htmlFor="act-reply">Email per le risposte</label>
+          <input id="act-reply" className="input mono" placeholder={f.notify_email || client.escalation_email || 'info@tuaattivita.it'} value={f.mail_reply_to} onChange={(e) => set('mail_reply_to', e.target.value)} />
+          <div className="hint">Se il cliente risponde, la risposta arriva qui.{!f.mail_reply_to && (f.notify_email || client.escalation_email) ? ` Vuoto: ${f.notify_email || client.escalation_email}.` : ''}</div></div>
+      </div>
       <div className="field"><label className="label" htmlFor="act-mail">Email per le notifiche</label>
         <input id="act-mail" className="input mono" placeholder={client.escalation_email || 'tu@tuaattivita.it'} value={f.notify_email} onChange={(e) => set('notify_email', e.target.value)} />
         <div className="hint">
-          {info?.email?.configured === false ? 'L’invio delle email non è ancora configurato sulla piattaforma: le prenotazioni funzionano lo stesso e le trovi qui sotto.' : 'Ti scriviamo a ogni prenotazione, spostamento, cancellazione o operazione non riuscita.'}
+          {info?.email?.configured === false ? 'L’invio delle email non è ancora configurato sulla piattaforma: le prenotazioni funzionano lo stesso e le trovi qui sotto.' : 'Ti scriviamo a ogni prenotazione, spostamento, cancellazione o operazione non riuscita. Rispondendo alla notifica scrivi direttamente al cliente, se ha lasciato un’email.'}
           {!f.notify_email && client.escalation_email ? ` Vuoto: usiamo ${client.escalation_email}.` : ''}
         </div>
       </div>
+      <MailPreview client={client} f={f} />
 
       {error && <div className="callout danger" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
       <div className="row wrap" style={{ gap: 8 }}>
@@ -282,6 +299,58 @@ function CalendarSettings({ client, f, set, row, miss, dirty, busy, error, info,
   )
 }
 
+/** The booking emails as they would leave, with the values typed (saved or not), and "Invia una prova". */
+function MailPreview({ client, f }) {
+  const { session } = useAuth()
+  const [open, setOpen] = useState(false)
+  const [which, setWhich] = useState('customer')
+  const [data, setData] = useState(null)
+  const [to, setTo] = useState(session?.user?.email || '')
+  const [state, setState] = useState({ busy: '', msg: '', error: '' })
+  const mail = { from_name: f.mail_from_name, reply_to: f.mail_reply_to }
+
+  async function load() {
+    setState({ busy: 'preview', msg: '', error: '' })
+    try { setData(await callFunction('actions', { mode: 'mail_preview', client_id: client.id, mail, notify_email: f.notify_email })); setOpen(true); setState({ busy: '', msg: '', error: '' }) }
+    catch (e) { setState({ busy: '', msg: '', error: e.message }) }
+  }
+  async function test() {
+    setState({ busy: 'test', msg: '', error: '' })
+    try {
+      await callFunction('actions', { mode: 'mail_test', client_id: client.id, to: to.trim(), mail, notify_email: f.notify_email })
+      setState({ busy: '', msg: `Inviate a ${to.trim()}: la conferma per il cliente e la notifica per te.`, error: '' })
+    } catch (e) { setState({ busy: '', msg: '', error: e.message }) }
+  }
+  const cur = data?.[which]
+  return (
+    <div className="mail-prev">
+      <div className="row wrap" style={{ gap: 8 }}>
+        <button type="button" className="btn" disabled={!!state.busy} onClick={load}>{state.busy === 'preview' ? 'Preparo…' : open ? 'Aggiorna l’anteprima' : 'Vedi l’anteprima'}</button>
+        <input className="input mono" style={{ maxWidth: 260 }} aria-label="Indirizzo per la prova" placeholder="tu@esempio.it" value={to} onChange={(e) => setTo(e.target.value)} />
+        <button type="button" className="btn" disabled={!!state.busy || !to.trim()} onClick={test}>{state.busy === 'test' ? 'Invio…' : 'Invia una prova'}</button>
+      </div>
+      {state.msg && <div className="small" role="status" style={{ marginTop: 8 }}>{state.msg}</div>}
+      {state.error && <div className="callout danger" role="alert" style={{ marginTop: 8 }}>{state.error}</div>}
+      {open && data && (
+        <div className="mail-prev-box">
+          <div className="tabs" role="tablist" aria-label="Quale email">
+            <button type="button" role="tab" aria-selected={which === 'customer'} className={`tab${which === 'customer' ? ' active' : ''}`} onClick={() => setWhich('customer')}>Al cliente</button>
+            <button type="button" role="tab" aria-selected={which === 'owner'} className={`tab${which === 'owner' ? ' active' : ''}`} onClick={() => setWhich('owner')}>Notifica per te</button>
+          </div>
+          <dl className="mail-prev-head small">
+            <dt>Da</dt><dd className="mono">{data.from}</dd>
+            <dt>Risposte a</dt><dd className="mono">{which === 'owner' ? 'l’email del cliente, se l’ha lasciata' : data.reply_to.length ? data.reply_to.join(', ') : <span className="secondary">nessun indirizzo: aggiungi l’email per le risposte o per le notifiche</span>}</dd>
+            <dt>Oggetto</dt><dd>{cur.subject}</dd>
+            {which === 'customer' && <><dt>Allegato</dt><dd>appuntamento.ics (per aggiungerlo al calendario)</dd></>}
+          </dl>
+          <iframe title={which === 'customer' ? 'Anteprima dell’email al cliente' : 'Anteprima della notifica'} srcDoc={cur.html} sandbox="" className="mail-prev-frame" />
+          <div className="small secondary">Esempio con una prenotazione inventata. Il pulsante verso l’app compare solo a chi ha un account nella tua organizzazione.</div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function Bookings({ client, reload, onChange, setToast }) {
   const [list, setList] = useState(null)
   const [cancel, setCancel] = useState(null)
@@ -294,7 +363,7 @@ export function Bookings({ client, reload, onChange, setToast }) {
     setCancel(null)
     try {
       const r = await callFunction('actions', { mode: 'cancel_booking', client_id: client.id, booking_id: b.id })
-      setToast(r.warning || 'Appuntamento cancellato')
+      setToast(r.warning || (r.customer_mailed ? 'Appuntamento cancellato: il cliente è stato avvisato per email' : 'Appuntamento cancellato'))
       onChange()
     } catch (e) { setToast(`Non cancellato: ${e.message}`) }
   }
@@ -321,7 +390,7 @@ export function Bookings({ client, reload, onChange, setToast }) {
         </div>
       )}
       <ConfirmModal open={!!cancel} title="Cancellare l’appuntamento?" confirmLabel="Cancella appuntamento" onConfirm={doCancel} onClose={() => setCancel(null)}>
-        {cancel && <p>{cancel.service_name}, {when(cancel)}, {cancel.customer_name}. L’evento viene tolto anche dal calendario. Il cliente non viene avvisato in automatico: scrivigli tu ({cancel.customer_contact}).</p>}
+        {cancel && <p>{cancel.service_name}, {when(cancel)}, {cancel.customer_name}. L’evento viene tolto anche dal calendario. {/@/.test(cancel.customer_contact || '') ? `Il cliente riceve un’email di cancellazione a nome dell’attività (${cancel.customer_contact}).` : `Il cliente non ha lasciato un’email: avvisalo tu (${cancel.customer_contact || 'nessun recapito'}).`}</p>}
       </ConfirmModal>
     </section>
   )
