@@ -24,7 +24,8 @@ import { maxBytesFor, rateKey, transcribe, voiceGate, voiceSettings, VoiceError 
  *  - action      { client_slug, conversation_id, run_id, decision: 'confirm' | 'cancel', label? }
  *                 the visitor pressed Conferma / Annulla on a confirm block (actions, migration 0036): the button's label
  *                 is stored as the visitor's message, the request is decided (only once, see actions/index.ts decide)
- *                 and the reply comes back as { user_message_id, message: { id, role, content, blocks }, run: { id, status } }
+ *                 and the reply comes back as { user_message_id, message: { id, role, content, blocks }, run: { id, status, after? } }
+ *                 (after: the receipt the summary turns into: label, code, follow-up choices Sposta / Cancella)
  *  - test        { client_id, question }        (members with access to the client) → answer + retrieval; stored only as a
  *                 test conversation (is_test, migration 0023) so its token cost is counted apart from real usage
  *  - message + test: true  (members with access to the client, Prova tab) → same as message, stored as a test conversation;
@@ -229,7 +230,7 @@ async function modeAction(sb: any, b: any) {
   const d = await decide(sb, client, b.run_id, decision, conv.id)
   const id = crypto.randomUUID()
   await saveBot(sb, { id, conversation_id: conv.id, role: 'assistant', content: d.text, blocks: d.blocks?.length ? d.blocks : null })
-  return json({ user_message_id: um?.id || null, message: { id, role: 'assistant', content: d.text, blocks: d.blocks || [] }, run: { id: d.run_id, status: d.status } })
+  return json({ user_message_id: um?.id || null, message: { id, role: 'assistant', content: d.text, blocks: d.blocks || [] }, run: { id: d.run_id, status: d.status, ...(d.after ? { after: d.after } : {}) } })
 }
 
 async function modeFeedback(sb: any, b: any) {

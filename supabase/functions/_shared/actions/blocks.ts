@@ -4,16 +4,65 @@
  * renders them), stored in wa_messages.blocks. Reusable by every action:
  *  - choices  { items: [{ label, value }] }                    quick replies: a tap sends `value` as the visitor's message
  *  - card     { title, lines[], tone?: 'ok' | 'muted' | 'warn' } an information card (a booking, an order…)
- *  - confirm  { run_id, title, lines[], confirm, cancel, status } the summary to confirm before anything real happens;
- *             status: pending | done | cancelled | failed | expired
+ *  - confirm  { run_id, title, lines[], confirm, cancel, status, after? } the summary to confirm before anything real
+ *             happens; status: pending | done | cancelled | failed | expired. Once done it becomes the receipt:
+ *             after = { label ("Confermato"), code, code_label ("Codice AB12"), actions: follow-up choices (Sposta, Cancella) }
  * Channels without buttons (Telegram, WhatsApp…) get the same thing as text (blocksToText): numbered choices, the card
  * as lines, and "rispondi sì / no" for a confirmation, which the server understands (actions/index.ts, pendingReply).
  */
 export type Choice = { label: string; value: string }
+export type After = { label?: string; code?: string; code_label?: string; actions?: Choice[] }
 export type Block =
   | { type: 'choices'; items: Choice[] }
   | { type: 'card'; title: string; lines: string[]; tone?: 'ok' | 'muted' | 'warn' }
-  | { type: 'confirm'; run_id: string; title: string; lines: string[]; confirm: string; cancel: string; status: 'pending' | 'done' | 'cancelled' | 'failed' | 'expired' }
+  | { type: 'confirm'; run_id: string; title: string; lines: string[]; confirm: string; cancel: string; status: 'pending' | 'done' | 'cancelled' | 'failed' | 'expired'; after?: After }
+
+/** Channels that draw blocks as buttons and cards (widget on a site, chat page, Prova). Everything else gets text. */
+export const BUTTON_CHANNELS = ['web', 'standalone']
+export const hasButtons = (channel?: string | null) => BUTTON_CHANNELS.includes(String(channel || 'web'))
+
+/**
+ * Sentences that tell the visitor to press, tap or click something. Removed from an answer when no button is on screen
+ * for it (a text channel, or no summary attached): the assistant must never point at controls the visitor cannot see.
+ */
+const BUTTON_TALK = /\b(prem(?:i|a|ete|ere|endo)|clicc\w*|pulsant[ei]|bottone|tasto|press(?:ing)?|click\w*|tap(?:ping)?|button\w*|klick\w*|drück\w*|schaltfläche|appuie\w*|clique\w*|bouton\w*|pulsa\w*|botón|botones)\b/i
+export function stripButtonTalk(text: string): string {
+  // sentences and the separators after them (spaces or line breaks), so lists and paragraphs keep their shape
+  const parts = String(text || '').split(/(\n+|(?<=[.!?…])[ \t]+)/)
+  let out = ''
+  for (let i = 0; i < parts.length; i += 2) {
+    const sentence = parts[i] || '', sep = parts[i + 1] || ''
+    if (BUTTON_TALK.test(sentence)) { if (sep.includes('\n') && out && !out.endsWith('\n')) out += sep; continue }
+    out += sentence + sep
+  }
+  return out.replace(/[ \t]+\n/g, '\n').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+}
+export const isButtonTalk = (sentence: string) => BUTTON_TALK.test(sentence)
+
+/**
+ * The same rule while an answer streams: text is passed on a sentence at a time, and a finished sentence about buttons
+ * is held back when `allow()` says nothing on screen can be pressed. `end()` sends what is left.
+ */
+export function buttonTalkFilter(send: (text: string) => void, allow: () => boolean) {
+  let pend = ''
+  const flush = (all: boolean) => {
+    const parts = pend.split(/(\n+|(?<=[.!?…])[ \t]+)/)
+    const keep = all ? parts.length : parts.length - 1 // the last piece may still be growing
+    let out = ''
+    for (let i = 0; i < keep; i++) {
+      if (i % 2 === 0 && !allow() && BUTTON_TALK.test(parts[i])) {
+        const sep = parts[i + 1] || ''
+        if (sep.includes('\n')) out += sep // a paragraph break stays
+        i++; continue
+      }
+      out += parts[i]
+    }
+    pend = all ? '' : parts.slice(keep).join('')
+    if (out) send(out)
+  }
+  return { push: (t: string) => { pend += t; flush(false) }, end: () => flush(true) }
+}
+export const mentionsButtons = (text: string) => String(text || '').split(/(?<=[.!?…])\s+|\n+/).some((x) => BUTTON_TALK.test(x))
 
 const REPLY_YES_NO: Record<string, string> = {
   it: 'Per confermare rispondi «sì», per annullare «no».',
@@ -37,8 +86,9 @@ export function blocksToText(blocks: Block[] | null | undefined, lang = 'it', fo
     else if (b.type === 'card') out.push([`**${b.title}**`, ...(b.lines || [])].join('\n'))
     else if (b.type === 'confirm') {
       const head = [`**${b.title}**`, ...(b.lines || []).map((x) => `- ${x}`)].join('\n')
-      if (forModel) out.push(`[Riepilogo mostrato con i pulsanti di conferma — stato: ${(STATUS_WORD.it as any)[b.status] || b.status}]\n${head}`)
-      else out.push(b.status === 'pending' ? `${head}\n\n${REPLY_YES_NO[l]}` : head)
+      const outcome = b.status !== 'pending' && b.after ? [b.after.label, b.after.code_label].filter(Boolean).join(' · ') : ''
+      if (forModel) out.push(`[Riepilogo mostrato all'utente — stato: ${(STATUS_WORD.it as any)[b.status] || b.status}${b.after?.code ? `, codice ${b.after.code}` : ''}]\n${head}`)
+      else out.push(b.status === 'pending' ? `${head}\n\n${REPLY_YES_NO[l]}` : outcome ? `${head}\n${outcome}` : head)
     }
   }
   return out.join('\n\n')
@@ -50,7 +100,18 @@ export function cleanBlocks(blocks: any[]): Block[] {
   return (blocks || []).slice(0, 4).map((b: any) => {
     if (b?.type === 'choices') return { type: 'choices', items: (b.items || []).slice(0, 10).map((c: any) => ({ label: s(c.label, 60), value: s(c.value, 300) })).filter((c: Choice) => c.label && c.value) }
     if (b?.type === 'card') return { type: 'card', title: s(b.title, 120), lines: (b.lines || []).slice(0, 10).map((x: unknown) => s(x, 200)), ...(b.tone ? { tone: b.tone } : {}) }
-    if (b?.type === 'confirm') return { type: 'confirm', run_id: s(b.run_id, 40), title: s(b.title, 120), lines: (b.lines || []).slice(0, 10).map((x: unknown) => s(x, 200)), confirm: s(b.confirm, 40), cancel: s(b.cancel, 40), status: b.status || 'pending' }
+    if (b?.type === 'confirm') return { type: 'confirm', run_id: s(b.run_id, 40), title: s(b.title, 120), lines: (b.lines || []).slice(0, 10).map((x: unknown) => s(x, 200)), confirm: s(b.confirm, 40), cancel: s(b.cancel, 40), status: b.status || 'pending', ...(b.after ? { after: cleanAfter(b.after) } : {}) }
     return null
   }).filter(Boolean) as Block[]
+}
+
+/** The receipt part of a confirm block, trimmed like the rest. */
+export function cleanAfter(a: any): After {
+  const s = (v: unknown, n: number) => String(v ?? '').slice(0, n)
+  return {
+    ...(a?.label ? { label: s(a.label, 40) } : {}),
+    ...(a?.code ? { code: s(a.code, 20) } : {}),
+    ...(a?.code_label ? { code_label: s(a.code_label, 60) } : {}),
+    ...(Array.isArray(a?.actions) && a.actions.length ? { actions: a.actions.slice(0, 3).map((c: any) => ({ label: s(c.label, 30), value: s(c.value, 200) })).filter((c: Choice) => c.label && c.value) } : {}),
+  }
 }

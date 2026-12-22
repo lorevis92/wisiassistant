@@ -5,8 +5,8 @@ import { deliverToChannel } from './channels.ts'
 import { handoffEnabled } from './policy.ts'
 import { answerQuestion } from './answer.ts'
 import { getFeatures, withFeatures } from './features.ts'
-import { langOf, pendingReply, prepareActions } from './actions/index.ts'
-import { blocksToText } from './actions/blocks.ts'
+import { langOf, pendingConfirmBlock, pendingReply, prepareActions, t } from './actions/index.ts'
+import { blocksToText, buttonTalkFilter, hasButtons, mentionsButtons, stripButtonTalk } from './actions/blocks.ts'
 import { appUrl } from './brand.ts'
 
 export type RunOpts = {
@@ -127,13 +127,15 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
     .map((m: any) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.blocks ? `${m.content}\n\n${blocksToText(m.blocks, 'it', true)}` : m.content }))
 
   const botId = crypto.randomUUID()
-  const channelText = (text: string, blocks: any[]) => (blocks?.length ? `${text}\n\n${blocksToText(blocks, langOf(null, client))}` : text)
+  const channelText = (text: string, blocks: any[]) => (blocks?.length ? `${text}\n\n${blocksToText(blocks, langOf(null, client))}`.trim() : text)
 
   // Actions (migration 0036): a plain "sì" / "no" while a request waits for confirmation is decided without the model
   if (!isNew) {
     const decided = await pendingReply(sb, client, conv, content).catch((e) => { console.error('pending reply', e); return null })
     if (decided) {
-      const reply = { conversation_id: conv.id, role: 'assistant', content: decided.text, message_id: botId, blocks: decided.blocks || [], action: { run_id: decided.run_id, status: decided.status } }
+      // Prova on a text channel (Telegram, WhatsApp): the visitor's view exactly, the blocks written as text
+      if (isTest && !hasButtons(conv.channel)) { decided.text = channelText(decided.text, decided.blocks || []); decided.blocks = [] }
+      const reply = { conversation_id: conv.id, role: 'assistant', content: decided.text, message_id: botId, blocks: decided.blocks || [], action: { run_id: decided.run_id, status: decided.status, ...(decided.after ? { after: decided.after } : {}) } }
       emit('delta', { text: decided.text })
       emit('done', reply)
       await saveBot(sb, { id: botId, conversation_id: conv.id, role: 'assistant', content: decided.text, blocks: decided.blocks?.length ? decided.blocks : null })
@@ -145,9 +147,28 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
     .catch((e) => { console.error('actions unavailable', e); return null })
 
   // retrieval + answer (shared with the test questions): see answer.ts
-  const { answer, result, confident: kbConfident, retrieval, sources, interrupted, toolsUsed, blocks } = await answerQuestion(sb, client, content, history, {
-    timer: T, embedding, onDelta: (t) => emit('delta', { text: t }), actions,
+  // The assistant never points at controls the visitor cannot see. Buttons exist only on the widget, the chat page and
+  // Prova (hasButtons), and only when this answer carries something to press: a summary waiting for confirmation (made
+  // now, or still waiting from earlier and shown again) or times to choose. Elsewhere a sentence such as "premi Conferma"
+  // is dropped, sentence by sentence while the answer streams, and from the stored text.
+  const buttons = hasButtons(conv.channel || b.channel)
+  const pressable = () => buttons && !!actions && (actions.pending || actions.ctx.blocks.some((x: any) => (x.type === 'confirm' && x.status === 'pending') || x.type === 'choices'))
+  const filter = buttonTalkFilter((t) => emit('delta', { text: t }), pressable)
+  const { answer: rawAnswer, result, confident: kbConfident, retrieval, sources, interrupted, toolsUsed, blocks } = await answerQuestion(sb, client, content, history, {
+    timer: T, embedding, actions,
+    onDelta: actions ? filter.push : (t) => emit('delta', { text: t }),
   })
+  if (actions) filter.end()
+  let answer = rawAnswer
+  if (actions && !blocks.some((x: any) => x.type === 'confirm')) {
+    const talksAboutIt = mentionsButtons(answer) || /(conferm|riepilog|confirm|summary|bestätig|zusammenfass|récap|résum)/i.test(answer)
+    const waiting = talksAboutIt ? await pendingConfirmBlock(sb, conv.id).catch(() => null) : null
+    if (waiting) blocks.push(waiting)
+  }
+  const canPress = buttons && blocks.some((x: any) => (x.type === 'confirm' && x.status === 'pending') || x.type === 'choices')
+  if (actions && !canPress) answer = stripButtonTalk(answer) || (blocks.length ? '' : t(langOf(null, client), 'go_on'))
+  // Prova on a text channel: what a Telegram or WhatsApp user would read, the summary and "rispondi sì" included
+  if (isTest && !buttons && blocks.length) { answer = channelText(answer, blocks); blocks.length = 0 }
   // an answer that used an action did not need the site's content: never counted as "no answer"
   const confident = kbConfident || toolsUsed
   const wantsHuman = /\b(operatore|persona|umano|human|parlare con qualcuno|agent|mitarbeiter|conseiller|someone real)\b/i.test(content)

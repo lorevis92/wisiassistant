@@ -61,6 +61,8 @@ const L: Record<string, Record<string, (...a: any[]) => string>> = {
     taken_none: () => 'Mi dispiace, quell’orario è stato appena occupato e nei prossimi giorni non vedo altri posti liberi. Vuoi che cerchi più avanti?',
     card_booked: () => 'Prenotazione confermata', card_moved: () => 'Appuntamento spostato', card_cancelled: () => 'Appuntamento cancellato',
     code: (c) => `Codice ${c}`, was: (w) => `Prima: ${w}`,
+    done_book: () => 'Confermato', done_move: () => 'Spostato', done_cancel: () => 'Cancellato', move: () => 'Sposta', drop: () => 'Cancella',
+    move_msg: (c) => `Vorrei spostare la prenotazione ${c}`, drop_msg: (c) => `Vorrei cancellare la prenotazione ${c}`,
     mail_subject: (s, w) => `Prenotazione confermata: ${s}, ${w}`,
     mail_intro: (b) => `la tua prenotazione da ${b} è confermata.`,
     mail_hint: () => 'Per spostarla o cancellarla scrivi all’assistente indicando il codice della prenotazione.',
@@ -75,6 +77,8 @@ const L: Record<string, Record<string, (...a: any[]) => string>> = {
     taken_none: () => 'Sorry, that time has just been taken and I see no other free times in the next days. Shall I look further ahead?',
     card_booked: () => 'Booking confirmed', card_moved: () => 'Appointment moved', card_cancelled: () => 'Appointment cancelled',
     code: (c) => `Code ${c}`, was: (w) => `Before: ${w}`,
+    done_book: () => 'Confirmed', done_move: () => 'Moved', done_cancel: () => 'Cancelled', move: () => 'Move', drop: () => 'Cancel',
+    move_msg: (c) => `I'd like to move booking ${c}`, drop_msg: (c) => `I'd like to cancel booking ${c}`,
     mail_subject: (s, w) => `Booking confirmed: ${s}, ${w}`,
     mail_intro: (b) => `your booking at ${b} is confirmed.`,
     mail_hint: () => 'To change or cancel it, write to the assistant with your booking code.',
@@ -89,6 +93,8 @@ const L: Record<string, Record<string, (...a: any[]) => string>> = {
     taken_none: () => 'Leider wurde diese Uhrzeit gerade vergeben, und in den nächsten Tagen sehe ich keine freien Zeiten. Soll ich später suchen?',
     card_booked: () => 'Buchung bestätigt', card_moved: () => 'Termin verschoben', card_cancelled: () => 'Termin abgesagt',
     code: (c) => `Code ${c}`, was: (w) => `Vorher: ${w}`,
+    done_book: () => 'Bestätigt', done_move: () => 'Verschoben', done_cancel: () => 'Abgesagt', move: () => 'Verschieben', drop: () => 'Absagen',
+    move_msg: (c) => `Ich möchte die Buchung ${c} verschieben`, drop_msg: (c) => `Ich möchte die Buchung ${c} absagen`,
     mail_subject: (s, w) => `Buchung bestätigt: ${s}, ${w}`,
     mail_intro: (b) => `deine Buchung bei ${b} ist bestätigt.`,
     mail_hint: () => 'Um sie zu ändern oder abzusagen, schreib dem Assistenten mit deinem Buchungscode.',
@@ -103,12 +109,22 @@ const L: Record<string, Record<string, (...a: any[]) => string>> = {
     taken_none: () => 'Désolé, cet horaire vient d’être pris et je ne vois pas d’autres créneaux libres les prochains jours. Je cherche plus loin ?',
     card_booked: () => 'Réservation confirmée', card_moved: () => 'Rendez-vous déplacé', card_cancelled: () => 'Rendez-vous annulé',
     code: (c) => `Code ${c}`, was: (w) => `Avant : ${w}`,
+    done_book: () => 'Confirmé', done_move: () => 'Déplacé', done_cancel: () => 'Annulé', move: () => 'Déplacer', drop: () => 'Annuler',
+    move_msg: (c) => `Je voudrais déplacer la réservation ${c}`, drop_msg: (c) => `Je voudrais annuler la réservation ${c}`,
     mail_subject: (s, w) => `Réservation confirmée : ${s}, ${w}`,
     mail_intro: (b) => `ta réservation chez ${b} est confirmée.`,
     mail_hint: () => 'Pour la modifier ou l’annuler, écris à l’assistant avec ton code de réservation.',
   },
 }
 const T = (lang: string) => L[lang] || L.it
+
+/** The receipt a confirmed summary turns into: outcome, booking code and, while the booking stands, Sposta and Cancella. */
+function receipt(lang: string, label: string, code: string, followUps: boolean) {
+  return {
+    label, code, code_label: T(lang).code(code),
+    ...(followUps ? { actions: [{ label: T(lang).move(), value: T(lang).move_msg(code) }, { label: T(lang).drop(), value: T(lang).drop_msg(code) }] } : {}),
+  }
+}
 
 // ------------------------------------------------------------------ availability
 const todayIn = (tz: string) => localParts(Date.now(), tz).ymd
@@ -462,7 +478,7 @@ export const bookingAction: ActionDef = {
         const start = zonedToUtc(i.date, i.time, cfg.tz)!
         const end = start + svc.minutes * 60_000
         const w = when(i.date, i.time, lang)
-        if (ctx.isTest) return { ok: true, text: tGeneric(lang, 'test'), blocks: [{ type: 'card', title: T(lang).card_booked(), lines: [svc.name, cap(w), T(lang).code('PROVA')], tone: 'muted' }], result: { simulated: true } }
+        if (ctx.isTest) return { ok: true, text: tGeneric(lang, 'test'), after: receipt(lang, T(lang).done_book(), 'PROVA', false), result: { simulated: true } }
 
         let booking: any = null
         for (let k = 0; k < 3 && !booking; k++) {
@@ -487,7 +503,7 @@ export const bookingAction: ActionDef = {
         const mailed = await mailCustomer(ctx, booking, lang).catch((e) => { console.error('booking mail', e.message); return false })
         return {
           ok: true, text: T(lang).booked(svc.name, w, booking.code, mailed),
-          blocks: [{ type: 'card', title: T(lang).card_booked(), lines: [svc.name, cap(w), T(lang).code(booking.code)], tone: 'ok' }],
+          after: receipt(lang, T(lang).done_book(), booking.code, true),
           result: { booking_id: booking.id, code: booking.code, start: booking.start_at, end: booking.end_at, customer_email: mailed },
           notify: { subject: 'Nuova prenotazione', title: `${run.customer_name || 'Un cliente'} ha prenotato ${svc.name}`, lines: [`Quando: ${when(i.date, i.time, 'it')}`, `Cliente: ${who}`, `Codice: ${booking.code}`, i.notes ? `Note: ${i.notes}` : ''] },
         }
@@ -503,7 +519,7 @@ export const bookingAction: ActionDef = {
         const [day] = await freeSlots(ctx, row, cfg, svc, i.date, 1, { exclude })
         if (day?.date !== i.date || !day.slots.includes(i.time)) return await slotTaken(ctx, row, cfg, svc, i.date, lang, exclude)
         const w = when(i.date, i.time, lang)
-        if (ctx.isTest) return { ok: true, text: tGeneric(lang, 'test'), blocks: [{ type: 'card', title: T(lang).card_moved(), lines: [b.service_name, cap(w)], tone: 'muted' }], result: { simulated: true } }
+        if (ctx.isTest) return { ok: true, text: tGeneric(lang, 'test'), after: receipt(lang, T(lang).done_move(), b.code, false), result: { simulated: true } }
         const start = zonedToUtc(i.date, i.time, cfg.tz)!
         const end = start + svc.minutes * 60_000
         const prev = { start_at: b.start_at, end_at: b.end_at, busy_until: b.busy_until }
@@ -520,14 +536,14 @@ export const bookingAction: ActionDef = {
         }
         return {
           ok: true, text: T(lang).moved(w, b.code),
-          blocks: [{ type: 'card', title: T(lang).card_moved(), lines: [b.service_name, cap(w), T(lang).code(b.code)], tone: 'ok' }],
+          after: receipt(lang, T(lang).done_move(), b.code, true),
           result: { booking_id: b.id, code: b.code, from: prev.start_at, to: next.start_at },
           notify: { subject: 'Prenotazione spostata', title: `${b.customer_name || 'Un cliente'} ha spostato un appuntamento`, lines: [`${b.service_name}: da ${bookingView(b, cfg.tz, 'it').when} a ${when(i.date, i.time, 'it')}`, `Cliente: ${who}`, `Codice: ${b.code}`] },
         }
       }
 
       if (run.operation === 'cancel') {
-        if (ctx.isTest) return { ok: true, text: tGeneric(lang, 'test'), blocks: [{ type: 'card', title: T(lang).card_cancelled(), lines: [b.service_name, cap(was.when)], tone: 'muted' }], result: { simulated: true } }
+        if (ctx.isTest) return { ok: true, text: tGeneric(lang, 'test'), after: receipt(lang, T(lang).done_cancel(), b.code, false), result: { simulated: true } }
         await ctx.sb.from('wa_bookings').update({ status: 'cancelled', cancelled_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', b.id)
         let calendarNote = ''
         if (b.calendar_event_id) {
@@ -536,7 +552,7 @@ export const bookingAction: ActionDef = {
         }
         return {
           ok: true, text: T(lang).cancelled(was.when),
-          blocks: [{ type: 'card', title: T(lang).card_cancelled(), lines: [b.service_name, cap(was.when), T(lang).code(b.code)], tone: 'muted' }],
+          after: receipt(lang, T(lang).done_cancel(), b.code, false),
           result: { booking_id: b.id, code: b.code, ...(calendarNote ? { warning: calendarNote } : {}) },
           notify: { subject: 'Prenotazione cancellata', title: `${b.customer_name || 'Un cliente'} ha cancellato un appuntamento`, lines: [`${b.service_name}: ${bookingView(b, cfg.tz, 'it').when}`, `Cliente: ${who}`, `Codice: ${b.code}`, calendarNote] },
         }

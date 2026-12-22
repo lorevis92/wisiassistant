@@ -39,7 +39,12 @@ function MessageBlocks({ blocks }) {
             <div key={i} className="msg-card">
               <b>{b.title}</b>
               {(b.lines || []).map((l) => <div key={l}>{l}</div>)}
-              {b.type === 'confirm' && <div className="small secondary" style={{ marginTop: 4 }}>{STATE[b.status] || b.status}</div>}
+              {b.type === 'confirm' && (
+                <div className="small secondary" style={{ marginTop: 4 }}>
+                  {(b.status === 'done' && b.after?.label) || STATE[b.status] || b.status}
+                  {b.status === 'done' && b.after?.code_label ? ` · ${b.after.code_label}` : ''}
+                </div>
+              )}
             </div>
           )
         }

@@ -1,7 +1,7 @@
 // deno-lint-ignore-file no-explicit-any
 import { sendEmail, emailStatus, type ToolCall, type ToolDef } from '../common.ts'
 import { emailHtml, emailText, escHtml, p } from '../email.ts'
-import { type Block, cleanBlocks } from './blocks.ts'
+import { type After, type Block, cleanAfter, cleanBlocks, hasButtons } from './blocks.ts'
 import { bookingAction } from './booking.ts'
 import { appUrl } from '../brand.ts'
 
@@ -53,7 +53,7 @@ export type PendingSpec = {
 }
 export type ToolOutcome = { result: Record<string, unknown>; blocks?: Block[]; pending?: PendingSpec }
 export type ExecOutcome =
-  | { ok: true; text: string; blocks?: Block[]; result?: Record<string, unknown>; notify?: { subject: string; title: string; lines: string[] } }
+  | { ok: true; text: string; blocks?: Block[]; result?: Record<string, unknown>; notify?: { subject: string; title: string; lines: string[] }; after?: After }
   | { ok: false; code: string; text: string; blocks?: Block[]; error: string; notify?: { subject: string; title: string; lines: string[] } }
 
 export interface ActionDef {
@@ -91,13 +91,19 @@ export { langOf, t } from './texts.ts'
 import { langOf, t } from './texts.ts'
 
 // ------------------------------------------------------------------ the generic part of the prompt
-function actionRules(tz: string) {
+function actionRules(tz: string, buttons: boolean) {
+  const confirmRule = buttons
+    ? `4. Prima di ogni operazione (prenotare, spostare, cancellare) chiama lo strumento appena hai tutti i dati: è lo strumento a mostrare all'utente la scheda di riepilogo con i pulsanti Conferma e Annulla. Non scrivere tu un riepilogo da confermare e non chiedere «confermi?» prima di averlo chiamato. Solo quando lo strumento ha appena risposto con status "awaiting_confirmation" scrivi una frase breve che inviti a controllare la scheda e a premere Conferma (oppure a scrivere «sì»); non ripetere il riepilogo e non dire che è fatto. In tutti gli altri casi non parlare di pulsanti.`
+    : `4. Prima di ogni operazione (prenotare, spostare, cancellare) chiama lo strumento appena hai tutti i dati: il riepilogo completo da confermare viene aggiunto da solo, come testo, sotto il tuo messaggio, insieme all'invito a rispondere «sì» o «no». In questo canale NON ci sono pulsanti: non nominare mai pulsanti, tasti o schede da premere. Quando lo strumento risponde con status "awaiting_confirmation" scrivi solo una frase breve che chieda di controllare il riepilogo qui sotto e di rispondere «sì» per confermare o «no» per annullare; non ripetere il riepilogo e non dire che è fatto.`
+  const choiceRule = buttons
+    ? `5. Quando uno strumento propone orari o scelte, sotto il tuo messaggio compaiono da soli come pulsanti da premere: nel testo citane al massimo tre o quattro, senza ripeterli tutti.`
+    : `5. Quando uno strumento propone orari o scelte, sotto il tuo messaggio compare da solo un elenco numerato: nel testo citane al massimo tre o quattro e invita a rispondere con l'orario o con il numero.`
   return `AZIONI (oltre a rispondere puoi fare operazioni concrete con gli strumenti a disposizione; queste regole PREVALGONO sulle regole di base solo per le operazioni qui descritte):
 1. Le richieste di operazioni (prenotare, spostare, cancellare…) non dipendono dal contesto del sito: usa gli strumenti anche se il contesto non ne parla.
 2. Non dire mai di aver fatto un'operazione se lo strumento non l'ha confermata. Non inventare disponibilità, orari, codici o prezzi: usa solo quello che ti restituiscono gli strumenti e le informazioni qui sotto.
 3. Per un'operazione puoi chiedere nome e recapito (telefono o email) dell'utente, solo quando servono e solo per quell'operazione, una domanda alla volta.
-4. Quando uno strumento risponde con status "awaiting_confirmation", il riepilogo con i pulsanti Conferma e Annulla è già visibile all'utente (nei canali di testo può rispondere «sì» o «no»): scrivi una sola frase breve che lo inviti a controllare e confermare. Non ripetere il riepilogo e non dire che è fatto.
-5. Quando uno strumento propone orari o scelte, sotto il tuo messaggio compaiono da soli i pulsanti (o un elenco numerato): nel testo citane al massimo tre o quattro, senza ripeterli tutti.
+${confirmRule}
+${choiceRule}
 6. Se uno strumento risponde ok: false, non citare mai dettagli tecnici o messaggi di errore. Se c'è un motivo comprensibile (orario non più libero, servizio inesistente, dati mancanti) spiegalo con parole semplici e proponi un'alternativa. Se invece l'operazione non è possibile per un problema del sistema, scusati con gentilezza, spiega che in questo momento non riesci a completarla e proponi di lasciare nome e recapito con lo strumento leave_contact, così l'attività ricontatta l'utente.
 7. Date e ore sono sempre nel fuso orario dell'attività (${tz}). Interpreta "domani", "sabato", "la settimana prossima" partendo dalla data di oggi e passa agli strumenti le date nel formato AAAA-MM-GG e le ore nel formato HH:MM.
 8. Passa sempre agli strumenti il parametro language con la lingua in cui scrive l'utente (it, en, de, fr…).`
@@ -125,6 +131,8 @@ export type Prepared = {
   call: (c: ToolCall) => Promise<string>
   ctx: ActionCtx
   trace: { name: string; args: any; ok: boolean; reason?: string; ms: number }[]
+  /** a request was already waiting for confirmation when this turn started */
+  pending: boolean
 }
 
 /** The tools and prompt for one answer, or null when the client has no enabled action. */
@@ -132,13 +140,14 @@ export async function prepareActions(sb: any, client: any, conv: any, opts: { ch
   const rows = await enabledActions(sb, client.id)
   if (!rows.length) return null
   const ctx: ActionCtx = { sb, client, conv, channel: opts.channel, isTest: opts.isTest, messageId: opts.messageId, blocks: [] }
+  const buttons = hasButtons(opts.channel)
   const owner = new Map<string, ActionRow>()
   const tools: ToolDef[] = []
   for (const r of rows) for (const td of ACTIONS[r.kind].tools(r, ctx)) { owner.set(td.name, r); tools.push(td) }
   tools.push(LEAVE_CONTACT)
   const parts = await Promise.all(rows.map((r) => ACTIONS[r.kind].prompt(r, ctx).catch((e) => { console.error(`action prompt ${r.kind}`, e); return '' })))
   const pending = await pendingRun(sb, conv?.id)
-  const pendingNote = pending ? `\nRICHIESTA IN ATTESA DI CONFERMA in questa conversazione: ${pending.summary?.title || pending.operation}${(pending.summary?.lines || []).length ? ` (${pending.summary.lines.join('; ')})` : ''}. L'utente può confermarla con il pulsante Conferma o scrivendo «sì»; se chiede qualcosa di diverso, prepara una nuova richiesta con lo strumento giusto (sostituisce quella in attesa).` : ''
+  const pendingNote = pending ? `\nRICHIESTA IN ATTESA DI CONFERMA in questa conversazione: ${pending.summary?.title || pending.operation}${(pending.summary?.lines || []).length ? ` (${pending.summary.lines.join('; ')})` : ''}. L'utente può confermarla ${buttons ? 'con il pulsante Conferma della scheda (che resta visibile sotto la tua risposta) o ' : ''}scrivendo «sì», oppure annullarla con «no»; se chiede qualcosa di diverso, prepara una nuova richiesta con lo strumento giusto (sostituisce quella in attesa).` : ''
   const tz = String(rows.find((r) => r.kind === 'booking')?.config?.timezone || client.timezone || 'Europe/Rome')
   const trace: Prepared['trace'] = []
 
@@ -162,7 +171,7 @@ export async function prepareActions(sb: any, client: any, conv: any, opts: { ch
     return JSON.stringify(out.result)
   }
 
-  return { tools, prompt: [actionRules(tz), ...parts.filter(Boolean), pendingNote].join('\n\n'), call, ctx, trace }
+  return { tools, prompt: [actionRules(tz, buttons), ...parts.filter(Boolean), pendingNote].join('\n\n'), call, ctx, trace, pending: !!pending }
 }
 
 /** Contact data out of the trace kept in the answer's retrieval record ("Perché ha risposto così"). */
@@ -194,7 +203,12 @@ async function openPending(row: ActionRow, ctx: ActionCtx, out: ToolOutcome): Pr
   const spec = out.pending!
   const { sb, client, conv } = ctx
   const idem = `${conv.id}:${row.kind}:${spec.operation}:${await sha(stable(spec.input))}`
-  const waiting = { ok: true, status: 'awaiting_confirmation', note: 'Il riepilogo con Conferma / Annulla è visibile all\'utente. Non è ancora stato fatto nulla.' }
+  const waiting = {
+    ok: true, status: 'awaiting_confirmation',
+    note: hasButtons(ctx.channel)
+      ? 'La scheda di riepilogo con i pulsanti Conferma e Annulla è visibile all\'utente sotto il tuo messaggio. Non è ancora stato fatto nulla.'
+      : 'Il riepilogo completo e l\'invito a rispondere «sì» o «no» vengono aggiunti come testo sotto il tuo messaggio (niente pulsanti in questo canale). Non è ancora stato fatto nulla.',
+  }
 
   const { data: same } = await sb.from('wa_action_runs').select('id,status,message_id').eq('idem_key', idem).maybeSingle()
   if (same?.status === 'done') return { result: { ok: false, reason: 'already_done', note: 'Questa stessa operazione è già stata confermata in questa conversazione.' } }
@@ -204,11 +218,11 @@ async function openPending(row: ActionRow, ctx: ActionCtx, out: ToolOutcome): Pr
   // a newer request replaces any other one waiting in this conversation
   const { data: older } = await sb.from('wa_action_runs').update({ status: 'superseded', decided_at: new Date().toISOString() })
     .eq('conversation_id', conv.id).eq('status', 'pending').select('id,message_id')
-  for (const o of older || []) await markBlock(sb, o.message_id, o.id, 'expired')
+  for (const o of older || []) await markBlock(sb, o.message_id, o.id, 'expired', undefined, conv.id)
 
   const ins = await sb.from('wa_action_runs').insert({
     client_id: client.id, action_id: row.id, kind: row.kind, operation: spec.operation, conversation_id: conv.id, message_id: ctx.messageId,
-    status: 'pending', summary: { title: spec.title, lines: spec.lines }, input: { ...spec.input, language: spec.language },
+    status: 'pending', summary: { title: spec.title, lines: spec.lines, confirm: spec.confirm, cancel: spec.cancel }, input: { ...spec.input, language: spec.language },
     customer_name: spec.customer_name || null, customer_contact: spec.customer_contact || null, idem_key: idem, is_test: ctx.isTest,
     expires_at: new Date(Date.now() + PENDING_MINUTES * 60_000).toISOString(),
   }).select('id').single()
@@ -219,19 +233,40 @@ async function openPending(row: ActionRow, ctx: ActionCtx, out: ToolOutcome): Pr
   }
 }
 
-/** Updates the status shown by a confirm block, so a reloaded chat shows it as confirmed / cancelled / expired. */
-async function markBlock(sb: any, messageId: string | null, runId: string, status: string) {
-  if (!messageId) return
+/**
+ * Updates the status shown by a confirm block, so a reloaded chat shows it as confirmed / cancelled / expired. The same
+ * summary can be under more than one message (shown again while it waits): every copy in the conversation follows.
+ */
+async function markBlock(sb: any, messageId: string | null, runId: string, status: string, after?: After, convId?: string | null) {
   try {
-    const { data } = await sb.from('wa_messages').select('blocks').eq('id', messageId).maybeSingle()
-    if (!Array.isArray(data?.blocks)) return
-    const blocks = data.blocks.map((b: any) => (b?.type === 'confirm' && b.run_id === runId ? { ...b, status } : b))
-    await sb.from('wa_messages').update({ blocks }).eq('id', messageId)
-  } catch (e) { console.warn('confirm block not updated', (e as Error).message) }
+    const rows: { id: string; blocks: any }[] = []
+    if (convId) {
+      const { data } = await sb.from('wa_messages').select('id,blocks').eq('conversation_id', convId).not('blocks', 'is', null).order('created_at', { ascending: false }).limit(40)
+      for (const m of data || []) if (Array.isArray(m.blocks) && m.blocks.some((b: any) => b?.type === 'confirm' && b.run_id === runId)) rows.push(m)
+    }
+    if (!rows.length && messageId) {
+      const { data } = await sb.from('wa_messages').select('id,blocks').eq('id', messageId).maybeSingle()
+      if (Array.isArray(data?.blocks)) rows.push(data)
+    }
+    for (const m of rows) {
+      const blocks = m.blocks.map((b: any) => (b?.type === 'confirm' && b.run_id === runId ? { ...b, status, ...(after ? { after } : {}) } : b))
+      await sb.from('wa_messages').update({ blocks }).eq('id', m.id)
+    }
+  } catch (e) { console.error('confirm block update', (e as Error).message) }
 }
 
-// ------------------------------------------------------------------ the visitor decides
-export type Decision = { text: string; blocks?: Block[]; status: string; run_id: string }
+/** The confirm block of the request waiting in this conversation, to show it again under a new answer (or null). */
+export async function pendingConfirmBlock(sb: any, convId?: string | null): Promise<Block | null> {
+  const run = await pendingRun(sb, convId)
+  if (!run?.summary?.title) return null
+  const lang = langOf(run.input?.language)
+  return {
+    type: 'confirm', run_id: run.id, title: String(run.summary.title), lines: (run.summary.lines || []).map(String),
+    confirm: String(run.summary.confirm || t(lang, 'confirm_btn')), cancel: String(run.summary.cancel || t(lang, 'cancel_btn')), status: 'pending',
+  }
+}
+
+export type Decision = { text: string; blocks?: Block[]; status: string; run_id: string; after?: After }
 
 /**
  * Confirm or cancel a pending request (widget button, or "sì" / "no" written in any channel). Safe to call twice:
@@ -246,14 +281,14 @@ export async function decide(sb: any, client: any, runId: string, decision: 'con
 
   if (run.status === 'pending' && run.expires_at && run.expires_at < now) {
     await sb.from('wa_action_runs').update({ status: 'expired', decided_at: now }).eq('id', run.id).eq('status', 'pending')
-    await markBlock(sb, run.message_id, run.id, 'expired')
+    await markBlock(sb, run.message_id, run.id, 'expired', undefined, run.conversation_id)
     return { text: t(lang, 'expired'), status: 'expired', run_id: run.id }
   }
 
   if (decision === 'cancel') {
     const { data: done } = await sb.from('wa_action_runs').update({ status: 'cancelled', decided_at: now }).eq('id', run.id).eq('status', 'pending').select('id')
     if (!done?.length) return { text: closedText(run.status), status: run.status, run_id: run.id }
-    await markBlock(sb, run.message_id, run.id, 'cancelled')
+    await markBlock(sb, run.message_id, run.id, 'cancelled', undefined, run.conversation_id)
     return { text: t(lang, 'cancelled'), status: 'cancelled', run_id: run.id }
   }
 
@@ -282,9 +317,10 @@ export async function decide(sb: any, client: any, runId: string, decision: 'con
   await sb.from('wa_action_runs').update({
     status, finished_at: new Date().toISOString(), result: out.ok ? (out.result || {}) : { code: out.code }, error: out.ok ? null : out.error.slice(0, 2000),
   }).eq('id', r.id)
-  await markBlock(sb, r.message_id, r.id, out.ok ? 'done' : 'failed')
+  const after = out.ok && out.after ? cleanAfter(out.after) : undefined
+  await markBlock(sb, r.message_id, r.id, out.ok ? 'done' : 'failed', after, r.conversation_id)
   if (!r.is_test && out.notify) notifyOwner(sb, client, row, out.notify).catch((e) => console.error('action owner mail', e))
-  return { text: out.text, blocks: out.blocks ? cleanBlocks(out.blocks) : undefined, status, run_id: r.id }
+  return { text: out.text, blocks: out.blocks ? cleanBlocks(out.blocks) : undefined, status, run_id: r.id, ...(after ? { after } : {}) }
 }
 
 // ------------------------------------------------------------------ "sì" / "no" written instead of pressing a button
@@ -294,7 +330,7 @@ const NO = new Set(['no', 'no grazie', 'annulla', 'annullo', 'annullare', 'lasci
 export const yesNo = (content: string): 'confirm' | 'cancel' | null => {
   const n = norm(content)
   if (!n || n.length > 30) return null
-  if (YES.has(n) || /^(si|ok|yes|ja|oui)( (si|ok|grazie|thanks|danke|merci))*$/.test(n)) return 'confirm'
+  if (YES.has(n) || /^(si|ok|okay|yes|ja|oui|confermo|conferma|perfetto|certo|va bene)( (si|ok|grazie|mille|tante|perfetto|certo|confermo|va bene|thanks|thank you|danke|merci))*$/.test(n)) return 'confirm'
   if (NO.has(n)) return 'cancel'
   return null
 }

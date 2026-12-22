@@ -315,6 +315,9 @@ function styles(w, mode) {
 .bconfirm .acts button:disabled{opacity:.55;cursor:default}
 .bconfirm .state{margin-top:8px;font-size:12.5px;font-weight:600;color:var(--muted)}
 .bconfirm .state.done{color:var(--c)}
+.bconfirm.is-done{border-color:color-mix(in srgb,var(--c) 45%,var(--line))}
+.bconfirm .state.done::before{content:'✓ '}
+.bconfirm .state .code{margin-left:6px;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.02em}
 .typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:wa-dot 1.2s infinite ease-in-out}
 .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
 
@@ -634,7 +637,7 @@ export function mountChat(host, opts) {
       const fresh = new Set((m.blocks || []).filter((x) => x.type === 'confirm').map((x) => x.run_id))
       for (const x of st.msgs) for (const blk of x.blocks || []) {
         if (blk.type !== 'confirm' || blk.status !== 'pending' || fresh.has(blk.run_id)) continue
-        if (r.action?.run_id === blk.run_id) blk.status = r.action.status === 'running' ? 'pending' : r.action.status
+        if (r.action?.run_id === blk.run_id) { blk.status = r.action.status === 'running' ? 'pending' : r.action.status; if (r.action.after) blk.after = r.action.after }
         else if (fresh.size) blk.status = 'expired'
       }
       if (r.interrupted) m.note = 'La risposta si è interrotta: puoi chiedere di nuovo.'
@@ -798,7 +801,8 @@ export function mountChat(host, opts) {
         b.addEventListener('click', (e) => { if (!e.target.closest('a')) toggle() })
         b.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('a')) { e.preventDefault(); toggle() } })
       }
-      wrap.appendChild(b)
+      // an answer made only of a summary (its words were all about buttons) shows just the summary
+      if (String(m.content || '').trim() || m.live || !(Array.isArray(m.blocks) && m.blocks.length)) wrap.appendChild(b)
       if (m.note) wrap.insertAdjacentHTML('beforeend', `<div class="note">${esc(m.note)}</div>`)
       if (m.role === 'assistant' && !m.live && Array.isArray(m.blocks) && m.blocks.length) {
         const bx = renderBlocks(m, m === lastBot())
@@ -833,6 +837,10 @@ export function mountChat(host, opts) {
 
   // ---------------------------------------------------------------- rich blocks (actions: choices, cards, confirmation)
   const lastBot = () => { for (let i = st.msgs.length - 1; i >= 0; i--) if (st.msgs[i].role !== 'user') return st.msgs[i]; return null }
+  const shownLater = (m, runId) => {
+    const i = st.msgs.indexOf(m)
+    return i >= 0 && st.msgs.slice(i + 1).some((x) => (x.blocks || []).some((b) => b.type === 'confirm' && b.run_id === runId))
+  }
   const STATE = { done: 'Confermato', cancelled: 'Annullato', expired: 'Scaduto', failed: 'Non riuscito' }
   function renderBlocks(m, isLast) {
     const box = document.createElement('div')
@@ -856,6 +864,7 @@ export function mountChat(host, opts) {
         d.innerHTML = `<b>${esc(blk.title)}</b><ul>${(blk.lines || []).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
         box.appendChild(d)
       } else if (blk.type === 'confirm') {
+        if (shownLater(m, blk.run_id)) continue // the same summary is shown again further down: only that copy stays
         const d = document.createElement('div')
         d.className = 'bconfirm'
         d.setAttribute('role', 'group')
@@ -873,6 +882,21 @@ export function mountChat(host, opts) {
           no.onclick = () => decide(blk, 'cancel')
           acts.append(no, yes)
           d.appendChild(acts)
+        } else if (blk.status === 'done' && blk.after) {
+          // the receipt: outcome and booking code, then what can be done next (Sposta, Cancella)
+          d.classList.add('is-done')
+          d.insertAdjacentHTML('beforeend', `<div class="state done">${esc(blk.after.label || STATE.done)}${blk.after.code_label ? ` <span class="code">${esc(blk.after.code_label)}</span>` : ''}</div>`)
+          if (Array.isArray(blk.after.actions) && blk.after.actions.length) {
+            const acts = document.createElement('div')
+            acts.className = 'acts'
+            for (const it of blk.after.actions) {
+              const btn = document.createElement('button')
+              btn.type = 'button'; btn.textContent = it.label; btn.disabled = !idle
+              btn.onclick = () => send(it.value)
+              acts.appendChild(btn)
+            }
+            d.appendChild(acts)
+          }
         } else if (STATE[blk.status]) d.insertAdjacentHTML('beforeend', `<div class="state ${blk.status === 'done' ? 'done' : ''}">${STATE[blk.status]}</div>`)
         box.appendChild(d)
       }
@@ -892,7 +916,14 @@ export function mountChat(host, opts) {
     try {
       const r = await api({ mode: 'action', client_slug: slug, conversation_id: st.convId, run_id: blk.run_id, decision, label })
       if (epoch !== st.epoch) return
-      if (r.run?.status) blk.status = r.run.status === 'running' ? 'pending' : r.run.status
+      if (r.run?.status) {
+        // every copy of this summary in the chat (it can be shown again under a later answer) becomes the receipt
+        for (const x of st.msgs) for (const b2 of x.blocks || []) {
+          if (b2.type !== 'confirm' || b2.run_id !== blk.run_id) continue
+          b2.status = r.run.status === 'running' ? 'pending' : r.run.status
+          if (r.run.after) b2.after = r.run.after
+        }
+      }
       if (r.message?.id) lastId = r.message.id
       st.msgs.push({ role: 'assistant', id: r.message?.id, content: r.message?.content || '', blocks: r.message?.blocks?.length ? r.message.blocks : null, fresh: true })
     } catch (e) {

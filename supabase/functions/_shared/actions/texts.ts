@@ -11,6 +11,9 @@ const TXT: Record<string, Record<string, string>> = {
     failed_known: 'Mi dispiace, in questo momento non riesco a completare l’operazione. Ho già i tuoi dati: li passo a chi se ne occupa, così ti ricontattiamo il prima possibile.',
     test: 'Prova: in una chat vera l’operazione sarebbe eseguita adesso. Qui non è stato scritto niente da nessuna parte.',
     confirm_title: 'Da confermare',
+    confirm_btn: 'Conferma',
+    go_on: 'Dimmi pure come vuoi procedere.',
+    cancel_btn: 'Annulla',
   },
   en: {
     cancelled: 'All right, I haven’t changed anything. Can I help with something else?',
@@ -22,6 +25,9 @@ const TXT: Record<string, Record<string, string>> = {
     failed_known: 'Sorry, I can’t complete this right now. I already have your details: I’ll pass them on so we can get back to you as soon as possible.',
     test: 'Test: in a real chat the operation would run now. Nothing was written anywhere.',
     confirm_title: 'To confirm',
+    confirm_btn: 'Confirm',
+    go_on: 'Tell me how you would like to go on.',
+    cancel_btn: 'Cancel',
   },
   de: {
     cancelled: 'In Ordnung, ich habe nichts geändert. Kann ich sonst noch helfen?',
@@ -33,6 +39,9 @@ const TXT: Record<string, Record<string, string>> = {
     failed_known: 'Das tut mir leid, im Moment kann ich das nicht abschließen. Ich habe deine Daten bereits und gebe sie weiter, damit wir uns so bald wie möglich melden.',
     test: 'Test: In einem echten Chat würde der Vorgang jetzt ausgeführt. Es wurde nichts gespeichert.',
     confirm_title: 'Zu bestätigen',
+    confirm_btn: 'Bestätigen',
+    go_on: 'Sag mir, wie du weitermachen möchtest.',
+    cancel_btn: 'Abbrechen',
   },
   fr: {
     cancelled: 'Très bien, je n’ai rien modifié. Puis-je t’aider pour autre chose ?',
@@ -44,6 +53,9 @@ const TXT: Record<string, Record<string, string>> = {
     failed_known: 'Désolé, je ne peux pas terminer l’opération pour le moment. J’ai déjà tes coordonnées : je les transmets pour qu’on te recontacte au plus vite.',
     test: 'Test : dans une vraie conversation l’opération serait effectuée maintenant. Rien n’a été enregistré.',
     confirm_title: 'À confirmer',
+    confirm_btn: 'Confirmer',
+    go_on: 'Dis-moi comment tu veux continuer.',
+    cancel_btn: 'Annuler',
   },
 }
 export const langOf = (v: unknown, client?: any) => {
