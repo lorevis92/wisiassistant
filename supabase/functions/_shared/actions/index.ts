@@ -339,7 +339,7 @@ export async function notifyOwner(sb: any, client: any, row: ActionRow | null, n
     title: n.title,
     brandSuffix: client.name,
     body: [p(n.lines.filter(Boolean).map((l) => escHtml(l)).join('<br>'))],
-    button: app ? { label: 'Apri le azioni', url: escHtml(`${app}/clients/${client.id}/settings/actions`) } : undefined,
+    button: app ? { label: 'Apri le azioni', url: escHtml(`${app}/clients/${client.id}/integrations/google-calendar`) } : undefined,
     footer: `Ricevi questa email perché è l’indirizzo per le notifiche delle azioni di ${escHtml(client.name)} su Sardesk.`,
   }
   await sendEmail(to, `[${client.name}] ${n.subject}`, emailHtml(mail), emailText(mail))

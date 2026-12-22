@@ -40,3 +40,6 @@ verify_jwt = false   # portale cliente: pagina pubblica con accesso proprio (nom
 
 [functions.actions]
 verify_jwt = true   # Impostazioni › Azioni: membri con accesso al cliente (la function controlla wa_can_access_client)
+
+[functions.guide]
+verify_jwt = false   # guide pubbliche delle integrazioni (/guida/<token>) e verifiche; i modi dei membri controllano l'accesso da soli

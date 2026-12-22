@@ -20,7 +20,7 @@ export const ATTENTION = {
     text: () => 'Nessuna conversazione finora: forse l’assistente non è ancora sul sito',
     short: () => 'nessuna conversazione: forse non è sul sito',
     action: 'Copia il codice',
-    to: (id) => `/clients/${id}/settings#installazione`,
+    to: (id) => `/clients/${id}/integrations/sito`,
   },
   recrawl_error: {
     tone: 'red', urgent: true,

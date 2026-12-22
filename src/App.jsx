@@ -21,6 +21,7 @@ const Standalone = lazy(() => import('./pages/Standalone'))
 const Landing = lazy(() => import('./pages/Landing'))
 const LegalPending = lazy(() => import('./pages/Landing').then((m) => ({ default: m.LegalPending })))
 const PortalPage = lazy(() => import('./pages/portal/PortalPage'))
+const PublicGuide = lazy(() => import('./pages/PublicGuide'))
 const Waiting = () => <div className="empty" style={{ paddingTop: '30vh' }}><span className="spinner" aria-label="Caricamento" /></div>
 
 /**
@@ -71,6 +72,7 @@ export default function App() {
       <Route path="/c/:slug" element={<Standalone />} />
       {/* Public client portal (white label, read only, its own username and password): <APP_URL>/p/<slug> */}
       <Route path="/p/:slug" element={<PortalPage />} />
+      <Route path="/guida/:token" element={<PublicGuide />} />
       {/* Public: invitation link and (when enabled in wa_settings) open sign-up */}
       <Route path="/invite/:token" element={<Invite />} />
       <Route path="/signup" element={<Signup />} />

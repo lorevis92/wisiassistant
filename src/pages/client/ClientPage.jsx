@@ -16,7 +16,7 @@ import ClientInbox from './ClientInbox'
 import ClientReports from './ClientReports'
 import Settings from './Settings'
 import PortalSettings from './PortalSettings'
-import Actions from './Actions'
+import Integrations from './Integrations'
 import Leads from './Leads'
 import TestLab from './TestLab'
 import { useFeatures } from '../../lib/features'
@@ -32,6 +32,7 @@ const TABS = [
   ['leads', 'Lead', 'leads'],
   ['reports', 'Report'],
   ['tests', 'Prova'],
+  ['integrations', 'Integrazioni'],
   ['settings', 'Impostazioni'],
 ]
 
@@ -149,6 +150,7 @@ export default function ClientPage() {
         <Route path="inbox" element={features.inbox ? <ClientInbox client={client} /> : <Navigate to={overview} replace />} />
         <Route path="leads" element={features.leads ? <Leads client={client} /> : <Navigate to={overview} replace />} />
         <Route path="reports" element={<ClientReports client={client} reload={reload} />} />
+        <Route path="integrations/*" element={<Integrations client={client} reload={reload} />} />
         <Route path="settings/*" element={<SettingsTabs client={client} reload={reload} />} />
         <Route path="tests" element={<TestLab client={client} />} />
         <Route path="*" element={<Navigate to={overview} replace />} />
@@ -157,7 +159,7 @@ export default function ClientPage() {
   )
 }
 
-/** Impostazioni: the assistant's settings and, apart, its actions (bookings…) and the client portal (each with its own save). */
+/** Impostazioni: the assistant's own settings and, apart, the client portal (each with its own save). Channels and actions are in Integrazioni. */
 function SettingsTabs({ client, reload }) {
   const [fresh, setFresh] = useState(0)
   useEffect(() => {
@@ -170,14 +172,14 @@ function SettingsTabs({ client, reload }) {
     <>
       <nav className="tabs-inline" aria-label="Impostazioni">
         <NavLink to={base} end className={({ isActive }) => (isActive ? 'active' : '')}>Assistente</NavLink>
-        <NavLink to={`${base}/actions`} className={({ isActive }) => (isActive ? 'active' : '')}>Azioni</NavLink>
         <NavLink to={`${base}/portal`} className={({ isActive }) => (isActive ? 'active' : '')}>
           Portale cliente{fresh > 0 && <span className="badge yellow" style={{ marginLeft: 6 }} title="Suggerimenti nuovi dal cliente">{fresh}</span>}
         </NavLink>
       </nav>
       <Routes>
         <Route index element={<Settings client={client} reload={reload} />} />
-        <Route path="actions" element={<Actions client={client} />} />
+        {/* old address of the bookings (emails already sent point here) */}
+        <Route path="actions" element={<Navigate to={`/clients/${client.id}/integrations/google-calendar`} replace />} />
         <Route path="portal" element={<PortalSettings client={client} />} />
         <Route path="*" element={<Navigate to={base} replace />} />
       </Routes>

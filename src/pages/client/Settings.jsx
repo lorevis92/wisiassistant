@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState } from 'react'
-import { UNSAFE_NavigationContext } from 'react-router-dom'
+import { Link, UNSAFE_NavigationContext, useNavigate } from 'react-router-dom'
 import { supabase, callCrawler } from '../../lib/supabase'
 import { fmtDateTime } from '../../lib/utils'
 import { instructionConflicts } from '../../lib/instructions'
@@ -11,9 +11,8 @@ import { JobMessage } from '../../components/CrawlErrors'
 import { DangerZone } from './DeleteClient'
 import ClientAvatar, { AVATAR_COLS } from '../../components/ClientAvatar'
 import { useAuth } from '../../lib/auth'
-import { MODELS, modelKey, supportsTemperature, CHANNELS, LANGS, SPEEDS, modelSpeed, DEFAULT_MODEL, modelLabel } from '../../lib/models'
+import { MODELS, modelKey, supportsTemperature, LANGS, SPEEDS, modelSpeed, DEFAULT_MODEL, modelLabel } from '../../lib/models'
 import { useFeatures, REPORT_EMAIL } from '../../lib/features'
-import { standaloneUrl, widgetSnippet } from '../../lib/brand'
 
 const DEFAULT_TZ = 'Europe/Rome'
 const COMMON_TZ = ['Europe/Rome', 'Europe/Zurich', 'Europe/London', 'Europe/Paris', 'Europe/Berlin', 'Europe/Madrid', 'America/New_York', 'UTC']
@@ -42,8 +41,6 @@ export default function Settings({ client, reload }) {
     confidence_threshold: client.confidence_threshold ?? 0.35,
     temperature: client.temperature ?? 0.2,
     escalation_email: client.escalation_email || '',
-    channels: client.channels || ['web', 'standalone'],
-    allowed_domains: (client.allowed_domains || []).join('\n'),
     widget: {
       color: '#22E6D6', title: 'Assistente', welcome: 'Ciao! Come posso aiutarti?', suggestions: [], position: 'right', avatar_url: '', lead_capture: 'off', lead_fields: ['name', 'email'],
       teaser_text: 'Ciao! Hai bisogno di aiuto?', teaser_delay: 0, disclaimer: DEFAULT_DISCLAIMER, human_handoff: false,
@@ -58,9 +55,6 @@ export default function Settings({ client, reload }) {
     report_auto_send: !!client.report_auto_send,
     ...(client.report_brand !== undefined ? { report_brand: brandForm(client.report_brand) } : {}), // migration 0020 / 0021
     ...(client.report_settings !== undefined ? { report_settings: { layout: 'landscape', aspect: '16:9', ...(client.report_settings || {}), sections: sectionsForm(client.report_settings?.sections) } } : {}), // 0021
-    telegram_bot_token: client.telegram_bot_token || '',
-    whatsapp_phone_id: client.whatsapp_phone_id || '',
-    whatsapp_token: client.whatsapp_token || '',
     rate_limit_per_hour: client.rate_limit_per_hour ?? 60,
     status: client.status,
   })
@@ -69,8 +63,11 @@ export default function Settings({ client, reload }) {
   // open sections: none, or only the one a link points to (…/settings#installazione, #report); on a phone one at a time
   const [open, setOpen] = useState(() => new Set(SECTION_TITLE[window.location.hash.slice(1)] ? [window.location.hash.slice(1)] : []))
   const [seen, setSeen] = useState(() => new Set(open))
+  const navigate = useNavigate()
   useEffect(() => {
     const id = window.location.hash.slice(1)
+    // installation and channels moved to Integrazioni: old links still land in the right place
+    if (MOVED[id]) { navigate(`/clients/${client.id}/integrations${MOVED[id]}`, { replace: true }); return }
     if (SECTION_TITLE[id]) document.getElementById(id)?.scrollIntoView({ block: 'start' })
   }, [])
   const toggle = (id) => {
@@ -112,7 +109,6 @@ export default function Settings({ client, reload }) {
       ...f,
       // the crawler and the widget domain lock need a full URL: "www.site.it" → "https://www.site.it"
       domain: domain && !/^https?:\/\//i.test(domain) ? `https://${domain}` : domain,
-      allowed_domains: f.allowed_domains.split('\n').map((s) => s.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean),
       report_recipients: f.report_recipients.split(',').map((s) => s.trim()).filter(Boolean),
       ...(f.report_brand ? { report_brand: {
         ...(/^#[0-9a-f]{6}$/i.test(f.report_brand.color || '') ? { color: f.report_brand.color } : {}),
@@ -165,15 +161,12 @@ export default function Settings({ client, reload }) {
   const handoff = features.inbox && f.widget.human_handoff === true
   const conflicts = instructionConflicts(f.instructions, handoff)
 
-  const toggleChannel = (id) => set('channels', f.channels.includes(id) ? f.channels.filter((c) => c !== id) : [...f.channels, id])
-  const fnUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1`
 
   const dirty = Object.fromEntries(SECTIONS.map(([id]) => [id, sectionDirty(id, f, base) || (id === 'report' && asDefault)]))
   const anyDirty = Object.values(dirty).some(Boolean) || f.status !== base.status
   useLeaveGuard(anyDirty)
   const sec = (id) => ({ id, title: SECTION_TITLE[id], open: open.has(id), seen: seen.has(id), dirty: dirty[id], onToggle: () => toggle(id) })
   const freq = { none: 'spento', daily: 'giornaliero', weekly: 'settimanale', monthly: 'mensile' }
-  const domains = f.allowed_domains.split('\n').map((s) => s.trim()).filter(Boolean).length
   const recipients = f.report_recipients.split(',').map((s) => s.trim()).filter(Boolean).length
 
   return (
@@ -189,23 +182,9 @@ export default function Settings({ client, reload }) {
           <button className="btn primary" disabled={busy} onClick={save}>{busy ? 'Salvataggio…' : 'Salva tutto'}</button>
         </div>
       </div>
+      <p className="small secondary set-moved">Qui c’è l’assistente: cosa sa, come parla, come appare, in che lingua. Sito, Telegram, WhatsApp e Google Calendar sono in <Link to={`/clients/${client.id}/integrations`}>Integrazioni</Link>.</p>
 
-      <Section {...sec('installazione')} summary={`Domini: ${domains ? `${domains} autorizzat${domains === 1 ? 'o' : 'i'}` : 'tutti'} · Limite: ${f.rate_limit_per_hour} messaggi per visitatore all’ora`}>
-        <InstallCard client={client} setToast={setToast} />
-        {features.leads && <div className="field"><label className="label">Raccolta lead</label>
-          <select className="select" value={f.widget.lead_capture} onChange={(e) => setW('lead_capture', e.target.value)}>
-            <option value="off">Disattivata</option><option value="before">Prima di iniziare la chat</option>
-            <option value="after" disabled={!handoff}>Dopo il primo scambio{handoff ? '' : ' (richiede passaggio a operatore)'}</option>
-          </select>
-          <div className="hint">{handoff ? 'Il modulo chiede nome ed email al visitatore.' : 'Con il passaggio a operatore spento, l’assistente non chiede mai i contatti di sua iniziativa: resta solo il modulo facoltativo prima della chat.'}</div>
-          {!handoff && ['after', 'escalation'].includes(f.widget.lead_capture) && <div className="hint" style={{ color: 'var(--danger)' }}>L’opzione salvata non è attiva finché il passaggio a operatore è spento.</div>}
-        </div>}
-        <div className="field"><label className="label">Domini autorizzati (uno per riga)</label><textarea className="textarea mono" style={{ minHeight: 70 }} value={f.allowed_domains} onChange={(e) => set('allowed_domains', e.target.value)} />
-          <div className="hint">Lascia vuoto per far funzionare il widget su qualsiasi sito. Aggiungi domini solo se vuoi limitarlo a quei siti. Localhost e file:// sono sempre ammessi per i test.</div></div>
-        <div className="field"><label className="label">Limite messaggi per visitatore / ora</label><input className="input mono" type="number" style={{ maxWidth: 160 }} value={f.rate_limit_per_hour} onChange={(e) => set('rate_limit_per_hour', e.target.value)} /></div>
-      </Section>
-
-      <Section {...sec('generale')} summary={[f.name || 'Senza nome', (f.domain || '').replace(/^https?:\/\//, '').replace(/\/$/, '') || null, features.inbox ? `Operatore: ${handoff ? 'attivo' : 'spento'}` : null].filter(Boolean).join(' · ')}>
+      <Section {...sec('generale')} summary={[f.name || 'Senza nome', (f.domain || '').replace(/^https?:\/\//, '').replace(/\/$/, '') || null, features.inbox ? `Operatore: ${handoff ? 'attivo' : 'spento'}` : null, `Limite: ${f.rate_limit_per_hour} messaggi all’ora`].filter(Boolean).join(' · ')}>
         <div className="grid2">
           <div className="field"><label className="label">Nome</label><input className="input" value={f.name} onChange={(e) => set('name', e.target.value)} /></div>
           <div className="field"><label className="label">Sito principale</label><input className="input mono" value={f.domain} onChange={(e) => set('domain', e.target.value)} /></div>
@@ -226,6 +205,15 @@ export default function Settings({ client, reload }) {
           <div className="field"><label className="label">Email per escalation</label><input className="input mono" placeholder="supporto@cliente.ch" value={f.escalation_email} onChange={(e) => set('escalation_email', e.target.value)} />
             <div className="hint">Qui arriva la cronologia delle conversazioni passate a un operatore.</div></div>
         )}
+        {features.leads && <div className="field"><label className="label">Raccolta lead</label>
+          <select className="select" value={f.widget.lead_capture} onChange={(e) => setW('lead_capture', e.target.value)}>
+            <option value="off">Disattivata</option><option value="before">Prima di iniziare la chat</option>
+            <option value="after" disabled={!handoff}>Dopo il primo scambio{handoff ? '' : ' (richiede passaggio a operatore)'}</option>
+          </select>
+          <div className="hint">{handoff ? 'Il modulo chiede nome ed email al visitatore.' : 'Con il passaggio a operatore spento, l’assistente non chiede mai i contatti di sua iniziativa: resta solo il modulo facoltativo prima della chat.'}</div>
+          {!handoff && ['after', 'escalation'].includes(f.widget.lead_capture) && <div className="hint" style={{ color: 'var(--danger)' }}>L’opzione salvata non è attiva finché il passaggio a operatore è spento.</div>}
+        </div>}
+        <div className="field"><label className="label">Limite messaggi per visitatore / ora</label><input className="input mono" type="number" style={{ maxWidth: 160 }} value={f.rate_limit_per_hour} onChange={(e) => set('rate_limit_per_hour', e.target.value)} /></div>
       </Section>
 
       <Section {...sec('intelligenza-artificiale')} summary={`Modello: ${modelLabel(f.model)} · Lingua: ${(LANGS.find((l) => l.id === f.language)?.label || f.language).toLowerCase()}`}>
@@ -290,21 +278,7 @@ export default function Settings({ client, reload }) {
         <Appearance client={client} widget={f.widget} setWidget={patchW} setToast={setToast} bare />
       </Section>
 
-      <Section {...sec('canali')} summary={`${CHANNELS.filter((c) => f.channels.includes(c.id)).map((c) => c.label).join(', ') || 'Nessun canale'} · Vocali: ${f.widget.voice_input === true ? 'sì' : 'no'}`}>
-        <div className="row wrap" style={{ marginBottom: 12 }}>
-          {CHANNELS.map((c) => (
-            <label key={c.id} className="chip" style={{ cursor: 'pointer', fontFamily: 'var(--font-ui)' }}>
-              <input type="checkbox" className="checkbox" checked={f.channels.includes(c.id)} onChange={() => toggleChannel(c.id)} /> {c.label}
-            </label>
-          ))}
-        </div>
-        <div className="field"><label className="label">Telegram bot token</label><input className="input mono" placeholder="123456:ABC…" value={f.telegram_bot_token} onChange={(e) => set('telegram_bot_token', e.target.value)} />
-          <div className="hint">Crea il bot con @BotFather, incolla il token, salva, poi registra il webhook: <span className="mono">{fnUrl}/telegram-webhook?client={client.slug}</span> (comando in README).</div></div>
-        <div className="grid2">
-          <div className="field"><label className="label">WhatsApp Phone Number ID</label><input className="input mono" value={f.whatsapp_phone_id} onChange={(e) => set('whatsapp_phone_id', e.target.value)} /></div>
-          <div className="field"><label className="label">WhatsApp access token</label><input className="input mono" value={f.whatsapp_token} onChange={(e) => set('whatsapp_token', e.target.value)} /></div>
-        </div>
-        <div className="hint" style={{ marginTop: -6, marginBottom: 14 }}>Meta Business → WhatsApp Cloud API. Webhook: <span className="mono">{fnUrl}/whatsapp-webhook?client={client.slug}</span>. Instagram/Messenger usano lo stesso endpoint quando collegati nella Meta App.</div>
+      <Section {...sec('voce')} summary={`Vocali: ${f.widget.voice_input === true ? `sì, fino a ${f.widget.voice_max_seconds} secondi` : 'no'}`}>
         <div className="field">
           <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
             <input type="checkbox" className="checkbox" checked={f.widget.voice_input === true} onChange={(e) => setW('voice_input', e.target.checked)} />
@@ -386,17 +360,18 @@ export default function Settings({ client, reload }) {
 }
 
 const SECTIONS = [
-  ['installazione', 'Installazione e domini'], ['generale', 'Generale'], ['intelligenza-artificiale', 'Intelligenza artificiale'],
-  ['aspetto', 'Aspetto del widget'], ['canali', 'Canali e voce'], ['crawling', 'Crawling'], ['report', 'Report periodici'],
+  ['generale', 'Generale'], ['intelligenza-artificiale', 'Intelligenza artificiale'],
+  ['aspetto', 'Aspetto del widget'], ['voce', 'Messaggi vocali'], ['crawling', 'Crawling'], ['report', 'Report periodici'],
 ]
 const SECTION_TITLE = Object.fromEntries(SECTIONS)
+/** Sections that became integrations: …/settings#installazione → Integrazioni › Sul tuo sito. */
+const MOVED = { installazione: '/sito', canali: '' }
 const REPORT_FREQ = { none: 'solo manuale', monthly: 'mensile', quarterly: 'trimestrale', semiannual: 'semestrale', annual: 'annuale', weekly: 'settimanale', biweekly: 'ogni 2 settimane' }
 // which form values each section holds ("w:" = inside widget); "aspetto" holds every other widget value
 const SECTION_KEYS = {
-  installazione: ['allowed_domains', 'rate_limit_per_hour', 'w:lead_capture', 'w:lead_fields'],
-  generale: ['name', 'domain', 'slug', 'escalation_email', 'w:human_handoff'],
+  generale: ['name', 'domain', 'slug', 'escalation_email', 'w:human_handoff', 'rate_limit_per_hour', 'w:lead_capture', 'w:lead_fields'],
   'intelligenza-artificiale': ['model', 'language', 'timezone', 'temperature', 'confidence_threshold', 'instructions'],
-  canali: ['channels', 'telegram_bot_token', 'whatsapp_phone_id', 'whatsapp_token', 'w:voice_input', 'w:voice_max_seconds'],
+  voce: ['w:voice_input', 'w:voice_max_seconds'],
   crawling: ['recrawl_frequency', 'crawl_rps'],
   report: ['report_frequency', 'report_auto_send', 'report_recipients', 'report_settings', 'report_brand'],
 }
@@ -933,18 +908,3 @@ function ApplyManager({ client, manager, saved, onClose, setToast }) {
 }
 
 /** How to put the assistant on the client's site (moved here from the Panoramica). */
-function InstallCard({ client, setToast }) {
-  const embed = widgetSnippet(client.slug)
-  const copy = async () => { try { await navigator.clipboard.writeText(embed); setToast('Codice copiato') } catch { setToast('Copia non riuscita: seleziona il testo e copialo') } }
-  return (
-    <div className="field">
-      <span className="label">Codice da inserire nel sito</span>
-      <p className="card-sub">Inserisci questo codice prima di <span className="mono">&lt;/body&gt;</span> in ogni pagina del sito. Funziona su qualsiasi sito, a meno che tu non limiti i domini in “Domini autorizzati”, più sotto.</p>
-      <div className="code">{embed}</div>
-      <div className="row wrap" style={{ marginTop: 12 }}>
-        <button type="button" className="btn sm" onClick={copy}>Copia il codice</button>
-        <a className="btn sm ghost" href={standaloneUrl(client.slug)} target="_blank" rel="noopener">Apri la pagina chat</a>
-      </div>
-    </div>
-  )
-}

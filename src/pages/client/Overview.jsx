@@ -253,7 +253,7 @@ export default function Overview({ client, reload }) {
  */
 function Attention({ client, items, att, neverUsed, loading, retry, setToast, onAck }) {
   const copy = async () => {
-    try { await navigator.clipboard.writeText(widgetSnippet(client.slug)); setToast('Codice copiato: incollalo prima di </body> in ogni pagina del sito') } catch { setToast('Copia non riuscita: apri Impostazioni › Installazione nel sito e copialo da lì') }
+    try { await navigator.clipboard.writeText(widgetSnippet(client.slug)); setToast('Codice copiato: incollalo prima di </body> in ogni pagina del sito') } catch { setToast('Copia non riuscita: apri Integrazioni › Sul tuo sito e copialo da lì') }
   }
   const list = [...(items || [])]
   if (neverUsed && !list.some((x) => x.kind === 'install')) list.unshift({ kind: 'install', n: 1, client_id: client.id })
