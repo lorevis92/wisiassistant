@@ -39,7 +39,7 @@ h3 { font-family: var(--font-ui); font-weight: 600; font-size: var(--fs-h3); let
   padding: 22px 14px 16px; border-right: 1px solid var(--border); background: var(--glass);
   backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); z-index: 40;
 }
-.sidebar .brand-link { display: inline-flex; padding: 2px 10px 22px; }
+.sidebar .brand-link { display: flex; justify-content: center; align-self: stretch; padding: 2px 10px 22px; }
 .sidebar .brand-link:hover { text-decoration: none; }
 .sidenav { display: flex; flex-direction: column; gap: 4px; }
 .sidenav a {
@@ -55,14 +55,15 @@ h3 { font-family: var(--font-ui); font-weight: 600; font-size: var(--fs-h3); let
 .main { min-width: 0; display: flex; flex-direction: column; }
 .topbar { display: none; }
 @media (max-width: 900px) {
+  :root { --topbar-h: 66px; }
   .app { grid-template-columns: 1fr; }
   .sidebar { display: none; }
   .topbar {
-    display: flex; position: sticky; top: 0; z-index: 50; align-items: center; gap: 10px; padding: 10px 16px;
+    display: flex; position: sticky; top: 0; z-index: 50; align-items: center; gap: 10px; padding: 10px 16px; height: var(--topbar-h); box-sizing: border-box;
     background: var(--glass); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); border-bottom: 1px solid var(--border);
   }
   .topbar .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-  .mobilenav { display: flex; gap: 4px; padding: 8px 12px; overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); position: sticky; top: 57px; z-index: 49; }
+  .mobilenav { display: flex; gap: 4px; padding: 8px 12px; overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); position: sticky; top: var(--topbar-h); z-index: 49; }
   .mobilenav a { flex: 1; text-align: center; padding: 8px 12px; border-radius: 10px; color: var(--textSecondary); font-weight: 500; white-space: nowrap; }
   .mobilenav a.active { color: var(--onGrad); background: var(--grad); font-weight: 600; }
   .mobilenav a:hover { text-decoration: none; }
@@ -1278,7 +1279,8 @@ h1 { letter-spacing: -0.035em; }
 
 /* sidebar: white column, the current section in red on a faint tint (as in the approved screens) */
 .sidebar { background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; }
-.sidebar .brand-link { padding: 4px 12px 24px; }
+/* logo centred in the column, 26px above (22px column padding + 4px) and 26px below (20px + the 6px gap of the column) */
+.sidebar .brand-link { padding: 4px 0 20px; }
 .sidenav a { border-radius: 10px; padding: 9px 12px; color: var(--textSecondary); }
 .sidenav a:hover { background: var(--surfaceAlt); color: var(--heading); }
 .sidenav a.active { color: var(--primary); background: var(--primaryLight); box-shadow: none; font-weight: 600; }

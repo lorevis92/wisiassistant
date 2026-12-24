@@ -40,7 +40,7 @@ export function Sidebar() {
   )
   return (
     <aside className="sidebar">
-      <Link to="/" className="brand-link" aria-label={`${BRAND}, le tue organizzazioni`}><Logo size={26} /></Link>
+      <Link to="/" className="brand-link" aria-label={`${BRAND}, le tue organizzazioni`}><Logo size={39} /></Link>
       {session && (
         <nav className="sidenav" aria-label="Sezioni">
           {link(HOME)}
@@ -67,7 +67,7 @@ function Topbar() {
   return (
     <>
       <header className="topbar">
-        <Link to="/" aria-label={`${BRAND}, le tue organizzazioni`} style={{ display: 'inline-flex' }}><Logo size={22} /></Link>
+        <Link to="/" aria-label={`${BRAND}, le tue organizzazioni`} style={{ display: 'inline-flex' }}><Logo size={33} /></Link>
         {inOrg && <span className="topbar-org" title={org.name}>{org.name}</span>}
         <div className="right">{session && <AccountMenu compact inOrg={inOrg} />}</div>
       </header>
