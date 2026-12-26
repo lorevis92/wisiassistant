@@ -352,27 +352,40 @@ Un portale white label in sola lettura per ogni assistente, da condividere con i
 ## Aspetto preso dal sito (funzione site-style, nessuna migrazione)
 
 Quando si crea un assistente con un sito, WiSiAgent prepara da solo aspetto e testi. Si vede l'anteprima, con la chat
-chiusa e aperta, e si conferma o si modifica.
+chiusa e aperta. Nello stesso riquadro si cambia tutto:
 
-- **Server** (`functions/site-style`, `_shared/site-style.ts`):
-  - legge solo la home e al massimo 4 fogli di stile, passando da `_shared/net.ts`: solo https pubblici, reti private
-    bloccate anche nei redirect, limiti di tempo e dimensione;
-  - restituisce i loghi candidati (img con "logo", logo dei dati strutturati, svg nell'intestazione), le icone e i colori
-    di pulsanti, barra di navigazione e variabili del tema;
-  - conta solo le regole usate davvero nella pagina e salta cookie, social, WhatsApp, pubblicità, widget di altri e i
-    colori predefiniti dei framework;
-  - fa scrivere i testi nella lingua del sito al modello veloce del cliente;
-  - limite: 20 richieste all'ora per assistente.
-- **Browser** (`src/lib/siteStyle.js`):
-  - misura i loghi: chiaro o scuro, colori, fondo;
-  - sceglie il colore: pulsanti, poi barra, poi logo, ignorando i neutri se c'è un colore vero;
-  - ritaglia il logo e ne salva una copia in `wa-avatars`. Un logo bianco riceve un fondo; senza logo si usa l'icona,
-    altrimenti l'iniziale.
-  - **pallino della chat chiusa:** fondo colorato e omino bianco se il colore è scuro; fondo bianco e omino colorato se
-    è chiaro.
+- colore, tra quelli del sito o scelto a mano con selettore o codice esadecimale;
+- stile della chat chiusa;
+- logo: quelli del sito o uno caricato, con zoom, posizione (trascinando o con le frecce), forma e fondo;
+- nome, benvenuto e domande.
+
+"Ripristina proposta" torna ai valori presi dal sito. Per gli assistenti esistenti, "Riprendi stile dal sito" in Aspetto
+apre lo stesso riquadro.
+
+- **Server** (`functions/site-style`, `_shared/site-style.ts`). Ogni lettura passa da `_shared/net.ts`: solo https
+  pubblici, reti private bloccate anche nei redirect, limiti di tempo e dimensione.
+  - Legge la home e fino a 6 fogli di stile: prima quelli del tema, poi i plugin, mai le librerie dei CDN.
+  - Raccoglie i colori da pulsanti, barra, variabili del tema e dal resto del sito: titoli, link, icone, fasce,
+    sezioni, piè di pagina, stili in linea, SVG.
+  - Conta solo le regole usate davvero nella pagina e salta cookie, social, WhatsApp, pubblicità, widget di altri e i
+    colori predefiniti di framework e temi (Bootstrap, Elementor, Divi, Astra, WordPress).
+  - Se la home non ha un colore vero, legge una o due pagine interne del menu. Come ultima possibilità manda le
+    immagini principali, di cui il browser prende i colori dominanti.
+  - Fa scrivere i testi nella lingua del sito al modello veloce del cliente.
+  - Limite: 20 richieste all'ora per assistente.
+- **Browser** (`src/lib/siteStyle.js`).
+  - **Colore:** pulsanti, poi tema, barra e logo. Se il logo ha una versione più viva della stessa tinta, vince il
+    logo. Senza colore vero si passa al resto del sito, alle altre versioni del logo, all'icona e alle immagini; il
+    nero solo per un sito davvero in bianco e nero. Le opzioni sono sempre da 4 a 6, ben distinte, e quando il sito
+    ne ha poche si completano con sfumature armoniose, indicate come suggerimenti.
+  - **Logo:** ogni logo viene misurato (disegno visibile, colori, bianco o in parte bianco, fondo) e composto in
+    un'immagine: il disegno centrato con margine uniforme in cerchio (solo i disegni tondeggianti), quadrato
+    arrotondato o riquadro largo. Un logo bianco ha dietro il colore scelto, o un fondo scuro se il bianco non vi si
+    legge. L'anteprima mostra la stessa immagine che si salva in `wa-avatars`.
+- **Widget:** `header_avatar.shape` (`circle`, `square` o `wide`) indica un'immagine già composta, disegnata così com'è.
+  Il logo largo occupa al massimo il 30% dell'intestazione. Il nome va a capo e rimpicciolisce invece di troncarsi.
 - **Cosa resta di chi usa l'app:** `widget.site_style.applied` ricorda i valori presi dal sito. Un campo cambiato a
-  mano non viene mai sovrascritto. Per gli assistenti esistenti c'è "Riprendi stile dal sito" in Aspetto, con anteprima
-  e conferma.
+  mano non viene mai sovrascritto.
 
 ## Webhook e API personalizzata (migrazione 0038)
 

@@ -41,10 +41,85 @@ export async function extract(raw: string, client: any) {
   const [logos, icons, colors, texts] = await Promise.all([
     fetchImages(logoCandidates(html, base, ld, meta), 5).catch(() => []),
     iconCandidates(html, base).then((c) => fetchImages(c, 3)).catch(() => []),
-    readColors(html, base).catch((e) => { notes.push(`colori: ${netDetail(e)}`); return { button: [], nav: [], theme: [] } }),
+    allColors(html, base, page.url, meta, notes),
     writeTexts(html, meta, ld, lang, client).catch((e) => { notes.push(`testi: ${(e as Error).message}`); return null }),
   ])
-  return { ok: true, url: page.url, host: new URL(page.url).hostname, lang: texts?.language || lang, name_hint: nameHint(meta, ld), logos, icons, colors, texts, notes }
+  const { images, ...palette } = colors
+  return { ok: true, url: page.url, host: new URL(page.url).hostname, lang: texts?.language || lang, name_hint: nameHint(meta, ld), logos, icons, colors: palette, images, texts, notes }
+}
+
+/**
+ * The colours of the home page; when it shows no real colour (only white, black and greys) one or two inner pages are
+ * read too, and as the very last resort the main images are sent for the browser to take their dominant colours.
+ */
+async function allColors(html: string, base: string, pageUrl: string, meta: Record<string, string>, notes: string[]) {
+  const empty = { button: [], nav: [], theme: [], site: [] } as Palette
+  const cssCache = new Map<string, Promise<string>>()
+  const home = await readColors(html, base, cssCache).catch((e) => { notes.push(`colori: ${netDetail(e)}`); return empty })
+  let pal = home, pages = 0
+  if (!hasColour(pal)) {
+    const inner = innerLinks(html, base, pageUrl).slice(0, 2)
+    const read = await Promise.all(inner.map(async (u) => {
+      try {
+        const r = await safeFetch(u, { headers: { 'user-agent': BROWSER_UA, accept: 'text/html' }, timeoutMs: 5000, maxBytes: HTML_MAX })
+        if (!r.ok || !/html/i.test(r.headers.get('content-type') || 'text/html')) return null
+        const h = decodeHtml(r)
+        return await readColors(h, baseOf(h, r.url), cssCache)
+      } catch { return null }
+    }))
+    for (const p of read) if (p) { pal = mergePalettes(pal, p); pages++ }
+  }
+  let images: { src: string; data: string }[] = []
+  if (!hasColour(pal)) images = await fetchPictures(html, base, meta).catch(() => [])
+  return { ...pal, pages, images }
+}
+type Palette = { button: { hex: string; score: number }[]; nav: { hex: string; score: number }[]; theme: { hex: string; score: number }[]; site: { hex: string; score: number }[] }
+function mergePalettes(a: Palette, b: Palette): Palette {
+  const m = (x: { hex: string; score: number }[], y: { hex: string; score: number }[]) => {
+    const t = new Map<string, number>()
+    for (const c of [...x, ...y]) t.set(c.hex, (t.get(c.hex) || 0) + c.score)
+    return [...t.entries()].sort((p, q) => q[1] - p[1]).slice(0, 12).map(([hex, score]) => ({ hex, score }))
+  }
+  return { button: m(a.button, b.button), nav: m(a.nav, b.nav), theme: m(a.theme, b.theme), site: m(a.site, b.site) }
+}
+/** A real colour: not white, black or grey (the same test the browser makes). */
+function neutral(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1))
+  return s < 0.16 || l > 0.94 || l < 0.07
+}
+const hasColour = (p: Palette) => [...p.button, ...p.nav, ...p.theme, ...p.site].some((c) => !neutral(c.hex) && c.score >= 1)
+/** Pages of the same site linked from the menu (rooms, menu, about): never files, anchors or other sites. */
+function innerLinks(html: string, base: string, pageUrl: string) {
+  const host = new URL(pageUrl).hostname.replace(/^www\./, '')
+  const navs = (html.match(/<(nav|header)\b[\s\S]*?<\/\1>/gi) || []).join(' ') || html
+  const out: string[] = []
+  for (const m of navs.matchAll(/<a\b[^>]*href\s*=\s*["']([^"'#]+)["']/gi)) {
+    const u = abs(m[1], base)
+    if (!u || out.includes(u)) continue
+    try {
+      const x = new URL(u)
+      if (x.hostname.replace(/^www\./, '') !== host || x.pathname.length < 2 || /\.(pdf|jpe?g|png|webp|gif|zip|docx?)$/i.test(x.pathname) || /wp-admin|login|cart|carrello|checkout|account|privacy|cookie/i.test(x.pathname)) continue
+      out.push(x.toString())
+    } catch { /* bad link */ }
+  }
+  return out
+}
+/** The main pictures of the page (share image, first large images), for their dominant colours. */
+async function fetchPictures(html: string, base: string, meta: Record<string, string>) {
+  const urls: string[] = []
+  const og = abs(meta['og:image'] || '', base)
+  if (og) urls.push(og)
+  for (const m of html.matchAll(/<img\b[^>]*>/gi)) {
+    const tag = m[0], src = bestSrc(tag)
+    if (!src || /^data:|\.svg(\?|$)|logo|icon|avatar|flag|cookie/i.test(src + attr(tag, 'class'))) continue
+    const u = abs(src, base)
+    if (u && !urls.includes(u)) urls.push(u)
+    if (urls.length >= 3) break
+  }
+  const got = await fetchImages(urls.map((url) => ({ url, score: 0, source: 'immagini del sito', kind: 'logo' as const })), 2)
+  return got.map((g: any) => ({ src: g.src, data: g.data }))
 }
 
 function decodeHtml(r: { bytes: Uint8Array; headers: Headers; text: string }) {
@@ -218,9 +293,12 @@ function b64(u: Uint8Array) {
 const NOT_BRAND = /cookie|consent|gdpr|(?:^|[^a-z])cmp|iubenda|cookiebot|onetrust|cky-|cmplz|klaro|didomi|whatsapp|(?:^|[^a-z])wa-|facebook|(?:^|[^a-z])fb-|twitter|x-twitter|instagram|linkedin|youtube|pinterest|tiktok|telegram|social|share|sharing|addtoany|(?:^|[^a-z])ads?-|adsbygoogle|advert|banner-ad|tawk|crisp|intercom|zendesk|hubspot|livechat|tidio|drift|chatbot|messenger|recaptcha|grecaptcha|paypal|stripe|klarna|trustpilot|tripadvisor|swal|toast|alert|error|danger|warning|success|invalid|notice/
 // colours of other brands that end up in the CSS (social, WhatsApp) and framework defaults
 const OTHER_BRANDS = ['#25D366', '#128C7E', '#075E54', '#34B7F1', '#1877F2', '#3B5998', '#1DA1F2', '#E4405F', '#C13584', '#833AB4', '#F77737', '#0A66C2', '#0077B5', '#FF0000', '#E60023', '#FE2C55', '#25F4EE', '#0088CC', '#00AFF0']
-const FRAMEWORK = ['#0D6EFD', '#007BFF', '#007AFF', '#0A84FF', '#337AB7', '#286090', '#5CB85C', '#5BC0DE', '#F0AD4E', '#D9534F', '#2E6DA4', '#6C757D', '#198754', '#28A745', '#DC3545', '#FFC107', '#0DCAF0', '#17A2B8', '#3858E9', '#0073AA', '#2271B1', '#32373C']
+const FRAMEWORK = [
+  // Elementor, Divi, Astra, GeneratePress defaults and the WordPress preset palette: there in every site of that theme
+  '#6EC1E4', '#61CE70', '#54595F', '#7A7A7A', '#2EA3F2', '#0274BE', '#1E73BE', '#0693E3', '#9B51E0', '#CF2E2E', '#FF6900', '#FCB900', '#7BDCB5', '#00D084', '#8ED1FC', '#ABB8C3', '#F78DA7', '#0170B9', '#3A3A3A', '#CC3366',
+  '#0D6EFD', '#007BFF', '#007AFF', '#0A84FF', '#337AB7', '#286090', '#5CB85C', '#5BC0DE', '#F0AD4E', '#D9534F', '#2E6DA4', '#6C757D', '#198754', '#28A745', '#DC3545', '#FFC107', '#0DCAF0', '#17A2B8', '#3858E9', '#0073AA', '#2271B1', '#32373C']
 
-async function readColors(html: string, base: string) {
+async function readColors(html: string, base: string, cache = new Map<string, Promise<string>>()): Promise<Palette> {
   const classes = new Set<string>()
   for (const m of html.matchAll(/\sclass\s*=\s*["']([^"']+)["']/gi)) for (const c of m[1].split(/\s+/)) if (c) classes.add(c.toLowerCase())
   const ids = new Set<string>()
@@ -229,14 +307,22 @@ async function readColors(html: string, base: string) {
 
   const sheets: string[] = []
   for (const m of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) sheets.push(m[1])
+  // the theme's own sheets first (that is where the brand is); plugins and libraries last, shared CDNs never
+  const rank = (u: string) => (/\/themes\/|compiled|elementor\/css\/(post|global)|\/(style|main|app|theme|custom|global|site)[\w.-]*\.css/i.test(u) ? 0
+    : /\/plugins\/|jquery|bootstrap(\.min)?\.css|swiper|slick|owl\.|animate|lightbox|gallery|fancybox|preloader|datepicker|contact-form|woocommerce/i.test(u) ? 2 : 1)
   const links = (html.match(/<link\b[^>]*>/gi) || []).filter((t) => /stylesheet/i.test(attr(t, 'rel')) && !/print/i.test(attr(t, 'media')))
-    .map((t) => abs(attr(t, 'href'), base)).filter((u): u is string => !!u && !/fonts\.googleapis|font-awesome|fontawesome|cookie|consent|iubenda/i.test(u)).slice(0, 4)
-  const got = await Promise.all(links.map((u) => safeFetch(u, { headers: { 'user-agent': UA, accept: 'text/css' }, timeoutMs: 5000, maxBytes: CSS_MAX }).then((r) => (r.ok ? r.text : '')).catch(() => '')))
-  sheets.push(...got)
+    .map((t) => abs(attr(t, 'href'), base))
+    .filter((u): u is string => !!u && !/fonts\.googleapis|font-awesome|fontawesome|cookie|consent|iubenda|ajax\.googleapis|code\.jquery|cdnjs|jsdelivr|unpkg/i.test(u))
+    .map((u, i) => ({ u, k: rank(u) * 100 + i })).sort((a, b) => a.k - b.k).map((x) => x.u).slice(0, 6)
+  const fetchCss = (u: string) => {
+    if (!cache.has(u)) cache.set(u, safeFetch(u, { headers: { 'user-agent': UA, accept: 'text/css' }, timeoutMs: 5000, maxBytes: CSS_MAX }).then((r) => (r.ok ? r.text : '')).catch(() => ''))
+    return cache.get(u)!
+  }
+  sheets.push(...await Promise.all(links.map(fetchCss)))
 
   const vars: Record<string, string> = {}
-  const tally = { button: new Map<string, number>(), nav: new Map<string, number>(), theme: new Map<string, number>() }
-  const bump = (k: keyof typeof tally, hex: string | null, w: number) => { if (hex) tally[k].set(hex, (tally[k].get(hex) || 0) + w) }
+  const tally = { button: new Map<string, number>(), nav: new Map<string, number>(), theme: new Map<string, number>(), site: new Map<string, number>() }
+  const bump = (k: keyof typeof tally, hex: string | null, w: number) => { if (hex && w > 0) tally[k].set(hex, (tally[k].get(hex) || 0) + w) }
 
   const css = sheets.join('\n').replace(/\/\*[\s\S]*?\*\//g, '')
   // custom properties first (themes put the brand in --primary, --e-global-color-primary, --wp--preset--color--primary…)
@@ -253,17 +339,38 @@ async function readColors(html: string, base: string) {
     if (!sel || sel.startsWith('@') || NOT_BRAND.test(sel)) continue
     if (/:(hover|focus|active|disabled|visited|focus-visible|focus-within)|::?(placeholder|selection)/.test(sel)) continue
     const decl = m[2]
-    const bg = decl.match(/(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/i)?.[1]
-    if (!bg) continue
-    const hex = toHex(resolveVars(bg, vars))
-    if (!hex) continue
+    const bgRaw = decl.match(/(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/i)?.[1]
+    const bg = bgRaw ? toHex(resolveVars(bgRaw, vars)) : null
+    const fgRaw = decl.match(/(?:^|;)\s*(?:color|fill)\s*:\s*([^;]+)/i)?.[1]
+    const fg = fgRaw ? toHex(resolveVars(fgRaw, vars)) : null
+    const border = toHex(resolveVars(decl.match(/(?:^|;)\s*border(?:-(?:top|bottom|left))?(?:-color)?\s*:\s*([^;]+)/i)?.[1] || '', vars))
+    if (!bg && !fg && !border) continue
     for (const one of sel.split(',')) {
       const s = one.trim()
       if (!used(s, classes, ids, tags)) continue
-      if (/(^|[\s.#>+~\[_-])(btn|button|cta|wp-block-button__link|wp-element-button|elementor-button|submit|primary)/.test(s)) bump('button', hex, /primary|cta/.test(s) ? 3 : 2)
-      else if (/(^|[\s.#>+~_-])(header|nav|navbar|navigation|menu|topbar|top-bar|masthead|site-header|main-header)/.test(s) && !/footer|dropdown|sub-menu|submenu|mobile/.test(s)) bump('nav', hex, 2)
+      const isButton = /(^|[\s.#>+~\[_-])(btn|button|cta|wp-block-button__link|wp-element-button|elementor-button|submit|primary)/.test(s)
+      const isNav = /(^|[\s.#>+~_-])(header|nav|navbar|navigation|menu|topbar|top-bar|masthead|site-header|main-header)/.test(s) && !/footer|dropdown|sub-menu|submenu|mobile/.test(s)
+      if (bg) {
+        if (isButton) bump('button', bg, /primary|cta/.test(s) ? 3 : 2)
+        else if (isNav) bump('nav', bg, 2)
+        // the rest of the site: coloured bands, section and footer backgrounds
+        else bump('site', bg, /footer|section|band|fascia|banner|hero|cover|bg-|background|row|block|box|card|badge|tag|label/.test(s) ? 1 : 0.5)
+      }
+      // titles, links and icons in the brand colour
+      if (fg) bump('site', fg, /(^|[\s>+~])h[1-4]\b|title|titolo|heading|headline|(^|[\s>+~])a\b|link|icon|fa-|svg|accent|highlight|primary|brand/.test(s) ? 1.5 : 0.25)
+      if (border && /btn|button|title|heading|section|line|divider|separator|accent|primary/.test(s)) bump('site', border, 0.5)
     }
   }
+  // inline styles anywhere (page builders put colours there) and colours drawn in the page's own SVG icons
+  for (const m of html.matchAll(/<([a-z][a-z0-9-]*)\b([^>]*\sstyle\s*=\s*["'][^"']*(?:color|background)[^"']*["'][^>]*)>/gi)) {
+    if (NOT_BRAND.test(`${attr(m[0], 'class')} ${attr(m[0], 'id')}`.toLowerCase())) continue
+    const st = attr(m[0], 'style')
+    const c1 = toHex(st.match(/(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/i)?.[1] || '')
+    const c2 = toHex(st.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i)?.[1] || '')
+    if (c1) bump('site', c1, 1)
+    if (c2) bump('site', c2, 0.75)
+  }
+  for (const m of html.matchAll(/\sfill\s*=\s*["'](#[0-9a-f]{3,6})["']/gi)) bump('site', toHex(m[1]), 0.25)
   // inline styles on buttons and the header
   for (const m of html.matchAll(/<(a|button|header|nav|div)\b([^>]*\sstyle\s*=\s*["'][^"']*background[^"']*["'][^>]*)>/gi)) {
     const tag = m[0], cls = `${attr(tag, 'class')} ${attr(tag, 'id')}`.toLowerCase()
@@ -276,9 +383,9 @@ async function readColors(html: string, base: string) {
   const tc = toHex(attr((html.match(/<meta\b[^>]*name\s*=\s*["']theme-color["'][^>]*>/i) || [''])[0], 'content'))
   if (tc) bump('nav', tc, 3)
 
-  const list = (mp: Map<string, number>) => [...mp.entries()].filter(([h]) => !OTHER_BRANDS.some((o) => near(o, h, 18)) && !FRAMEWORK.includes(h))
-    .sort((a, b) => b[1] - a[1]).slice(0, 8).map(([hex, score]) => ({ hex, score }))
-  return { button: list(tally.button), nav: list(tally.nav), theme: list(tally.theme) }
+  const list = (mp: Map<string, number>, n = 8) => [...mp.entries()].filter(([h]) => !OTHER_BRANDS.some((o) => near(o, h, 18)) && !FRAMEWORK.includes(h))
+    .sort((a, b) => b[1] - a[1]).slice(0, n).map(([hex, score]) => ({ hex, score: Math.round(score * 100) / 100 }))
+  return { button: list(tally.button), nav: list(tally.nav), theme: list(tally.theme), site: list(tally.site, 12) }
 }
 /** A rule counts only if the page uses it: frameworks ship many button colours nobody sees. */
 function used(sel: string, classes: Set<string>, ids: Set<string>, tags: Set<string>) {

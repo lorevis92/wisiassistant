@@ -116,7 +116,12 @@ function AvatarPicker({ slot, client, value, inherit, onChange, onRemove, setToa
   const cur = value ? { ...DEFAULT_AVATAR, bg: inherit?.bg || DEFAULT_AVATAR.bg, ...value } : null
   const colors = cur || inherit || DEFAULT_AVATAR
   const isImage = cur?.kind === 'image' && !!cur.url
-  const set = (patch) => onChange({ ...(cur || { ...DEFAULT_AVATAR, bg: colors.bg, fg: colors.fg }), ...patch })
+  // a new image or a figure replaces a logo taken from the site: its shape, fit and plate belong to that logo only
+  const set = (patch) => {
+    const base = { ...(cur || { ...DEFAULT_AVATAR, bg: colors.bg, fg: colors.fg }) }
+    if ('url' in patch || 'kind' in patch || 'preset' in patch) { delete base.shape; delete base.fit; delete base.ratio; delete base.plate }
+    onChange({ ...base, ...patch })
+  }
 
   const pick = (e) => {
     const f = e.target.files?.[0]

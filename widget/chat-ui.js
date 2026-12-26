@@ -260,9 +260,15 @@ function styles(w, mode) {
 .head .avatar.logo{width:var(--lw);border-radius:8px;background:transparent}
 .head .avatar.logo .avatar-img.contain{padding:2px 0;background:transparent}
 .head .avatar.logo.plate .avatar-img.contain{padding:4px 6px}
-.dark .head .avatar.logo:not(.plate){background:#ffffff}
-.dark .head .avatar.logo:not(.plate) .avatar-img.contain{padding:4px 6px}
-.head .name{flex:1;min-width:0;font-weight:600;font-size:15.5px;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dark .head .avatar.logo:not(.plate):not(.shaped){background:#ffffff}
+.dark .head .avatar.logo:not(.plate):not(.shaped) .avatar-img.contain{padding:4px 6px}
+.avatar-img.shaped{object-fit:cover;padding:0;background:transparent}
+.mini-av .avatar-img.shaped{object-fit:contain}
+.head .avatar.sq{border-radius:9px}
+.head .avatar.logo.shaped{border-radius:8px;height:auto;max-width:30%;aspect-ratio:var(--ar);max-height:36px}
+.head .name{flex:1;min-width:0;font-weight:600;font-size:15.5px;line-height:1.22;letter-spacing:-.01em;overflow-wrap:break-word}
+.head .name.long{font-size:14px}
+.head .name.xlong{font-size:12.5px}
 .icon{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--ink2);flex:none;transition:background .15s,color .15s}
 .icon:hover{background:var(--hover);color:var(--ink)}
 .menu-wrap{position:relative}
@@ -430,9 +436,16 @@ export function mountChat(host, opts) {
   const shadow = host.shadowRoot || host.attachShadow({ mode: 'open' })
   const launcherAv = avatarMarkup(w.avatar)
   const headerAv = avatarMarkup(w.headerAvatar)
-  // a wide logo (fit contain, ratio over 1.25) is drawn whole as a rectangle next to the name, not in the circle
-  const headerLogo = w.headerAvatar.fit === 'contain' && w.headerAvatar.ratio > 1.25
-  const headerClass = `avatar${headerLogo ? ` logo${w.headerAvatar.plate ? ' plate' : ''}` : ''}`
+  // a wide logo (fit contain, ratio over 1.25) is drawn whole as a rectangle next to the name, not in the circle;
+  // a composed one (shape) fills its circle, rounded square or rectangle as it is
+  const hShape = w.headerAvatar.kind === 'image' ? w.headerAvatar.shape : null
+  const headerLogo = hShape ? hShape === 'wide' : w.headerAvatar.fit === 'contain' && w.headerAvatar.ratio > 1.25
+  const headerClass = `avatar${headerLogo ? ` logo${hShape ? ' shaped' : w.headerAvatar.plate ? ' plate' : ''}` : hShape === 'square' ? ' sq' : ''}`
+  // a composed wide logo stays within 96 px so the name keeps its room; past that it gets lower, never cropped
+  const nameLen = String(w.title || '').length
+  const headerW = Math.round(Math.min(hShape ? (nameLen > 40 ? 72 : 96) : 112, 36 * w.headerAvatar.ratio))
+  // a long name wraps on more lines, a little smaller, and is never cut
+  const nameClass = `name${nameLen > 40 ? ' xlong' : nameLen > 24 ? ' long' : ''}`
   const panelId = `wa-panel-${Math.random().toString(36).slice(2, 8)}`
   shadow.innerHTML = `<style>${styles(w, mode)}</style>
 <div class="wa mode-${mode}">
@@ -446,8 +459,8 @@ export function mountChat(host, opts) {
   </button>`}
   <section class="panel" id="${panelId}" tabindex="-1" role="dialog" aria-label="Chat con ${esc(w.title)}" ${isPage ? '' : 'aria-hidden="true"'}>
     <header class="head">
-      <span class="${headerClass}"${headerLogo ? ` style="--lw:${Math.round(Math.min(112, 36 * w.headerAvatar.ratio))}px"` : ''}>${headerAv}</span>
-      <div class="name">${esc(w.title)}</div>
+      <span class="${headerClass}"${headerLogo ? ` style="--lw:${headerW}px;--ar:${w.headerAvatar.ratio}"` : ''}>${headerAv}</span>
+      <div class="${nameClass}">${esc(w.title)}</div>
       <div class="menu-wrap">
         <button class="icon menu-btn" type="button" aria-label="Altre opzioni" aria-haspopup="menu" aria-expanded="false">${ICON.dots}</button>
         <div class="menu" role="menu" hidden>

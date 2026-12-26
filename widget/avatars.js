@@ -6,6 +6,9 @@
  *                   null / missing / unusable → falls back to the launcher avatar, then to the default silhouette.
  *   An image may carry fit: 'contain' (a logo, shown whole and never cropped), ratio (width / height, 1–4: a wide logo
  *   is drawn as a rectangle in the header) and plate (a background colour behind it, for a white logo).
+ *   An image may also carry shape: 'circle' | 'square' | 'wide': it is then already composed (logo centred with its
+ *   margin and background, see src/lib/siteStyle.js) and is drawn as it is, filling a circle, a rounded square or a
+ *   rectangle of that ratio.
  * Legacy configs with only widget.avatar_url are read as an uploaded launcher image.
  */
 
@@ -56,6 +59,7 @@ function cleanAvatar(a, base) {
     out.ratio = Math.max(1, Math.min(4, Number(a.ratio) || 1))
     out.plate = safeColor(a.plate, '')
   }
+  if (['circle', 'square', 'wide'].includes(a.shape)) out.shape = a.shape
   if (out.kind === 'image' && !out.url) out.kind = 'preset'
   return out
 }
@@ -97,6 +101,7 @@ export function presetSvg(preset, bg, fg) {
 
 /** Markup for an avatar container (the container clips it to a circle). */
 export function avatarMarkup(avatar) {
+  if (avatar.kind === 'image' && avatar.url && avatar.shape) return `<img class="avatar-img shaped" src="${avatar.url.replace(/"/g, '%22')}" alt="">`
   if (avatar.kind === 'image' && avatar.url && avatar.fit === 'contain') {
     return `<img class="avatar-img contain" src="${avatar.url.replace(/"/g, '%22')}" alt=""${avatar.plate ? ` style="background:${avatar.plate}"` : ''}>`
   }

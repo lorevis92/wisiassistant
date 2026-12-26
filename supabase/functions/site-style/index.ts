@@ -38,6 +38,6 @@ Deno.serve(async (req) => {
     return json({ ...out, ms: Math.round(performance.now() - t0) })
   } catch (e) {
     console.error('site-style', netDetail(e))
-    return json({ ok: false, reason: reasonOf(e), logos: [], icons: [], colors: { button: [], nav: [], theme: [] }, texts: null, notes: [], ms: Math.round(performance.now() - t0) })
+    return json({ ok: false, reason: reasonOf(e), logos: [], icons: [], colors: { button: [], nav: [], theme: [], site: [] }, images: [], texts: null, notes: [], ms: Math.round(performance.now() - t0) })
   }
 })
