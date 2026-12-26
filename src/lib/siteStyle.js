@@ -22,9 +22,12 @@ export const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].
 function hsl(hex) {
   const [r, g, b] = hexRgb(hex).map((v) => v / 255)
   const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2
-  const s = max === min ? 0 : (max - min) / (1 - Math.abs(2 * l - 1))
-  return { s, l }
+  const d = max - min
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1))
+  const h = d === 0 ? 0 : 60 * (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4)
+  return { h, s, l }
 }
+const hueGap = (a, b) => { const d = Math.abs(hsl(a).h - hsl(b).h) % 360; return Math.min(d, 360 - d) }
 /** White, black and greys (and near-white tints): not a brand colour when a real one exists. */
 export const isNeutral = (hex) => { const { s, l } = hsl(hex); return s < 0.16 || l > 0.94 || l < 0.07 }
 const dist = (a, b) => { const [x, y] = [hexRgb(a), hexRgb(b)]; return Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) + Math.abs(x[2] - y[2]) }
@@ -35,7 +38,8 @@ const INK = '#1D1D1F'
  * white background, figure in the colour; a very pale one (it would vanish on white) → coloured background, ink figure.
  */
 export function launcherFor(color) {
-  if (contrast(color, '#FFFFFF') >= 3) return { kind: 'preset', preset: 'person', bg: color, fg: '#FFFFFF', url: '' }
+  // dark = white reads on it as text does (4.5:1); a mid colour like CACIP's light blue is "light": white with the figure in it
+  if (contrast(color, '#FFFFFF') >= 4.5) return { kind: 'preset', preset: 'person', bg: color, fg: '#FFFFFF', url: '' }
   if (contrast(color, '#FFFFFF') >= 1.6) return { kind: 'preset', preset: 'person', bg: '#FFFFFF', fg: color, url: '' }
   return { kind: 'preset', preset: 'person', bg: color, fg: INK, url: '' }
 }
@@ -136,7 +140,17 @@ export function chooseColors(colors, logo) {
   // the main colour needs some evidence: one stray rule of the menu does not beat the logo
   const strong = merged.flatMap((t) => t.list.filter((c) => !isNeutral(c.hex) && (t.source === 'logo' || c.score >= 3)).map((c) => ({ hex: c.hex, source: t.source })))
   let main = strong[0] || options[0]
-  if (main) { const i = options.findIndex((o) => dist(o.hex, main.hex) < 40); if (i > 0) options.unshift(...options.splice(i, 1)) }
+  // the buttons or the bar in a much darker shade of a colour of the logo (CACIP: dark blue buttons, light blue logo):
+  // the logo's own colour is the livelier, more recognisable one. A different hue keeps the usual order.
+  if (main && main.source !== 'logo') {
+    const lighter = merged[2].list.map((c) => c.hex).find((hex) => !isNeutral(hex) && hueGap(hex, main.hex) <= 20 && hsl(hex).l - hsl(main.hex).l >= 0.18)
+    if (lighter) main = { hex: lighter, source: 'logo' } // the darker one stays among the options
+  }
+  if (main) {
+    const i = options.findIndex((o) => dist(o.hex, main.hex) < 40)
+    if (i >= 0) options.splice(i, 1)
+    options.unshift(main) // the chosen colour itself first, so its swatch is the selected one
+  }
   if (!main) {
     // no real colour anywhere: a dark neutral of the buttons or the bar (a black site stays black), else our ink
     const dark = merged.slice(0, 2).flatMap((t) => t.list.map((c) => ({ hex: c.hex, source: t.source }))).find((c) => luminance(c.hex) < 0.2)
