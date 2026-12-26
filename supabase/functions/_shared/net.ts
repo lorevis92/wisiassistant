@@ -109,7 +109,7 @@ export async function checkUrl(raw: string): Promise<URL> {
   return u
 }
 
-export type SafeResponse = { status: number; ok: boolean; headers: Headers; text: string; ms: number; url: string }
+export type SafeResponse = { status: number; ok: boolean; headers: Headers; text: string; bytes: Uint8Array; ms: number; url: string }
 
 /**
  * fetch with the rules above. maxBytes cuts the answer (too_big); timeoutMs covers DNS, redirects and the body.
@@ -159,7 +159,7 @@ export async function safeFetch(raw: string, init: RequestInit & { timeoutMs?: n
       const all = new Uint8Array(size)
       let o = 0
       for (const c of chunks) { all.set(c, o); o += c.length }
-      return { status: res.status, ok: res.ok, headers: res.headers, text: new TextDecoder().decode(all), ms: Math.round(performance.now() - t0), url }
+      return { status: res.status, ok: res.ok, headers: res.headers, text: new TextDecoder().decode(all), bytes: all, ms: Math.round(performance.now() - t0), url }
     }
   } finally {
     clearTimeout(timer)

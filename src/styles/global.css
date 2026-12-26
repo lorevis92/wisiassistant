@@ -1090,6 +1090,36 @@ a.ig-card:focus-visible { box-shadow: var(--focus); }
 .ig-result.ko .ig-result-icon { background: var(--yellow); color: var(--onGrad); }
 .ig-inline-form .ig-result { margin-top: 0; }
 /* Integrazioni › Google Calendar: the booking emails as they leave (srcDoc iframe, sandboxed) */
+/* L'aspetto preso dal sito (src/components/SiteStyle.jsx) */
+.ss-grid { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 28px; align-items: start; }
+.ss-side { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.ss-h { margin: 0 0 10px; font-size: var(--fs-sm); font-weight: 600; color: var(--heading); }
+.ss-note { margin: 8px 0 0; }
+.ss-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.ss-swatch { width: 40px; height: 40px; padding: 4px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; transition: border-color var(--t-fast) var(--ease); }
+.ss-swatch > span:first-child { display: block; width: 100%; height: 100%; border-radius: 8px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); }
+.ss-swatch:hover { border-color: var(--borderStrong); }
+.ss-swatch.on { border-color: var(--heading); box-shadow: 0 0 0 1px var(--heading); }
+.ss-swatch:focus-visible, .ss-logo:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.ss-logos { display: flex; flex-wrap: wrap; gap: 8px; }
+.ss-logo { display: flex; align-items: center; justify-content: center; width: 112px; height: 56px; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--border); cursor: pointer; transition: border-color var(--t-fast) var(--ease); }
+.ss-logo img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.ss-logo:hover { border-color: var(--borderStrong); }
+.ss-logo.on { border-color: var(--heading); box-shadow: 0 0 0 1px var(--heading); }
+.ss-logo.initial { width: 56px; border-radius: 50%; font-weight: 700; font-size: 22px; }
+.ss-texts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; }
+.ss-texts dt { color: var(--textMuted); }
+.ss-texts dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.ss-texts ul { margin: 0; padding-left: 16px; }
+.ss-fields { margin: 0; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-section); background: var(--surfaceAlt); display: flex; flex-direction: column; gap: 6px; }
+.ss-fields label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.ss-actions { justify-content: flex-end; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+.ss-loading { display: flex; gap: 14px; align-items: center; padding: 28px 4px; }
+.ss-spinner { width: 28px; height: 28px; flex: none; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--heading); animation: ss-spin 0.9s linear infinite; }
+@keyframes ss-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ss-spinner { animation-duration: 2.4s; } }
+@media (max-width: 960px) { .ss-grid { grid-template-columns: minmax(0, 1fr); } }
+
 /* Integrazioni › Webhook */
 .wh-eps { display: flex; flex-direction: column; gap: 14px; }
 .wh-ep { margin: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-section); background: var(--surfaceAlt); min-width: 0; }

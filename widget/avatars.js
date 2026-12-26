@@ -4,6 +4,8 @@
  *   avatar        = { kind: 'preset' | 'image', preset, bg, fg, url }  → launcher (chat closed)
  *   header_avatar = same shape, or null                                  → chat header + bot messages (chat open);
  *                   null / missing / unusable → falls back to the launcher avatar, then to the default silhouette.
+ *   An image may carry fit: 'contain' (a logo, shown whole and never cropped), ratio (width / height, 1–4: a wide logo
+ *   is drawn as a rectangle in the header) and plate (a background colour behind it, for a white logo).
  * Legacy configs with only widget.avatar_url are read as an uploaded launcher image.
  */
 
@@ -32,7 +34,11 @@ export function safeColor(c, fallback) {
 }
 
 export function safeUrl(u) {
-  return typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/i.test(u.trim()) ? u.trim() : ''
+  if (typeof u !== 'string') return ''
+  if (/^https:\/\/[^\s"'<>]+$/i.test(u.trim())) return u.trim()
+  // an image not yet saved, in the admin previews (only ever shown in <img>, where nothing in it can run)
+  if (/^data:image\/(png|jpeg|webp|gif|svg\+xml|x-icon|vnd\.microsoft\.icon|avif);base64,[a-z0-9+/=]+$/i.test(u)) return u
+  return ''
 }
 
 function cleanAvatar(a, base) {
@@ -44,6 +50,11 @@ function cleanAvatar(a, base) {
     bg: safeColor(a.bg, base.bg),
     fg: safeColor(a.fg, base.fg),
     url: safeUrl(a.url),
+  }
+  if (a.fit === 'contain') {
+    out.fit = 'contain'
+    out.ratio = Math.max(1, Math.min(4, Number(a.ratio) || 1))
+    out.plate = safeColor(a.plate, '')
   }
   if (out.kind === 'image' && !out.url) out.kind = 'preset'
   return out
@@ -86,6 +97,9 @@ export function presetSvg(preset, bg, fg) {
 
 /** Markup for an avatar container (the container clips it to a circle). */
 export function avatarMarkup(avatar) {
+  if (avatar.kind === 'image' && avatar.url && avatar.fit === 'contain') {
+    return `<img class="avatar-img contain" src="${avatar.url.replace(/"/g, '%22')}" alt=""${avatar.plate ? ` style="background:${avatar.plate}"` : ''}>`
+  }
   if (avatar.kind === 'image' && avatar.url) return `<img class="avatar-img" src="${avatar.url.replace(/"/g, '%22')}" alt="">`
   return presetSvg(avatar.preset, avatar.bg, avatar.fg)
 }

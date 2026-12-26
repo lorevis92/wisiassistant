@@ -43,3 +43,6 @@ verify_jwt = true   # Impostazioni › Azioni: membri con accesso al cliente (la
 
 [functions.guide]
 verify_jwt = false   # guide pubbliche delle integrazioni (/guida/<token>) e verifiche; i modi dei membri controllano l'accesso da soli
+
+[functions.site-style]
+verify_jwt = true   # aspetto preso dal sito (creazione e "Riprendi stile dal sito"): membri con accesso al cliente

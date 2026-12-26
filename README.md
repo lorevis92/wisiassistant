@@ -349,6 +349,31 @@ Un portale white label in sola lettura per ogni assistente, da condividere con i
 - **Tabelle nuove:** `wa_portals`, `wa_portal_sessions`, `wa_portal_login_attempts` (solo service role); `wa_portal_reports`, `wa_portal_suggestions` (membri con accesso al cliente). Nessuna tabella esistente modificata.
 - **Deploy:** migrazione `0026_client_portal.sql`; `supabase functions deploy portal` e `supabase functions deploy faq` (la cache delle domande frequenti ora è in `_shared/faq-cache.ts`, stesso comportamento); redeploy di Vercel.
 
+## Aspetto preso dal sito (funzione site-style, nessuna migrazione)
+
+Quando si crea un assistente con un sito, WiSiAgent prepara da solo aspetto e testi. Si vede l'anteprima, con la chat
+chiusa e aperta, e si conferma o si modifica.
+
+- **Server** (`functions/site-style`, `_shared/site-style.ts`):
+  - legge solo la home e al massimo 4 fogli di stile, passando da `_shared/net.ts`: solo https pubblici, reti private
+    bloccate anche nei redirect, limiti di tempo e dimensione;
+  - restituisce i loghi candidati (img con "logo", logo dei dati strutturati, svg nell'intestazione), le icone e i colori
+    di pulsanti, barra di navigazione e variabili del tema;
+  - conta solo le regole usate davvero nella pagina e salta cookie, social, WhatsApp, pubblicità, widget di altri e i
+    colori predefiniti dei framework;
+  - fa scrivere i testi nella lingua del sito al modello veloce del cliente;
+  - limite: 20 richieste all'ora per assistente.
+- **Browser** (`src/lib/siteStyle.js`):
+  - misura i loghi: chiaro o scuro, colori, fondo;
+  - sceglie il colore: pulsanti, poi barra, poi logo, ignorando i neutri se c'è un colore vero;
+  - ritaglia il logo e ne salva una copia in `wa-avatars`. Un logo bianco riceve un fondo; senza logo si usa l'icona,
+    altrimenti l'iniziale.
+  - **pallino della chat chiusa:** fondo colorato e omino bianco se il colore è scuro; fondo bianco e omino colorato se
+    è chiaro.
+- **Cosa resta di chi usa l'app:** `widget.site_style.applied` ricorda i valori presi dal sito. Un campo cambiato a
+  mano non viene mai sovrascritto. Per gli assistenti esistenti c'è "Riprendi stile dal sito" in Aspetto, con anteprima
+  e conferma.
+
 ## Webhook e API personalizzata (migrazione 0038)
 
 Due integrazioni nel gruppo Azioni, costruite sul sistema della 0036.

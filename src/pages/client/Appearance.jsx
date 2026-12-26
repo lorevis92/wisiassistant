@@ -3,6 +3,7 @@ import { supabase } from '../../lib/supabase'
 import { Modal } from '../../components/ui'
 import { AVATAR_PRESETS, DEFAULT_AVATAR, avatarMarkup, normalizeColor, presetSvg, resolveAvatar } from '../../../widget/avatars.js'
 import { DEFAULT_DISCLAIMER, mountChat } from '../../../widget/chat-ui.js'
+import SiteStyleReview from '../../components/SiteStyle'
 
 const BUCKET = 'wa-avatars'
 const ACCEPTED = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
@@ -20,11 +21,21 @@ export default function Appearance({ client, widget, setWidget, setToast, bare =
   const launcher = resolveAvatar(widget)
   const header = widget.header_avatar && typeof widget.header_avatar === 'object' ? widget.header_avatar : null
   const suggestions = Array.isArray(widget.suggestions) ? widget.suggestions.join('\n') : widget.suggestions || ''
+  const [restyle, setRestyle] = useState(false)
 
   return (
     <div className={bare ? undefined : 'card'}>
       {!bare && <div className="card-title">Aspetto</div>}
-      <p className="card-sub">Come appare l’assistente sul sito del cliente e nella pagina chat. Le modifiche si vedono subito nell’anteprima; ricorda di salvare.</p>
+      <div className="row between wrap" style={{ gap: 12, alignItems: 'flex-start' }}>
+        <p className="card-sub" style={{ flex: '1 1 320px' }}>Come appare l’assistente sul sito del cliente e nella pagina chat. Le modifiche si vedono subito nell’anteprima; ricorda di salvare.</p>
+        {client.domain && <button type="button" className="btn sm" onClick={() => setRestyle(true)}>Riprendi stile dal sito</button>}
+      </div>
+      {restyle && (
+        <Modal open title="Riprendi stile dal sito" width={1040} onClose={() => setRestyle(false)}>
+          <SiteStyleReview client={client} widget={widget} mode="settings" onCancel={() => setRestyle(false)}
+            onApply={(patch) => { setWidget(patch); setRestyle(false); setToast('Stile del sito applicato: controlla l’anteprima e salva') }} />
+        </Modal>
+      )}
       <div className="appearance-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 400px', gap: 24, alignItems: 'start' }}>
         <div className="col" style={{ gap: 0 }}>
           <div className="field">
@@ -189,7 +200,7 @@ function ColorField({ label, value, onChange }) {
 }
 
 /* ------------------------------------------------------------------ live preview (same code as the widget) */
-function LivePreview({ client, widget }) {
+export function LivePreview({ client, widget, compact = false }) {
   const closedRef = useRef(null)
   const openRef = useRef(null)
   // which host theme to simulate: a light or a dark client site
@@ -224,7 +235,7 @@ function LivePreview({ client, widget }) {
     background: site === 'dark' ? '#111113' : '#F5F5F7',
   }
   return (
-    <div className="col" style={{ gap: 10, position: 'sticky', top: 80 }}>
+    <div className="col" style={{ gap: 10, ...(compact ? {} : { position: 'sticky', top: 80 }) }}>
       <div className="row between wrap" style={{ gap: 8 }}>
         <span className="small secondary">Anteprima dal vivo</span>
         <div className="tabs" role="radiogroup" aria-label="Simula il sito del cliente">
@@ -236,7 +247,7 @@ function LivePreview({ client, widget }) {
       <span className="small muted">Chat chiusa</span>
       <div style={{ ...frame, height: 120 }}><div ref={closedRef} style={{ height: '100%' }} /></div>
       <span className="small muted">Chat aperta (puoi scrivere per provare)</span>
-      <div style={{ ...frame, height: 640 }}><div ref={openRef} style={{ height: '100%' }} /></div>
+      <div style={{ ...frame, height: compact ? 560 : 640 }}><div ref={openRef} style={{ height: '100%' }} /></div>
     </div>
   )
 }

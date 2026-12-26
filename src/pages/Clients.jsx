@@ -9,6 +9,7 @@ import { useAuth } from '../lib/auth'
 import { loadAttentionItems, attentionByClient, ATTENTION } from '../lib/attention'
 import AttentionTags from '../components/AttentionTags'
 import ClientAvatar, { AVATAR_COLS } from '../components/ClientAvatar'
+import SiteStyleReview from '../components/SiteStyle'
 
 export default function Clients() {
   const [clients, setClients] = useState(null)
@@ -17,6 +18,7 @@ export default function Clients() {
   const [todo, setTodo] = useState(null) // client_id → "Da vedere" items (wa_attention) · false = not loaded
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({ name: '', domain: '', slug: '' })
+  const [created, setCreated] = useState(null) // the new client, while its look is prepared from the site
   const [toast, setToast] = useToast()
   const nav = useNavigate()
   // back here after "Elimina cliente": its confirmation, shown once (the history entry forgets it)
@@ -54,8 +56,17 @@ export default function Clients() {
       name: form.name.trim(), domain, slug, model: DEFAULT_MODEL, ...(!legacy && org?.id ? { org_id: org.id } : {}),
     }).select().single()
     if (error) return setToast(error.message)
+    // with a site: its look is prepared now (a few seconds, never the whole crawl), then confirmed in the preview
+    if (domain) { setCreated(data); return }
     setOpen(false)
     nav(`/clients/${data.id}/crawling`)
+  }
+  const goOn = (c, to = 'crawling') => { setOpen(false); setCreated(null); setForm({ name: '', domain: '', slug: '' }); nav(`/clients/${c.id}/${to}`) }
+  const applyStyle = async (patch, edit) => {
+    const c = created
+    const { error } = await supabase.from('wa_clients').update({ widget: { ...(c.widget || {}), ...patch } }).eq('id', c.id)
+    if (error) setToast(`Aspetto non salvato: ${error.message}. Puoi impostarlo nelle impostazioni.`)
+    goOn(c, edit ? 'settings#aspetto' : 'crawling')
   }
 
   const total = clients?.length || 0
@@ -138,7 +149,10 @@ export default function Clients() {
         </ul>
       )}
 
-      <Modal open={open} title="Nuovo cliente" onClose={() => setOpen(false)}>
+      <Modal open={open} title={created ? `L’aspetto di ${created.name}` : 'Nuovo cliente'} width={created ? 1040 : 560} onClose={() => (created ? goOn(created) : setOpen(false))}>
+        {created ? (
+          <SiteStyleReview client={created} widget={created.widget || {}} mode="create" onApply={applyStyle} onSkip={() => goOn(created)} />
+        ) : (
         <form onSubmit={create}>
           <div className="field">
             <label className="label">Nome azienda</label>
@@ -147,7 +161,7 @@ export default function Clients() {
           <div className="field">
             <label className="label">Sito web</label>
             <input className="input" placeholder="https://www.esempio.ch" value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} />
-            <div className="hint">Il sito da cui l’assistente impara. Puoi aggiungere altri domini dopo.</div>
+            <div className="hint">Il sito da cui l’assistente impara. Da qui prepariamo anche logo, colore e testi della chat. Puoi aggiungere altri domini dopo.</div>
           </div>
           <div className="field">
             <label className="label">Slug (URL pagina standalone)</label>
@@ -159,6 +173,7 @@ export default function Clients() {
             <button className="btn primary">Crea e mappa il sito</button>
           </div>
         </form>
+        )}
       </Modal>
     </div>
   )

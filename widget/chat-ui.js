@@ -196,7 +196,8 @@ function styles(w, mode) {
   const other = side === 'left' ? 'right' : 'left'
   const L = luminance(w.color)
   const brand = w.color.toUpperCase() === DEFAULT_COLOR
-  const on = L > 0.45 ? '#1D1D1F' : '#ffffff'
+  // text on the colour: whichever of white and ink contrasts more (WCAG ratio), so it always reads
+  const on = (1.05 / (L + 0.05)) >= ((L + 0.05) / (luminance('#1D1D1F') + 0.05)) ? '#ffffff' : '#1D1D1F'
   // filled surfaces (user bubble, send, launcher): the client's colour (the default is WiSiAgent ink)
   const fillBg = w.color
   // links inside assistant bubbles: the client colour when it reads on that bubble, else a readable accent
@@ -255,6 +256,12 @@ function styles(w, mode) {
 .head{display:flex;align-items:center;gap:11px;padding:12px 10px 12px 14px;border-bottom:1px solid var(--line);background:var(--bg);flex:none;position:relative}
 .head::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:1px;background:var(--cg);opacity:.7}
 .head .avatar{width:36px;height:36px;border-radius:50%;overflow:hidden;flex:none;background:var(--soft)}
+.avatar-img.contain{object-fit:contain;background:#ffffff;padding:12%}
+.head .avatar.logo{width:var(--lw);border-radius:8px;background:transparent}
+.head .avatar.logo .avatar-img.contain{padding:2px 0;background:transparent}
+.head .avatar.logo.plate .avatar-img.contain{padding:4px 6px}
+.dark .head .avatar.logo:not(.plate){background:#ffffff}
+.dark .head .avatar.logo:not(.plate) .avatar-img.contain{padding:4px 6px}
 .head .name{flex:1;min-width:0;font-weight:600;font-size:15.5px;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .icon{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--ink2);flex:none;transition:background .15s,color .15s}
 .icon:hover{background:var(--hover);color:var(--ink)}
@@ -423,6 +430,9 @@ export function mountChat(host, opts) {
   const shadow = host.shadowRoot || host.attachShadow({ mode: 'open' })
   const launcherAv = avatarMarkup(w.avatar)
   const headerAv = avatarMarkup(w.headerAvatar)
+  // a wide logo (fit contain, ratio over 1.25) is drawn whole as a rectangle next to the name, not in the circle
+  const headerLogo = w.headerAvatar.fit === 'contain' && w.headerAvatar.ratio > 1.25
+  const headerClass = `avatar${headerLogo ? ` logo${w.headerAvatar.plate ? ' plate' : ''}` : ''}`
   const panelId = `wa-panel-${Math.random().toString(36).slice(2, 8)}`
   shadow.innerHTML = `<style>${styles(w, mode)}</style>
 <div class="wa mode-${mode}">
@@ -436,7 +446,7 @@ export function mountChat(host, opts) {
   </button>`}
   <section class="panel" id="${panelId}" tabindex="-1" role="dialog" aria-label="Chat con ${esc(w.title)}" ${isPage ? '' : 'aria-hidden="true"'}>
     <header class="head">
-      <span class="avatar">${headerAv}</span>
+      <span class="${headerClass}"${headerLogo ? ` style="--lw:${Math.round(Math.min(112, 36 * w.headerAvatar.ratio))}px"` : ''}>${headerAv}</span>
       <div class="name">${esc(w.title)}</div>
       <div class="menu-wrap">
         <button class="icon menu-btn" type="button" aria-label="Altre opzioni" aria-haspopup="menu" aria-expanded="false">${ICON.dots}</button>
