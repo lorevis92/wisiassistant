@@ -1164,6 +1164,11 @@ a.ig-card:focus-visible { box-shadow: var(--focus); }
 .bp-follow { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; padding: 10px 14px; border-radius: var(--r-section); border: 1px solid var(--border); background: var(--surfaceAlt); }
 .bp-follow.on { border-color: color-mix(in srgb, var(--green) 40%, transparent); background: var(--greenSoft); }
 .bp-follow b { color: var(--heading); }
+/* "Trovati sul sito": the suggestions read from the site, after the ones in use */
+.bp-found-h { flex-basis: 100%; margin-top: 6px; font-weight: 600; letter-spacing: .01em; }
+.bp-site { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 100%; }
+.bp-site > .ss-note { margin: 0; text-align: right; max-width: 46ch; }
+@media (max-width: 720px) { .bp-site { align-items: flex-start; } .bp-site > .ss-note { text-align: left; } }
 .bp-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: start; }
 .bp-side { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .bp-preview { position: sticky; top: 12px; }

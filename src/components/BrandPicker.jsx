@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { INK, SHAPES, SOURCE, contrast, defaultShape, initialOf, isHex, onColor, readUpload } from '../lib/siteStyle'
-import { autoBgFor, composeFor, followerOf, loadKitLogos, shapeFor } from '../lib/brandKit'
+import { autoBgFor, autoSuggest, composeFor, followerOf, isFoundColor, loadKitLogos, shapeFor, siteRead } from '../lib/brandKit'
 
 /**
  * Logo and colour of one place (chat, report, portal), the same component everywhere: the colours found on the site
@@ -21,6 +21,34 @@ export default function BrandPicker({ target = 'chat', colors, logos, setLogos, 
   )
 }
 
+/**
+ * The choices in two groups when both exist: the current ones (and those added by hand) first, then "Trovati sul sito".
+ * Items carry `found` (loadKitLogos, colorChoices); without a mix there is one group and no heading.
+ */
+function groupsOf(list) {
+  const found = list.filter((x) => x.found), mine = list.filter((x) => !x.found)
+  return found.length && mine.length ? [mine, found] : [list, []]
+}
+const FoundHead = () => <span className="bp-found-h small secondary">Trovati sul sito</span>
+
+/**
+ * The first time a page with logos and colours opens for an assistant with a site and no suggestions yet: the site is
+ * read in the background (autoSuggest) and onKit gets the kit with what was found. The page stays usable meanwhile;
+ * nothing in use changes. Returns true while it reads.
+ */
+export function useSiteSuggestions(client, kit, onKit, keep = []) {
+  const [reading, setReading] = useState(false)
+  const want = !!kit && !siteRead(kit) && !!(client?.domain || kit?.url)
+  useEffect(() => {
+    if (!want) return
+    let alive = true
+    setReading(true)
+    autoSuggest(client, kit, keep).then((k) => { if (!alive) return; setReading(false); if (k) onKit(k) })
+    return () => { alive = false }
+  }, [client?.id, want]) // eslint-disable-line react-hooks/exhaustive-deps
+  return reading
+}
+
 const CHAT_FIELDS = { color: ['color', 'avatar', 'header_avatar'], logo: ['header_avatar'] }
 const fieldsFor = (target, what) => (target === 'chat' ? CHAT_FIELDS[what] : [])
 
@@ -31,15 +59,18 @@ export function ColorPicker({ target = 'chat', colors, st: st0, set }) {
   const mine = !colors.some((o) => o.hex === st.color)
   const pick = (c, source) => set({ color: c, colorSource: source }, fieldsFor(target, 'color'))
   const id = `bp-color-${target}`
+  const [first, found] = groupsOf(colors)
+  const swatch = (o) => (
+          <button key={o.hex} type="button" role="radio" aria-checked={st.color === o.hex} className={`ss-swatch${st.color === o.hex ? ' on' : ''}${o.source === SOURCE.suggest ? ' suggest' : ''}`} onClick={() => pick(o.hex, o.source)} title={`${o.hex} · ${o.source}`}>
+            <span style={{ background: o.hex }} aria-hidden="true" /><span className="sr-only">{o.hex}, {o.source === SOURCE.suggest ? 'suggerimento' : `da ${o.source}`}</span>
+          </button>
+  )
   return (
     <section aria-labelledby={id}>
       <h3 className="ss-h" id={id}>Colore</h3>
       <div className="ss-swatches" role="radiogroup" aria-labelledby={id}>
-        {colors.map((o) => (
-          <button key={o.hex} type="button" role="radio" aria-checked={st.color === o.hex} className={`ss-swatch${st.color === o.hex ? ' on' : ''}${o.source === SOURCE.suggest ? ' suggest' : ''}`} onClick={() => pick(o.hex, o.source)} title={`${o.hex} · ${o.source}`}>
-            <span style={{ background: o.hex }} aria-hidden="true" /><span className="sr-only">{o.hex}, {o.source === SOURCE.suggest ? 'suggerimento' : `da ${o.source}`}</span>
-          </button>
-        ))}
+        {first.map(swatch)}
+        {found.length > 0 && <><FoundHead />{found.map(swatch)}</>}
       </div>
       <p className="small secondary ss-note">{st.colorSource === SOURCE.suggest ? 'Suggerimento: un colore che si accorda con quelli del sito.' : st.colorSource ? `Preso da: ${st.colorSource}.` : ''} <span className="mono">{st.color}</span></p>
       <div className="ss-own">
@@ -72,16 +103,18 @@ export function LogoPicker({ target = 'chat', st, set, logos, setLogos, img, nam
   }
   const bgOf = autoBgFor(target)
   const id = `bp-logo-${target}`
+  const [first, found] = groupsOf(logos)
+  const tile = (l) => (
+    <button key={l.id} type="button" role="radio" aria-checked={st.logoId === l.id} className={`ss-logo${st.logoId === l.id ? ' on' : ''}`} onClick={() => choose(l)} title={l.source}
+      style={{ background: bgOf(l, st.color) || '#FFFFFF' }}>
+      <img src={l.data} alt={`${l.kind === 'icon' ? 'Icona' : 'Logo'} ${logos.indexOf(l) + 1} (${l.source})`} />
+    </button>
+  )
   return (
     <section aria-labelledby={id}>
       <h3 className="ss-h" id={id}>{title || 'Logo'}</h3>
       <div className="ss-logos" role="radiogroup" aria-labelledby={id}>
-        {logos.map((l, i) => (
-          <button key={l.id} type="button" role="radio" aria-checked={st.logoId === l.id} className={`ss-logo${st.logoId === l.id ? ' on' : ''}`} onClick={() => choose(l)} title={l.source}
-            style={{ background: bgOf(l, st.color) || '#FFFFFF' }}>
-            <img src={l.data} alt={`${l.kind === 'icon' ? 'Icona' : 'Logo'} ${i + 1} (${l.source})`} />
-          </button>
-        ))}
+        {first.map(tile)}
         {target === 'chat' ? (
           <button type="button" role="radio" aria-checked={!st.logoId} className={`ss-logo initial${!st.logoId ? ' on' : ''}`} onClick={() => choose(null)} title="L’iniziale del nome" style={{ background: st.color }}>
             <span style={{ color: onColor(st.color) }} aria-hidden="true">{initialOf(name)}</span>
@@ -96,6 +129,7 @@ export function LogoPicker({ target = 'chat', st, set, logos, setLogos, img, nam
           <span aria-hidden="true">+</span><span className="small">{busy ? 'Leggo…' : 'Carica'}</span>
         </button>
         <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={upload} />
+        {found.length > 0 && <><FoundHead />{found.map(tile)}</>}
       </div>
       {upErr && <p className="small ss-note" role="alert">{upErr}</p>}
       {!logos.length && <p className="small secondary ss-note">{target === 'chat' ? 'Sul sito non ho trovato un logo: uso l’iniziale del nome. Puoi caricarne uno.' : 'Nessun logo trovato finora: puoi caricarne uno. Compare anche tra le scelte della chat e degli altri posti.'}</p>}
@@ -182,12 +216,13 @@ export const lookOf = (st) => (st.logoId ? { id: st.logoId, shape: st.shape, zoo
 /** The colours to offer: the kit's, the assistant's and the place's own, without doubles. */
 export function colorChoices(kit, ...more) {
   const out = []
-  for (const c of [...(kit?.colors || []), ...more]) {
+  for (const c of [...more.filter(Boolean), ...(kit?.colors || []).map((x) => ({ ...x, fromKit: true }))]) {
     if (!c || !isHex(c.hex)) continue
     const hex = c.hex.toUpperCase()
-    if (!out.some((o) => o.hex === hex)) out.push({ hex, source: c.source })
+    if (!out.some((o) => o.hex === hex)) out.push({ hex, source: c.source, found: !!c.fromKit && isFoundColor(c) })
   }
-  return out.slice(0, 10)
+  // the current ones first, then the ones found on the site
+  return [...out.filter((o) => !o.found), ...out.filter((o) => o.found)].slice(0, 12)
 }
 
 /**

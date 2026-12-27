@@ -3,7 +3,8 @@ import { Link, UNSAFE_NavigationContext, useNavigate } from 'react-router-dom'
 import { supabase, callCrawler } from '../../lib/supabase'
 import { fmtDateTime } from '../../lib/utils'
 import { instructionConflicts } from '../../lib/instructions'
-import Appearance from './Appearance'
+import Appearance, { siteToast } from './Appearance'
+import { SiteUpdate } from '../../components/SiteStyle'
 import { resolveAvatar } from '../../../widget/avatars.js'
 import { DEFAULT_DISCLAIMER } from '../../../widget/chat-ui.js'
 import { StatusBadge, Toast, useToast, Modal } from '../../components/ui'
@@ -13,10 +14,10 @@ import ClientAvatar, { AVATAR_COLS } from '../../components/ClientAvatar'
 import { useAuth } from '../../lib/auth'
 import { MODELS, modelKey, supportsTemperature, LANGS, SPEEDS, modelSpeed, DEFAULT_MODEL, modelLabel } from '../../lib/models'
 import { useFeatures, REPORT_EMAIL } from '../../lib/features'
-import { SurfaceLook } from '../../components/BrandPicker'
+import { SurfaceLook, useSiteSuggestions } from '../../components/BrandPicker'
 import { portalAdmin } from '../../lib/portal'
 import {
-  addToKit, fillOnWhite, followerImages, kitOf, loadKitLogos, mergeKits, reportLook, reportWith, saveImage, saveKit, saveReportBrand, textOnWhite, writeKit,
+  addToKit, fillOnWhite, inUse, followerImages, kitOf, loadKitLogos, mergeKits, reportLook, reportWith, saveImage, saveKit, saveReportBrand, textOnWhite, writeKit,
 } from '../../lib/brandKit'
 
 const DEFAULT_TZ = 'Europe/Rome'
@@ -106,6 +107,20 @@ export default function Settings({ client, reload }) {
   }, [client.org_id])
   const setW = (k, v) => setF({ ...f, widget: { ...f.widget, [k]: v } })
   const patchW = (patch) => setF((prev) => ({ ...prev, widget: { ...prev.widget, ...patch } }))
+  // logos and colours of the site as suggestions: read once in the background when there are none yet (nothing in use
+  // changes), and "Aggiorna dal sito" (Aspetto and Report) to read again and choose what to apply and where
+  const keep = inUse({ widget: f.widget, report_brand: f.report_brand }, f.brand_kit)
+  const reading = useSiteSuggestions(client, f.brand_kit, (k) => setF((x) => ({ ...x, brand_kit: x.brand_kit ? mergeKits(x.brand_kit, k, keep) : k })), keep)
+  const onBrand = (b) => setF((x) => ({
+    ...x,
+    ...(b.brand_kit && x.brand_kit !== undefined ? { brand_kit: mergeKits(b.brand_kit, x.brand_kit, keep) } : {}),
+    ...(b.report && x.report_brand ? { report_brand: reportWith(x.report_brand, b.report) } : {}),
+    ...(b.portal ? { _portal: b.portal } : {}),
+  }))
+  const siteButton = f.brand_kit ? (
+    <SiteUpdate client={client} kit={f.brand_kit} widget={f.widget} reading={reading} keep={keep}
+      onApply={(patch, brand) => { if (Object.keys(patch).length) patchW(patch); onBrand(brand); setToast(siteToast(patch, brand)) }} />
+  ) : null
 
   // first the images (logos composed here, the report's and the portal's while they follow the assistant), then the rest
   const save = async () => {
@@ -160,7 +175,7 @@ export default function Settings({ client, reload }) {
     let kitNote = ''
     if (f.brand_kit) {
       const { data: cur } = await supabase.from('wa_clients').select('brand_kit').eq('id', client.id).maybeSingle()
-      if (!(await writeKit(client.id, mergeKits(f.brand_kit, cur?.brand_kit)))) kitNote = ' (loghi e colori trovati non salvati: esegui la migrazione 0036_brand_kit.sql)'
+      if (!(await writeKit(client.id, mergeKits(f.brand_kit, cur?.brand_kit, inUse({ widget: f.widget, report_brand: f.report_brand }, f.brand_kit))))) kitNote = ' (loghi e colori trovati non salvati: esegui la migrazione 0036_brand_kit.sql)'
     }
     if (f._portal) {
       try { await applyPortal(client.id, f._portal) } catch (e) { kitNote += ` · portale non aggiornato: ${e.message}` }
@@ -305,12 +320,7 @@ export default function Settings({ client, reload }) {
       <Section {...sec('aspetto')} summary={<><span className="set-swatch" style={{ background: /^#[0-9a-f]{3,8}$/i.test(f.widget.color || '') ? f.widget.color : 'transparent' }} aria-hidden="true" />{`Nome: ${f.widget.title || '—'} · Tema: ${{ auto: 'automatico', light: 'chiaro', dark: 'scuro' }[f.widget.theme || 'auto'] || 'automatico'} · Pallino a ${f.widget.position === 'left' ? 'sinistra' : 'destra'}`}</>}>
         <Appearance client={client} widget={f.widget} setWidget={patchW} setToast={setToast} bare
           kit={f.brand_kit} setKit={f.brand_kit ? (k) => setF((x) => ({ ...x, brand_kit: k })) : null}
-          onBrand={(b) => setF((x) => ({
-            ...x,
-            ...(b.brand_kit && x.brand_kit !== undefined ? { brand_kit: mergeKits(b.brand_kit, x.brand_kit) } : {}),
-            ...(b.report && x.report_brand ? { report_brand: reportWith(x.report_brand, b.report) } : {}),
-            ...(b.portal ? { _portal: b.portal } : {}),
-          }))} />
+          onBrand={onBrand} reading={reading} keep={keep} />
       </Section>
 
       <Section {...sec('voce')} summary={`Vocali: ${f.widget.voice_input === true ? `sì, fino a ${f.widget.voice_max_seconds} secondi` : 'no'}`}>
@@ -386,7 +396,7 @@ export default function Settings({ client, reload }) {
           : 'A fine periodo il report viene creato in bozza nella pagina Report: lo rivedi, lo approvi e scarichi il PDF.'}</div>
         <ReportLayout settings={f.report_settings} onChange={(v) => set('report_settings', v)} />
         {f.report_brand && (
-          <ReportLookCard kit={f.brand_kit} widget={f.widget} brand={f.report_brand} settings={f.report_settings} clientName={f.name}
+          <ReportLookCard site={siteButton} kit={f.brand_kit} widget={f.widget} brand={f.report_brand} settings={f.report_settings} clientName={f.name}
             onChange={(v, add) => setF((x) => ({
               ...x,
               report_brand: reportWith(x.report_brand, v),
@@ -997,7 +1007,7 @@ async function applyPortal(clientId, look) {
 }
 
 /** Logo and colour of the report (PDF, report emails, booking emails), with the cover and an inner page as preview. */
-export function ReportLookCard({ kit, widget, brand, settings, clientName, onChange }) {
+export function ReportLookCard({ kit, widget, brand, settings, clientName, onChange, site = null }) {
   const value = reportLook(brand)
   if (!kit) {
     return <div className="hint">Esegui la migrazione 0036_brand_kit.sql per scegliere logo e colore del report tra quelli trovati sul sito.</div>
@@ -1011,7 +1021,10 @@ export function ReportLookCard({ kit, widget, brand, settings, clientName, onCha
   }
   return (
     <div className="field" style={{ marginTop: 6 }}>
-      <span className="label">Logo e colore del report</span>
+      <div className="row between wrap" style={{ gap: 8, alignItems: 'flex-start' }}>
+        <span className="label">Logo e colore del report</span>
+        {site}
+      </div>
       <SurfaceLook target="report" kit={kit} widget={widget} value={value} onChange={onChange}
         intro={!value.follow && !value.color ? <p className="small secondary ss-note">Ora il report usa i colori WiSiAgent: scegli un colore per usare quello del cliente.</p> : null}
         preview={(shown) => (

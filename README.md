@@ -416,7 +416,17 @@ nel bucket `wa-avatars`. Così compaiono tra le scelte di tutti e tre i posti, s
   - una modifica a mano li rende "Personalizzati", e "Usa lo stesso aspetto dell'assistente" li fa tornare a seguire;
   - i nuovi assistenti nascono con report e portale che seguono;
   - quelli esistenti non hanno `follow` e non cambiano da soli.
-- **"Riprendi stile dal sito"** salva comunque loghi e colori trovati e chiede dove applicarli: chat, report, portale.
+- **Assistenti già esistenti:** la prima volta che si apre Aspetto, Report o Portale di un assistente con un sito e
+  senza suggerimenti, il sito si legge in secondo piano (solo loghi e colori, senza testi scritti dall'IA) e una volta
+  sola: l'esito, anche se fallito, resta in `brand_kit.site`. Logo, colori e testi in uso non cambiano: quelli trovati
+  compaiono sotto "Trovati sul sito" e si applicano solo se scelti e salvati.
+- **"Aggiorna dal sito"** è l'unico pulsante per il sito, in Aspetto, nel report e nel portale (ha preso il posto di
+  "Riprendi stile dal sito"):
+  - rilegge il sito e aggiunge le novità ai suggerimenti, senza doppioni, senza togliere i loghi e i colori caricati a
+    mano o in uso;
+  - lascia scegliere cosa applicare e dove (chat, report, portale); senza spunte salva solo i suggerimenti;
+  - senza un sito chiede l'indirizzo, che resta in `brand_kit.url` (l'indirizzo del crawler non cambia);
+  - se il sito non si legge lo dice in breve, e il resto funziona come prima.
 - **Email delle prenotazioni:** usano l'aspetto del report, quindi seguono la stessa logica.
 - **Colori molto chiari:** nel PDF e nelle email vengono scuriti quanto basta per barre e filetti (contrasto 1,5:1 col
   bianco), e il testo resta nero. I report già generati non cambiano.

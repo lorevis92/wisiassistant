@@ -20,7 +20,8 @@ export function reasonOf(e: unknown) {
 
 // ------------------------------------------------------------------ the page
 
-export async function extract(raw: string, client: any) {
+/** opts.texts = false: only logos and colours (the suggestions read in the background), no texts written by the model. */
+export async function extract(raw: string, client: any, opts: { texts?: boolean } = {}) {
   let url = raw.trim()
   if (!url) throw new NetError('bad_url', 'Nessun indirizzo')
   if (!/^https?:\/\//i.test(url)) url = `https://${url}`
@@ -42,7 +43,7 @@ export async function extract(raw: string, client: any) {
     fetchImages(logoCandidates(html, base, ld, meta), 5).catch(() => []),
     iconCandidates(html, base).then((c) => fetchImages(c, 3)).catch(() => []),
     allColors(html, base, page.url, meta, notes),
-    writeTexts(html, meta, ld, lang, client).catch((e) => { notes.push(`testi: ${(e as Error).message}`); return null }),
+    opts.texts === false ? Promise.resolve(null) : writeTexts(html, meta, ld, lang, client).catch((e) => { notes.push(`testi: ${(e as Error).message}`); return null }),
   ])
   const { images, ...palette } = colors
   return { ok: true, url: page.url, host: new URL(page.url).hostname, lang: texts?.language || lang, name_hint: nameHint(meta, ld), logos, icons, colors: palette, images, texts, notes }

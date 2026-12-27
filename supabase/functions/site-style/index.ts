@@ -34,7 +34,7 @@ Deno.serve(async (req) => {
   if (!client) return err('Assistente non trovato', 404)
   const t0 = performance.now()
   try {
-    const out = await extract(String(b.url || client.domain || ''), client)
+    const out = await extract(String(b.url || client.domain || ''), client, { texts: b.texts !== false })
     return json({ ...out, ms: Math.round(performance.now() - t0) })
   } catch (e) {
     console.error('site-style', netDetail(e))

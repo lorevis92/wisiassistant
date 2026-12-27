@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { portalAdmin, previewApi, portalColorCss } from '../../lib/portal'
-import { SurfaceLook } from '../../components/BrandPicker'
-import { addToKit, followerImages, kitOf, loadKitLogos, mergeKits, saveImage, saveKit, writeKit } from '../../lib/brandKit'
+import { SurfaceLook, useSiteSuggestions } from '../../components/BrandPicker'
+import { SiteUpdate } from '../../components/SiteStyle'
+import { siteToast } from './Appearance'
+import { addToKit, followerImages, inUse, kitOf, loadKitLogos, mergeKits, reportWith, saveImage, saveKit, writeKit } from '../../lib/brandKit'
 import { Modal, Toast, useToast, EmptyState, ConfirmModal } from '../../components/ui'
 import PortalApp from '../../components/portal/PortalApp'
 import ErrorBoundary from '../../components/ErrorBoundary'
@@ -45,6 +47,30 @@ export default function PortalSettings({ client }) {
   useEffect(() => { if (state) setPassword(state.portal?.password || '') }, [state])
   useEffect(() => { portalAdmin('admin_get', { client_id: client.id }).then(fill).catch((e) => setLoadError(e.message)) }, [client.id])
 
+  // the site's logos and colours as suggestions, read once in the background (see Settings)
+  const keep = inUse({ widget: client.widget, report_brand: client.report_brand, portal: f?.settings }, kit)
+  const reading = useSiteSuggestions(client, kit, (k) => setKit((x) => (x ? mergeKits(x, k, keep) : k)), keep)
+  /**
+   * "Aggiorna dal sito" from here: the portal's look goes into this page (saved with "Salva"); chat and report, when
+   * ticked, are saved right away on the assistant, since their settings are on another page.
+   */
+  const fromSite = async (patch, brand) => {
+    if (brand.brand_kit) setKit((x) => (x ? mergeKits(brand.brand_kit, x, keep) : brand.brand_kit))
+    if (brand.portal) setF((x) => ({ ...x, settings: { ...x.settings, follow: !!brand.portal.follow, ...(brand.portal.follow ? {} : { color: brand.portal.color, logo_url: brand.portal.logo_url, look: brand.portal.look }) } }))
+    if (brand.portal?.follow && brand.brand_kit?.portal) setKit((x) => ({ ...x, portal: brand.brand_kit.portal }))
+    if (Object.keys(patch).length || brand.report) {
+      const { data: cur, error } = await supabase.from('wa_clients').select('widget,report_brand').eq('id', client.id).maybeSingle()
+      const upd = {
+        ...(Object.keys(patch).length ? { widget: { ...(cur?.widget || {}), ...patch } } : {}),
+        ...(brand.report && cur && cur.report_brand !== undefined ? { report_brand: reportWith(cur.report_brand, brand.report) } : {}),
+      }
+      const e2 = error || (await supabase.from('wa_clients').update(upd).eq('id', client.id)).error
+      if (e2) return setToast(`Chat e report non aggiornati: ${e2.message}`)
+      const where = [Object.keys(patch).length && 'chat', brand.report && 'report'].filter(Boolean).join(' e ')
+      return setToast(`${where[0].toUpperCase()}${where.slice(1)} aggiornat${where.includes(' e ') ? 'i' : 'o'}${brand.portal ? '; il portale si salva con “Salva”' : ''}`)
+    }
+    setToast(brand.portal ? 'Aspetto del sito applicato al portale: controlla l’anteprima e salva' : siteToast({}, {}))
+  }
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }))
   const setS = (k, v) => setF((x) => ({ ...x, settings: { ...x.settings, [k]: v } }))
   const link = f ? `${ORIGIN}/p/${f.slug || '…'}` : ''
@@ -222,7 +248,10 @@ export default function PortalSettings({ client }) {
 
       {kit && (
         <div className="card">
-          <div className="card-title">Logo e colore del portale</div>
+          <div className="row between wrap" style={{ gap: 8, alignItems: 'flex-start' }}>
+            <div className="card-title">Logo e colore del portale</div>
+            <SiteUpdate client={client} kit={kit} widget={client.widget || {}} reading={reading} keep={keep} onApply={fromSite} />
+          </div>
           <SurfaceLook target="portal" kit={kit} widget={client.widget || {}}
             value={f.settings.follow ? { color: kit.portal?.color || client.widget?.color, url: kit.portal?.logo_url || '', look: kit.portal?.look || null, follow: true } : { color: f.settings.color, url: f.settings.logo_url, look: f.settings.look, follow: false }}
             onChange={(v, add) => {

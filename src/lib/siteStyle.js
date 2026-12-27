@@ -56,10 +56,10 @@ export function launcherFor(color, style = 'auto') {
 }
 
 // ------------------------------------------------------------------ the request
-export async function readSiteStyle(clientId, url) {
+export async function readSiteStyle(clientId, url, { texts = true } = {}) {
   try {
     const r = await Promise.race([
-      callFunction('site-style', { client_id: clientId, url }),
+      callFunction('site-style', { client_id: clientId, url, ...(texts ? {} : { texts: false }) }),
       new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 30_000)),
     ])
     return r && typeof r === 'object' ? r : { ok: false }

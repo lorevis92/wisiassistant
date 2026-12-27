@@ -1,28 +1,30 @@
 import { useEffect, useMemo, useState } from 'react'
+import { supabase } from '../lib/supabase'
+import { Modal } from './ui'
 import { LivePreview } from '../pages/client/Appearance'
 import { ColorPicker, LogoPicker } from './BrandPicker'
 import {
   FIELDS, SOURCE, buildProposal, headerImage, launcherAuto, launcherFor, patchFor, readSiteStyle, saveHeaderAvatar, startState, untouched, widgetFrom,
 } from '../lib/siteStyle'
-import { addToKit, followerImages, loadKitLogos, saveImage, saveKit } from '../lib/brandKit'
+import { addToKit, followerImages, kitOf, loadKitLogos, mergeKits, saveImage, saveKit, withSigs, writeKit } from '../lib/brandKit'
 
 /**
  * "Stiamo preparando l'aspetto" → the preview already set up, chat closed and open. Everything is changed right here:
  * colour (the ones found on the site, or your own), logo (the ones found, or your own, with zoom, position, shape and
- * background), the closed chat, name, welcome and questions. mode 'create' (a new assistant) or 'settings' ("Riprendi
- * stile dal sito": the fields the user changed by hand stay unticked unless they tick them, and where to apply the look:
- * chat, report, portal).
+ * background), the closed chat, name, welcome and questions. mode 'create' (a new assistant) or 'settings' ("Aggiorna
+ * dal sito": what is found is saved with the assistant as suggestions; nothing is applied unless ticked: where (chat,
+ * report, portal) and, for the chat, which fields; the ones changed by hand stay unticked unless the user ticks them).
  *
  * onApply(patch, edit, brand) gets the patch for clients.widget and, in `brand`, the brand kit with every logo and colour
  * found (saved in wa-avatars) and the look for the report and the portal ({ color, url | logo_url, look, follow }, or
  * null when not chosen). Images are saved on confirm; nothing reaches the database before onApply.
  */
-export default function SiteStyleReview({ client, widget = {}, kit = null, mode = 'create', url, onApply, onCancel, onSkip }) {
+export default function SiteStyleReview({ client, widget = {}, kit = null, mode = 'create', url, keep = [], onApply, onCancel, onSkip }) {
   const [p, setP] = useState(null)
   const [st, setSt] = useState(null)
   const [logos, setLogos] = useState([]) // the site's logos and icons, plus any the user uploads
   const [chosen, setChosen] = useState(null)
-  const [targets, setTargets] = useState({ chat: true, report: mode === 'create', portal: mode === 'create' })
+  const [targets, setTargets] = useState({ chat: mode === 'create', report: mode === 'create', portal: mode === 'create' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const free = useMemo(() => untouched(widget), []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -33,6 +35,7 @@ export default function SiteStyleReview({ client, widget = {}, kit = null, mode 
       // the logos uploaded by hand earlier (here, in the report or in the portal) stay among the choices
       const mine = kit?.logos?.some((l) => l.kind === 'upload') ? await loadKitLogos({ logos: kit.logos.filter((l) => l.kind === 'upload') }) : []
       if (!alive) return
+      if (mode === 'settings' && !prop.ok) { setP({ ok: false, failed: true, reason: prop.reason }); return }
       setP(prop); setLogos([...prop.logoOptions, ...mine]); setSt(startState(prop))
       setChosen(Object.fromEntries(FIELDS.map(([k]) => [k, mode === 'create' ? true : !!free[k]])))
     }).catch(() => { if (alive) setP({ ok: false, failed: true }) })
@@ -45,7 +48,7 @@ export default function SiteStyleReview({ client, widget = {}, kit = null, mode 
   if (p.failed) {
     return (
       <div className="ss-wrap">
-        <div className="callout warn">Non sono riuscito a preparare l’aspetto dal sito. {mode === 'create' ? 'L’assistente parte con l’aspetto predefinito: puoi cambiarlo quando vuoi nelle impostazioni.' : 'Riprova più tardi.'}</div>
+        <div className="callout warn">{mode === 'create' ? 'Non sono riuscito a preparare l’aspetto dal sito. L’assistente parte con l’aspetto predefinito: puoi cambiarlo quando vuoi nelle impostazioni.' : `Il sito non si legge${p.reason ? ` (${lower(p.reason)})` : ''}. Loghi, colori e testi in uso restano come sono: riprova più tardi.`}</div>
         <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
           <button type="button" className="btn primary" onClick={mode === 'create' ? onSkip : onCancel}>{mode === 'create' ? 'Continua' : 'Chiudi'}</button>
         </div>
@@ -60,7 +63,7 @@ export default function SiteStyleReview({ client, widget = {}, kit = null, mode 
   }
   const values = widgetFrom(st, p, img)
   const previewWidget = { ...widget }
-  for (const [k] of FIELDS) if (chosen?.[k]) previewWidget[k] = values[k]
+  if (targets.chat) for (const [k] of FIELDS) if (chosen?.[k]) previewWidget[k] = values[k]
 
   // the images are saved first; if that fails the preview stays open: try again, or go on without the logo
   const apply = async (edit = false, withoutLogo = false) => {
@@ -74,8 +77,14 @@ export default function SiteStyleReview({ client, widget = {}, kit = null, mode 
       setBusy(false); setError(e.message || 'errore di rete')
       return
     }
+    // "Aggiorna dal sito": the suggestions are saved now, whatever is applied (merged with the saved kit)
+    if (mode === 'settings' && brand.brand_kit) {
+      const { data } = await supabase.from('wa_clients').select('brand_kit').eq('id', client.id).maybeSingle()
+      const k = mergeKits(brand.brand_kit, kitOf(data), keep)
+      if (await writeKit(client.id, k)) brand = { ...brand, brand_kit: k }
+    }
     setBusy(false)
-    onApply(patchFor(final, pick, widget, p.url), edit, brand)
+    onApply(targets.chat ? patchFor(final, pick, widget, p.url) : {}, edit, brand)
   }
   /**
    * The kit (every logo and colour found, the uploads, a colour of your own) and the look of the report and the portal:
@@ -84,7 +93,8 @@ export default function SiteStyleReview({ client, widget = {}, kit = null, mode 
    */
   const brandFor = async (withoutLogo) => {
     const own = st.colorSource === SOURCE.mine ? [{ hex: st.color, source: SOURCE.mine }] : []
-    let k = addToKit({ ...(kit || {}), at: new Date().toISOString(), url: p.url || kit?.url || null }, { logos, colors: [...p.colorOptions, ...own] })
+    const at = new Date().toISOString()
+    let k = addToKit({ ...(await withSigs(kit || {})), at, url: p.url || kit?.url || null, site: { at, url: p.url || null, ok: true } }, { logos, colors: [...p.colorOptions, ...own] }, keep)
     const src = { color: st.color, header_avatar: st.logoId && !withoutLogo ? { look: { id: st.logoId } } : null }
     const f = followerImages(logos, src)
     const follow = targets.chat
@@ -114,7 +124,7 @@ export default function SiteStyleReview({ client, widget = {}, kit = null, mode 
               {[['chat', 'Chat'], ['report', 'Report (PDF ed email, anche delle prenotazioni)'], ['portal', 'Portale cliente']].map(([k, label]) => (
                 <label key={k} className="small"><input type="checkbox" className="checkbox" checked={targets[k]} onChange={() => setTargets({ ...targets, [k]: !targets[k] })} /> {label}</label>
               ))}
-              <p className="small secondary ss-note">Loghi e colori trovati restano comunque salvati con l’assistente: li ritrovi tra le scelte di chat, report e portale.{!targets.chat && (targets.report || targets.portal) ? ' Senza la chat, report e portale prendono questo aspetto come personalizzato.' : ''}</p>
+              <p className="small secondary ss-note">Loghi e colori trovati si aggiungono comunque ai suggerimenti dell’assistente, senza togliere quelli in uso o caricati a mano: li ritrovi tra le scelte di chat, report e portale. Senza spunte non cambia nient’altro.{!targets.chat && (targets.report || targets.portal) ? ' Senza la chat, report e portale prendono questo aspetto come personalizzato.' : ''}</p>
             </fieldset>
           )}
           {mode === 'settings' && targets.chat && (
@@ -150,7 +160,7 @@ export default function SiteStyleReview({ client, widget = {}, kit = null, mode 
         ) : (
           <>
             <button type="button" className="btn ghost" disabled={busy} onClick={onCancel}>Annulla</button>
-            <button type="button" className="btn primary" disabled={busy || !((targets.chat && Object.values(chosen || {}).some(Boolean)) || targets.report || targets.portal)} onClick={() => apply()}>{busy ? 'Applico…' : 'Applica'}</button>
+            <button type="button" className="btn primary" disabled={busy} onClick={() => apply()}>{busy ? 'Salvo…' : (targets.chat && Object.values(chosen || {}).some(Boolean)) || targets.report || targets.portal ? 'Applica' : 'Salva solo i suggerimenti'}</button>
           </>
         )}
       </div>
@@ -215,3 +225,55 @@ function Preparing() {
     </div>
   )
 }
+
+/**
+ * "Aggiorna dal sito", the one button for the site in Aspetto, in the report and in the portal: it reads the site again
+ * (SiteStyleReview, settings mode), adds what it finds to the suggestions and lets the user choose what to apply and
+ * where. Without a site it asks for the address first (kept in the kit: the crawler's address does not change). Below
+ * it, the state of the automatic reading: in progress, or failed.
+ *
+ *  onApply(patch, brand): patch for clients.widget ({} when the chat is not ticked), brand { brand_kit, report, portal }
+ */
+export function SiteUpdate({ client, kit, widget, reading = false, keep = [], onApply }) {
+  const known = client.domain || kit?.url || kit?.site?.url || ''
+  const [open, setOpen] = useState(false)
+  const [ask, setAsk] = useState(false)
+  const [addr, setAddr] = useState('')
+  const [url, setUrl] = useState(known)
+  const go = () => {
+    if (!known && !ask) { setAsk(true); return }
+    if (ask) {
+      const a = addr.trim()
+      if (!a) return
+      setUrl(/^https?:\/\//i.test(a) ? a : `https://${a}`); setAsk(false)
+    } else setUrl(known)
+    setOpen(true)
+  }
+  const failed = !reading && kit?.site && kit.site.ok === false
+  return (
+    <div className="bp-site">
+      <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+        {ask && (
+          <form className="row" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); go() }}>
+            <input className="input sm mono" autoFocus aria-label="Indirizzo del sito" placeholder="www.sito.it" value={addr} onChange={(e) => setAddr(e.target.value)} style={{ width: 200 }} />
+            <button type="submit" className="btn sm primary" disabled={!addr.trim()}>Leggi il sito</button>
+            <button type="button" className="btn ghost sm" onClick={() => setAsk(false)}>Annulla</button>
+          </form>
+        )}
+        {!ask && <button type="button" className="btn sm" onClick={go} disabled={reading}>{reading ? 'Cerco sul sito…' : 'Aggiorna dal sito'}</button>}
+        {reading && <span className="small secondary" role="status">Cerco loghi e colori sul sito: intanto puoi lavorare.</span>}
+        {!reading && !known && !ask && <span className="small secondary">Nessun sito: inserisci l’indirizzo per avere loghi e colori.</span>}
+      </div>
+      {failed && <p className="small secondary ss-note" role="status">Il sito non si è letto{kit.site.reason ? ` (${lower(kit.site.reason)})` : ''}: loghi e colori in uso restano come sono.</p>}
+      {open && (
+        <Modal open title="Aggiorna dal sito" width={1040} onClose={() => setOpen(false)}>
+          <SiteStyleReview client={client} widget={widget || {}} kit={kit} mode="settings" url={url} keep={keep} onCancel={() => setOpen(false)}
+            onApply={(patch, _edit, brand) => { setOpen(false); onApply(patch || {}, brand || {}) }} />
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+/** A reason inside a sentence: no final full stop, and a lowercase first letter (not for an acronym). */
+const lower = (t) => String(t).replace(/\.$/, '').replace(/^\p{Lu}(?!\p{Lu})/u, (c) => c.toLowerCase())

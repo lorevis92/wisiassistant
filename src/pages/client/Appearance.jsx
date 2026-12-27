@@ -3,7 +3,7 @@ import { supabase } from '../../lib/supabase'
 import { Modal } from '../../components/ui'
 import { AVATAR_PRESETS, DEFAULT_AVATAR, avatarMarkup, normalizeColor, presetSvg, resolveAvatar } from '../../../widget/avatars.js'
 import { DEFAULT_DISCLAIMER, mountChat } from '../../../widget/chat-ui.js'
-import SiteStyleReview from '../../components/SiteStyle'
+import { SiteUpdate } from '../../components/SiteStyle'
 import { ColorPicker, LogoPicker, colorChoices, lookOf, stateFromLook } from '../../components/BrandPicker'
 import { addToKit, composeFor, loadKitLogos } from '../../lib/brandKit'
 import { SOURCE, composeInitial, headerAvatar } from '../../lib/siteStyle'
@@ -20,29 +20,25 @@ const PREVIEW_REPLY = 'Questa è un’anteprima: qui comparirà la risposta dell
  * Values live in clients.widget (avatar, header_avatar, bot_avatar, …) and reach the widget through the public
  * config of the `chat` function.
  */
-export default function Appearance({ client, widget, setWidget, setToast, bare = false, kit = null, setKit = null, onBrand = null }) {
+export default function Appearance({ client, widget, setWidget, setToast, bare = false, kit = null, setKit = null, onBrand = null, reading = false, keep = [] }) {
   const launcher = resolveAvatar(widget)
   const header = widget.header_avatar && typeof widget.header_avatar === 'object' ? widget.header_avatar : null
   const suggestions = Array.isArray(widget.suggestions) ? widget.suggestions.join('\n') : widget.suggestions || ''
-  const [restyle, setRestyle] = useState(false)
 
   return (
     <div className={bare ? undefined : 'card'}>
       {!bare && <div className="card-title">Aspetto</div>}
       <div className="row between wrap" style={{ gap: 12, alignItems: 'flex-start' }}>
         <p className="card-sub" style={{ flex: '1 1 320px' }}>Come appare l’assistente sul sito del cliente e nella pagina chat. Le modifiche si vedono subito nell’anteprima; ricorda di salvare.</p>
-        {client.domain && <button type="button" className="btn sm" onClick={() => setRestyle(true)}>Riprendi stile dal sito</button>}
-      </div>
-      {restyle && (
-        <Modal open title="Riprendi stile dal sito" width={1040} onClose={() => setRestyle(false)}>
-          <SiteStyleReview client={client} widget={widget} kit={kit} mode="settings" onCancel={() => setRestyle(false)}
-            onApply={(patch, _edit, brand) => {
-              setWidget(patch); setRestyle(false)
-              if (brand && onBrand) onBrand(brand)
-              setToast(`Stile del sito applicato${brand?.report || brand?.portal ? ` (anche a ${[brand.report && 'report', brand.portal && 'portale'].filter(Boolean).join(' e ')})` : ''}: controlla l’anteprima e salva`)
+        {onBrand && (
+          <SiteUpdate client={client} kit={kit} widget={widget} reading={reading} keep={keep}
+            onApply={(patch, brand) => {
+              if (Object.keys(patch).length) setWidget(patch)
+              onBrand(brand)
+              setToast(siteToast(patch, brand))
             }} />
-        </Modal>
-      )}
+        )}
+      </div>
       <div className="appearance-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 400px', gap: 24, alignItems: 'start' }}>
         <div className="col" style={{ gap: 0 }}>
           {kit && setKit && <ChatBrand kit={kit} setKit={setKit} widget={widget} setWidget={setWidget} />}
@@ -119,9 +115,17 @@ export default function Appearance({ client, widget, setWidget, setToast, bare =
  */
 function ChatBrand({ kit, setKit, widget, setWidget }) {
   const [logos, setLogos] = useState(null)
-  useEffect(() => { let alive = true; loadKitLogos(kit).then((l) => { if (alive) setLogos(l) }); return () => { alive = false } }, [kit.logos.length])
-  if (!logos) return <div className="field"><span className="label">Logo e colore del marchio</span><div className="small secondary" role="status">Carico loghi e colori…</div></div>
   const hv = widget.header_avatar
+  // the header image in use, when it is not one of the kit's logos (uploaded below, or saved before the kit): shown as
+  // "logo attuale" and selected, so the logos found on the site are only suggestions next to it
+  const own = hv?.kind === 'image' && hv.url && !hv.look && !String(hv.url).startsWith('data:') ? hv.url : ''
+  useEffect(() => {
+    let alive = true
+    loadKitLogos(kit, own ? [{ url: own, source: 'logo attuale', kind: 'logo', score: 50 }] : []).then((l) => { if (alive) setLogos(l) })
+    return () => { alive = false }
+  }, [kit.logos.length, own])
+  if (!logos) return <div className="field"><span className="label">Logo e colore del marchio</span><div className="small secondary" role="status">Carico loghi e colori…</div></div>
+  const ownLogo = own ? logos.find((l) => l.url === own) : null
   const st = stateFromLook({ color: widget.color, look: hv?.look }, logos)
   const composed = !!hv?.look
   const draw = (next) => {
@@ -136,11 +140,15 @@ function ChatBrand({ kit, setKit, widget, setWidget }) {
     if ('color' in patch) out.color = next.color
     if (logoChange || (composed && 'color' in patch)) out.header_avatar = draw(next)
     setWidget(out)
-    if (patch.colorSource === SOURCE.mine) setKit(addToKit(kit, { colors: [{ hex: next.color, source: SOURCE.mine }] }))
+    // the current image, recomposed here, becomes a logo of the kit (as one uploaded by hand)
+    const keepOwn = ownLogo && patch.logoId === ownLogo.id && !kit.logos.some((k) => k.id === ownLogo.id || k.url === ownLogo.url)
+    if (patch.colorSource === SOURCE.mine || keepOwn) {
+      setKit(addToKit(kit, { colors: patch.colorSource === SOURCE.mine ? [{ hex: next.color, source: SOURCE.mine }] : [], logos: keepOwn ? [{ ...ownLogo, kind: 'upload', source: 'caricato da te' }] : [] }))
+    }
   }
   const addLogos = (fn) => setLogos((list) => {
     const next = fn(list)
-    const added = next.filter((l) => !list.includes(l))
+    const added = next.filter((l) => !list.includes(l) && l.kind === 'upload')
     if (added.length) setKit(addToKit(kit, { logos: added }))
     return next
   })
@@ -151,8 +159,8 @@ function ChatBrand({ kit, setKit, widget, setWidget }) {
       <span className="label">Logo e colore del marchio</span>
       <div className="hint" style={{ marginTop: 0, marginBottom: 8 }}>Gli stessi loghi e colori del report e del portale: quelli trovati sul sito e quelli caricati a mano in uno dei tre posti.</div>
       <ColorPicker target="chat" colors={colorChoices(kit, widget.color && { hex: widget.color, source: 'colore attuale' })} st={st} set={set} />
-      <LogoPicker target="chat" st={composed ? st : { ...st, logoId: '__manual__' }} set={set} logos={logos} setLogos={addLogos} img={img} name={widget.title} title="Logo nell’intestazione" />
-      {hv && !composed && <p className="small secondary ss-note">Ora l’intestazione usa un’immagine caricata qui sotto: sceglierne una qui la sostituisce.</p>}
+      <LogoPicker target="chat" st={composed ? st : { ...st, logoId: ownLogo ? ownLogo.id : hv ? '__manual__' : null }} set={set} logos={logos} setLogos={addLogos} img={img} name={widget.title} title="Logo nell’intestazione" />
+      {hv && !composed && !ownLogo && <p className="small secondary ss-note">Ora l’intestazione usa un’immagine caricata qui sotto: sceglierne una qui la sostituisce.</p>}
     </div>
   )
 }
@@ -392,4 +400,10 @@ function AvatarCropper({ file, busy, onCancel, onDone }) {
       )}
     </Modal>
   )
+}
+
+/** The toast after "Aggiorna dal sito": what was applied where, or that only the suggestions were saved. */
+export function siteToast(patch, brand) {
+  const where = [Object.keys(patch || {}).length && 'chat', brand?.report && 'report', brand?.portal && 'portale'].filter(Boolean)
+  return where.length ? `Aspetto del sito applicato a ${where.join(', ').replace(/, ([^,]*)$/, ' e $1')}: controlla l’anteprima e salva` : 'Loghi e colori del sito aggiunti ai suggerimenti: in uso non è cambiato niente'
 }

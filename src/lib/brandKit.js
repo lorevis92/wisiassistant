@@ -1,12 +1,13 @@
 import { supabase } from './supabase'
-import { INK, SOURCE, analyzeImage, autoBg, composeLogo, contrast, defaultShape, isHex, luminance, newId, plateFor } from './siteStyle'
+import { INK, SOURCE, analyzeImage, autoBg, buildProposal, composeLogo, contrast, defaultShape, isHex, luminance, newId, plateFor, readSiteStyle } from './siteStyle'
 
 /**
  * The brand kit of an assistant (wa_clients.brand_kit, migration 0036): every logo and colour found on the site or
  * uploaded by hand, kept with the assistant so the chat, the report (PDF and emails) and the client portal offer the
  * same choices without reading the site again.
  *
- *   { v: 1, at, url,
+ *   { v: 1, at, url,                                at: when the site was read (url: which address)
+ *     site:   { at, url, ok, reason },              the last reading of the site, also when it failed
  *     colors: [{ hex, source }],                      the site's colours, the suggestions, the ones chosen by hand
  *     logos:  [{ id, url, source, kind, score }],     kind: logo | icon | upload; url: our PNG copy (wa-avatars)
  *     portal: { logo_url, color, look } }             the portal's look while it follows the assistant
@@ -138,37 +139,74 @@ export async function loadKitLogos(kit, extra = []) {
   const out = await Promise.all(entries.map(async (e) => {
     try {
       const data = await toData(e.url)
-      return { ...(await analyzeImage({ data, src: e.url, kind: e.kind || 'logo', source: e.source || 'logo attuale', score: e.score ?? 0 })), id: e.id || newId(), url: e.url, kind: e.kind || 'logo' }
+      const l = await analyzeImage({ data, src: e.src || e.url, kind: e.kind || 'logo', source: e.source || 'logo attuale', score: e.score ?? 0 })
+      return { ...l, id: e.id || newId(), url: e.url, kind: e.kind || 'logo', found: isFoundLogo(e) }
     } catch { return null }
   }))
   return out.filter(Boolean)
 }
 
-/** A measured logo as a kit entry (its url is the data URL until it is saved). */
-export const kitEntry = (l) => ({ id: l.id || newId(), url: l.url || l.data, source: l.source || 'sito', kind: l.kind === 'icon' || l.kind === 'upload' ? l.kind : 'logo', score: Math.round((l.score || 0) * 10) / 10 })
+/**
+ * A measured logo as a kit entry (its url is the data URL until it is saved). src: the address on the site, and sig: a
+ * short description of the drawing, so that reading the site again does not add the same logo twice.
+ */
+export const kitEntry = (l) => ({
+  id: l.id || newId(), url: l.url || l.data, source: l.source || 'sito', kind: l.kind === 'icon' || l.kind === 'upload' ? l.kind : 'logo', score: Math.round((l.score || 0) * 10) / 10,
+  ...(l.src && /^https?:/.test(l.src) && !String(l.src).includes('/wa-avatars/') ? { src: l.src } : l.entrySrc ? { src: l.entrySrc } : {}),
+  ...(l.sig || l.ratio ? { sig: l.sig || sigOf(l) } : {}),
+})
+const sigOf = (l) => `${(l.ratio || 0).toFixed(2)}|${l.white ? 1 : 0}|${(l.colors || [])[0] || ''}|${l.bg || ''}`
+const sameLogo = (a, b) => a.id === b.id || a.url === b.url || (a.src && a.src === b.src) || (a.sig && a.sig === b.sig && a.kind === b.kind)
 
-/** Adds logos (and colours) to a kit, without doubles and within its limits. */
-export function addToKit(kit, { logos = [], colors = [] } = {}) {
+// ------------------------------------------------------------------ what came from the site
+const NOT_FOUND_LOGO = ['logo attuale', 'caricato da te']
+const NOT_FOUND_COLOR = [SOURCE.mine, SOURCE.def, 'colore attuale', 'colore dell’assistente']
+/** A logo or a colour found on the site (shown as "Trovati sul sito"), as opposed to the current ones and the uploads. */
+export const isFoundLogo = (l) => !!l && l.kind !== 'upload' && !NOT_FOUND_LOGO.includes(l.source)
+export const isFoundColor = (c) => !!c && !NOT_FOUND_COLOR.includes(c.source)
+/** The site has been read for this kit (at creation, in the background or with "Aggiorna dal sito"). */
+export const siteRead = (kit) => !!(kit && (kit.at || kit.site?.at))
+
+/**
+ * Adds logos (and colours) to a kit, without doubles and within its limits. When a list is full the oldest logos and
+ * colours found on the site go first; uploads, colours chosen by hand and those in `keep` (ids, urls, hex: the ones in
+ * use in the chat, the report or the portal) always stay.
+ */
+export function addToKit(kit, { logos = [], colors = [] } = {}, keep = []) {
   const k = { v: 1, ...(kit || {}), colors: [...(kit?.colors || [])], logos: [...(kit?.logos || [])] }
   for (const l of logos) {
     const e = kitEntry(l)
-    if (!k.logos.some((x) => x.id === e.id || x.url === e.url)) k.logos.push(e)
+    if (!k.logos.some((x) => sameLogo(x, e))) k.logos.push(e)
   }
   for (const c of colors) {
     if (!isHex(c?.hex)) continue
     const hex = c.hex.toUpperCase()
     if (!k.colors.some((x) => String(x.hex).toUpperCase() === hex)) k.colors.push({ hex, source: c.source || SOURCE.mine })
   }
-  // uploads and the site's logos stay; the oldest extra ones go when the list is full
-  k.logos = k.logos.slice(-KIT_MAX_LOGOS)
-  k.colors = k.colors.slice(0, KIT_MAX_COLORS)
+  const kept = new Set(keep.filter(Boolean).map((x) => String(x).toUpperCase()))
+  const fixed = (x) => kept.has(String(x.id || '').toUpperCase()) || kept.has(String(x.url || x.hex || '').toUpperCase())
+  k.logos = prune(k.logos, KIT_MAX_LOGOS, (l) => l.kind === 'upload' || fixed(l))
+  k.colors = prune(k.colors, KIT_MAX_COLORS, (c) => !isFoundColor(c) || fixed(c))
   return k
+}
+/** At most n items: the ones that must stay, then the most recent others; the order is kept. */
+function prune(list, n, stays) {
+  if (list.length <= n) return list
+  const must = list.filter(stays)
+  const rest = list.filter((x) => !stays(x))
+  const room = Math.max(0, n - must.length)
+  const keepRest = new Set(rest.slice(rest.length - room))
+  return list.filter((x) => stays(x) || keepRest.has(x))
 }
 
 /** Two copies of the kit (this page's and the saved one): the union, this page's order first. */
-export function mergeKits(mine, saved) {
+export function mergeKits(mine, saved, keep = []) {
   if (!saved) return mine
-  return addToKit({ ...saved, ...mine, logos: mine?.logos || [], colors: mine?.colors || [] }, { logos: saved.logos || [], colors: saved.colors || [] })
+  if (!mine) return saved
+  // the latest reading of the site wins, whichever copy has it
+  const newer = (saved.site?.at || '') > (mine.site?.at || '') ? saved : mine
+  const read = (saved.at || '') > (mine.at || '') ? saved : mine
+  return addToKit({ ...saved, ...mine, site: newer.site, at: read.at, url: read.url, logos: mine.logos || [], colors: mine.colors || [] }, { logos: saved.logos || [], colors: saved.colors || [] }, keep)
 }
 
 const loadImg = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('immagine non leggibile')); i.src = src })
@@ -223,4 +261,66 @@ export function followerImages(logos, widget) {
   const f = followerOf(logos, widget)
   const img = (target) => (f.logo ? composeFor(target, f.logo, f.look, f.color).url : '')
   return { report: { color: f.color, url: img('report'), look: f.look }, portal: { color: f.color, logo_url: img('portal'), look: f.look } }
+}
+
+// ------------------------------------------------------------------ suggestions from the site
+/** What is in use now, so that a new reading of the site never pushes it out of the kit: logo ids and urls, colours. */
+export function inUse({ widget, report_brand, portal } = {}, kit) {
+  const r = reportLook(report_brand)
+  return [
+    widget?.color, widget?.header_avatar?.look?.id, widget?.header_avatar?.url,
+    r.color, r.look?.id, r.url,
+    portal?.color, portal?.look?.id, portal?.logo_url,
+    kit?.portal?.color, kit?.portal?.look?.id,
+  ].filter(Boolean)
+}
+
+/** Reads the site for logos and colours only (no texts): { ok, reason, url, logos, colors }. */
+export async function readSiteSuggestions(clientId, url) {
+  const res = await readSiteStyle(clientId, url, { texts: false })
+  if (!res?.ok) return { ok: false, reason: res?.reason || 'Il sito non si legge.', url: res?.url || url, logos: [], colors: [] }
+  const p = await buildProposal(res, '')
+  return { ok: true, url: p.url || url, logos: p.logoOptions, colors: p.colorOptions.filter((c) => c.source !== SOURCE.def) }
+}
+
+/**
+ * The kit with what a reading of the site found: new logos and colours are added (saved in wa-avatars), nothing in use
+ * or uploaded by hand is removed, and the reading is noted in `site` (also when it failed, so the automatic reading
+ * happens once).
+ */
+export async function kitWithSite(clientId, kit, found, keep = []) {
+  const at = new Date().toISOString()
+  let k = { ...(await withSigs(kit || { v: 1, colors: [], logos: [] })), site: { at, url: found.url || null, ok: !!found.ok, ...(found.ok ? {} : { reason: found.reason || null }) } }
+  if (found.ok) k = addToKit({ ...k, at, url: found.url || k.url || null }, { logos: found.logos, colors: found.colors }, keep)
+  return await saveKit(clientId, k)
+}
+
+/** The kit with a sig on every logo (kits saved before sigs existed), so a new reading recognises the logos it has. */
+export async function withSigs(kit) {
+  if (!kit?.logos?.some((l) => !l.sig)) return kit
+  const loaded = await loadKitLogos({ logos: kit.logos.filter((l) => !l.sig) })
+  return { ...kit, logos: kit.logos.map((l) => { const m = !l.sig && loaded.find((x) => x.id === l.id); return m ? { ...l, sig: sigOf(m) } : l }) }
+}
+
+const running = new Map()
+/**
+ * The first time a page with logos and colours opens for an assistant that has a site but no suggestions yet, the site
+ * is read in the background (once: the result, or the failure, is noted in the kit). Resolves to the saved kit, or null
+ * when there is nothing to do. Two pages open at once share the same reading.
+ */
+export function autoSuggest(client, kit, keep = []) {
+  if (!client?.id || !kit || siteRead(kit) || !(client.domain || kit.url)) return Promise.resolve(null)
+  if (running.has(client.id)) return running.get(client.id)
+  const job = (async () => {
+    const found = await readSiteSuggestions(client.id, kit.url || client.domain)
+    // the saved kit, not this page's copy: another page may have added logos meanwhile
+    const { data, error } = await supabase.from('wa_clients').select('brand_kit').eq('id', client.id).maybeSingle()
+    if (error) return null
+    const saved = kitOf(data) || kit
+    if (siteRead(saved)) return saved
+    const k = await kitWithSite(client.id, saved, found, keep)
+    return (await writeKit(client.id, k)) ? k : null
+  })().catch((e) => { console.warn('site suggestions', e); return null }).finally(() => setTimeout(() => running.delete(client.id), 1000))
+  running.set(client.id, job)
+  return job
 }
