@@ -2,7 +2,7 @@ import { supabase } from './supabase'
 import { INK, SOURCE, analyzeImage, autoBg, buildProposal, composeLogo, contrast, defaultShape, isHex, luminance, newId, plateFor, readSiteStyle } from './siteStyle'
 
 /**
- * The brand kit of an assistant (wa_clients.brand_kit, migration 0036): every logo and colour found on the site or
+ * The brand kit of an assistant (wa_clients.brand_kit, migration 0039): every logo and colour found on the site or
  * uploaded by hand, kept with the assistant so the chat, the report (PDF and emails) and the client portal offer the
  * same choices without reading the site again.
  *
@@ -18,14 +18,14 @@ import { INK, SOURCE, analyzeImage, autoBg, buildProposal, composeLogo, contrast
  *   report: clients.report_brand: color, the client's logo in logos[] (with .look), follow
  *   portal: wa_portals.settings: color, logo_url, look, follow; while it follows, brand_kit.portal is used
  * follow = true: the report / portal take the assistant's colour and logo whenever those change (on save); a change by
- * hand turns it off and the place stays as it is. Places saved before 0036 have no follow and never change by themselves.
+ * hand turns it off and the place stays as it is. Places saved before 0039 have no follow and never change by themselves.
  */
 
 export const KIT_MAX_LOGOS = 10
 export const KIT_MAX_COLORS = 10
 export const TARGET_LABEL = { chat: 'chat', report: 'report', portal: 'portale' }
 
-/** The kit as stored, always with its lists (null when the column does not exist yet: migration 0036). */
+/** The kit as stored, always with its lists (null when the column does not exist yet: migration 0039). */
 export function kitOf(client) {
   if (!client || client.brand_kit === undefined) return null
   const k = client.brand_kit && typeof client.brand_kit === 'object' ? client.brand_kit : {}
@@ -245,7 +245,7 @@ export async function saveReportBrand(clientId, rb) {
   if (!rb?.logos) return rb
   return { ...rb, logos: await Promise.all(rb.logos.map(async (l) => ({ ...l, url: await saveImage(clientId, l.url, 'report-logo') }))) }
 }
-/** Writes the kit; false when the column is missing (migration 0036 not run yet), so the rest still saves. */
+/** Writes the kit; false when the column is missing (migration 0039 not run yet), so the rest still saves. */
 export async function writeKit(clientId, kit) {
   if (!kit) return true
   const { error } = await supabase.from('wa_clients').update({ brand_kit: kit }).eq('id', clientId)

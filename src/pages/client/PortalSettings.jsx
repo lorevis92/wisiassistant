@@ -34,7 +34,7 @@ export default function PortalSettings({ client }) {
   const [uploading, setUploading] = useState(false)
   const [preview, setPreview] = useState(false)
   const [toast, setToast] = useToast()
-  const [kit, setKit] = useState(() => kitOf(client)) // migration 0036: the logos and colours of the assistant
+  const [kit, setKit] = useState(() => kitOf(client)) // migration 0039: the logos and colours of the assistant
 
   const fill = (r) => {
     setState(r)

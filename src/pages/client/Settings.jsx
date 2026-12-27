@@ -60,7 +60,7 @@ export default function Settings({ client, reload }) {
     report_recipients: (client.report_recipients || []).join(', '),
     report_auto_send: !!client.report_auto_send,
     ...(client.report_brand !== undefined ? { report_brand: brandForm(client.report_brand) } : {}), // migration 0020 / 0021
-    ...(client.brand_kit !== undefined ? { brand_kit: kitOf(client) } : {}), // migration 0036
+    ...(client.brand_kit !== undefined ? { brand_kit: kitOf(client) } : {}), // migration 0039
     ...(client.report_settings !== undefined ? { report_settings: { layout: 'landscape', aspect: '16:9', ...(client.report_settings || {}), sections: sectionsForm(client.report_settings?.sections) } } : {}), // 0021
     rate_limit_per_hour: client.rate_limit_per_hour ?? 60,
     status: client.status,
@@ -139,7 +139,7 @@ export default function Settings({ client, reload }) {
       domain: domain && !/^https?:\/\//i.test(domain) ? `https://${domain}` : domain,
       report_recipients: f.report_recipients.split(',').map((s) => s.trim()).filter(Boolean),
       ...(f.report_brand ? { report_brand: {
-        // follows the assistant's look (migration 0036): its colour and logo come with each change of the chat
+        // follows the assistant's look (migration 0039): its colour and logo come with each change of the chat
         ...(f.report_brand.follow ? { follow: true } : {}),
         ...(/^#[0-9a-f]{6}$/i.test(f.report_brand.color || '') ? { color: f.report_brand.color } : {}),
         logos: (f.report_brand.logos || []).filter((l) => l.url).slice(0, 4),
@@ -170,12 +170,12 @@ export default function Settings({ client, reload }) {
     delete payload.brand_kit; delete payload._portal
     const { error } = await supabase.from('wa_clients').update(payload).eq('id', client.id)
     if (error) { setBusy(false); return setToast(error.message) }
-    // the brand kit apart (a database without migration 0036 saves the rest), merged with the saved one: another page
+    // the brand kit apart (a database without migration 0039 saves the rest), merged with the saved one: another page
     // (the portal) may have added logos meanwhile
     let kitNote = ''
     if (f.brand_kit) {
       const { data: cur } = await supabase.from('wa_clients').select('brand_kit').eq('id', client.id).maybeSingle()
-      if (!(await writeKit(client.id, mergeKits(f.brand_kit, cur?.brand_kit, inUse({ widget: f.widget, report_brand: f.report_brand }, f.brand_kit))))) kitNote = ' (loghi e colori trovati non salvati: esegui la migrazione 0036_brand_kit.sql)'
+      if (!(await writeKit(client.id, mergeKits(f.brand_kit, cur?.brand_kit, inUse({ widget: f.widget, report_brand: f.report_brand }, f.brand_kit))))) kitNote = ' (loghi e colori trovati non salvati: esegui la migrazione 0039_brand_kit.sql)'
     }
     if (f._portal) {
       try { await applyPortal(client.id, f._portal) } catch (e) { kitNote += ` · portale non aggiornato: ${e.message}` }
@@ -1010,7 +1010,7 @@ async function applyPortal(clientId, look) {
 export function ReportLookCard({ kit, widget, brand, settings, clientName, onChange, site = null }) {
   const value = reportLook(brand)
   if (!kit) {
-    return <div className="hint">Esegui la migrazione 0036_brand_kit.sql per scegliere logo e colore del report tra quelli trovati sul sito.</div>
+    return <div className="hint">Esegui la migrazione 0039_brand_kit.sql per scegliere logo e colore del report tra quelli trovati sul sito.</div>
   }
   const withLook = (shown) => {
     const logos = [...(brand.logos || [])]

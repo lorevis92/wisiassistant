@@ -84,7 +84,7 @@ function cleanSettings(s: any) {
     // "Contatto per assistenza": free text (email or phone) shown on the login page
     support: str(s.support, 160),
     privacy: PRIVACY.includes(s.privacy) ? s.privacy : 'anonymized',
-    // migration 0036: follows the assistant's look (wa_clients.brand_kit.portal) until changed by hand; look = how the
+    // migration 0039: follows the assistant's look (wa_clients.brand_kit.portal) until changed by hand; look = how the
     // logo was composed from the brand kit, for the editor
     follow: s.follow === true,
     look: cleanLook(s.look),
@@ -165,7 +165,7 @@ async function clientOf(sb: any, id: string) {
   const cols = 'id,name,last_crawl_at,timezone,confidence_threshold'
   const { data, error } = await sb.from('wa_clients').select(`${cols},brand_kit`).eq('id', id).maybeSingle()
   if (!error) return data
-  // before migration 0036 (no brand_kit): the portal keeps its own logo and colour
+  // before migration 0039 (no brand_kit): the portal keeps its own logo and colour
   const { data: d2 } = await sb.from('wa_clients').select(cols).eq('id', id).maybeSingle()
   return d2
 }
@@ -279,7 +279,7 @@ async function adminGet(sb: any, req: Request, b: any) {
   return json({
     // the password is shown in clear to whoever manages the client (0029); one set before 0029 must be written again
     portal: p ? { enabled: p.enabled, slug: p.slug, username: p.username || '', has_password: !!p.password_hash, password: p.password_plain || '', password_reset: !!p.password_hash && !p.password_plain, password_set_at: p.password_set_at, settings: cleanSettings(p.settings), updated_at: p.updated_at, active_sessions: sessions || 0 } : null,
-    // a portal not created yet follows the assistant's look when the brand kit has one (new assistants, migration 0036)
+    // a portal not created yet follows the assistant's look when the brand kit has one (new assistants, migration 0039)
     defaults: { slug: String(c.slug || '').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 60), name: c.name, color: kitLook(c)?.color || c.report_brand?.color || c.widget?.color || '', follow: !!kitLook(c) },
   })
 }

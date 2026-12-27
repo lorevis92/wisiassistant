@@ -387,7 +387,7 @@ apre lo stesso riquadro.
 - **Cosa resta di chi usa l'app:** `widget.site_style.applied` ricorda i valori presi dal sito. Un campo cambiato a
   mano non viene mai sovrascritto.
 
-## Kit del marchio: chat, report e portale (migrazione 0036)
+## Kit del marchio: chat, report e portale (migrazione 0039)
 
 I loghi e i colori trovati sul sito alla creazione di un assistente (e con "Riprendi stile dal sito") si salvano con
 l'assistente in `wa_clients.brand_kit`, insieme a quelli caricati a mano in chat, report o portale. I loghi sono copie PNG
