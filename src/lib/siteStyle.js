@@ -156,8 +156,10 @@ export async function analyzeImage(item) {
 
 export async function analyzeAll(list) {
   const out = await Promise.all((list || []).map((it) => analyzeImage(it).catch(() => null)))
-  return out.filter(Boolean)
+  return out.filter(Boolean).map((l) => ({ ...l, id: l.id || newId() }))
 }
+/** A short id: a logo keeps it when its file is saved, so the choices that point to it stay valid. */
+export const newId = () => Math.random().toString(36).slice(2, 10)
 
 // ------------------------------------------------------------------ choosing
 export const SOURCE = {
@@ -268,18 +270,20 @@ export function autoBg(logo, color) {
  * The header image, exactly as it will be saved: the visible drawing (not the file) centred in the shape with an even
  * margin, at a size sharp on retina screens. zoom (1 = fit), dx/dy (a share of the box) come from the editor.
  */
-export function composeLogo(logo, { shape = defaultShape(logo), zoom = 1, dx = 0, dy = 0, bg = '#FFFFFF' } = {}) {
-  const H = shape === 'wide' ? 128 : 256
+export function composeLogo(logo, { shape = defaultShape(logo), zoom = 1, dx = 0, dy = 0, bg = '#FFFFFF', scale = 1, clip = false, tight = false } = {}) {
+  // tight: nothing behind the logo (a page): almost no margin, the page itself gives the room
+  // scale 2 for documents (sharp in print); clip: the shape's own corners baked in (the widget rounds them itself)
+  const H = (shape === 'wide' ? 128 : 256) * scale
   const bb = logo.bbox
   let W = H, s
   if (shape === 'wide') {
-    const m = H * 0.16
+    const m = H * (tight ? 0.04 : 0.16)
     s = (H - 2 * m) / bb.h
     W = bb.w * s + 2 * m
     if (W > H * 3.5) { W = H * 3.5; s = (W - 2 * m) / bb.w }
-    W = Math.max(W, H * 1.3)
+    W = Math.max(W, tight ? bb.w * s + 2 * m : H * 1.3)
   } else if (shape === 'square') {
-    s = (H * 0.78) / Math.max(bb.w, bb.h)
+    s = (H * (tight ? 0.94 : 0.78)) / Math.max(bb.w, bb.h)
   } else {
     // the circle: what reaches furthest from the centre stays inside, with the same margin all round
     s = Math.min((H * 0.42) / (logo.rmax || Math.hypot(bb.w, bb.h) / 2), (H * 0.84) / Math.max(bb.w, bb.h))
@@ -289,10 +293,20 @@ export function composeLogo(logo, { shape = defaultShape(logo), zoom = 1, dx = 0
   const c = document.createElement('canvas'); c.width = W; c.height = H
   const ctx = c.getContext('2d')
   ctx.imageSmoothingQuality = 'high'
+  if (clip) {
+    ctx.beginPath()
+    if (shape === 'circle') ctx.arc(W / 2, H / 2, H / 2, 0, Math.PI * 2)
+    else roundRect(ctx, 0, 0, W, H, H * (shape === 'wide' ? 0.2 : 0.18))
+    ctx.clip()
+  }
   if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H) }
   const cx = W / 2 + dx * W, cy = H / 2 + dy * H
   ctx.drawImage(logo.img, cx - (bb.x + bb.w / 2) * s, cy - (bb.y + bb.h / 2) * s, logo.w * s, logo.h * s)
   return { url: c.toDataURL('image/png'), shape, ratio: W / H }
+}
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r)
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath()
 }
 /** No logo: the initial of the name on the colour. */
 export function composeInitial(name, color) {
@@ -313,14 +327,14 @@ export async function saveHeaderAvatar(clientId, img) {
   const path = `${clientId}/site-logo-${Date.now()}.png`
   const { error } = await supabase.storage.from('wa-avatars').upload(path, blob, { contentType: 'image/png', cacheControl: '31536000', upsert: false })
   if (error) throw new Error(error.message)
-  return headerAvatar({ ...img, url: supabase.storage.from('wa-avatars').getPublicUrl(path).data.publicUrl })
+  return { ...headerAvatar({ ...img, url: supabase.storage.from('wa-avatars').getPublicUrl(path).data.publicUrl }), ...(img.look ? { look: img.look } : {}) }
 }
 /** A logo the user uploads in the preview: measured like the ones from the site. */
 export async function readUpload(file) {
   if (!/^image\/(png|jpeg|webp|svg\+xml|gif)$/.test(file.type)) throw new Error('Usa un’immagine PNG, JPG, WebP o SVG.')
   if (file.size > 2 * 1024 * 1024) throw new Error('L’immagine supera 2 MB.')
   const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error('File non leggibile')); r.readAsDataURL(file) })
-  return { ...(await analyzeImage({ data, src: file.name, kind: 'logo', source: 'caricato da te', score: 99 })), role: 'logo' }
+  return { ...(await analyzeImage({ data, src: file.name, kind: 'upload', source: 'caricato da te', score: 99 })), role: 'logo', id: newId() }
 }
 
 // ------------------------------------------------------------------ texts
@@ -364,16 +378,16 @@ export async function buildProposal(res, clientName) {
 
 /** The editable state of the preview, as the proposal sets it ("Ripristina proposta" goes back to this). */
 export function startState(p) {
-  const ix = p.logo ? Math.max(0, p.logoOptions.findIndex((l) => l.data === p.logo.data)) : -1
+  const logo = p.logo ? p.logoOptions.find((l) => l.data === p.logo.data) || p.logoOptions[0] : null
   return {
     color: p.color, colorSource: p.colorSource, launcher: 'auto',
-    logoIx: ix, shape: defaultShape(p.logo), zoom: 1, dx: 0, dy: 0, bg: 'auto',
+    logoId: logo ? logo.id : null, shape: defaultShape(p.logo), zoom: 1, dx: 0, dy: 0, bg: 'auto',
     title: p.texts.title, welcome: p.texts.welcome, suggestions: [...(p.texts.suggestions || [])],
   }
 }
 /** The header image for a state: the chosen logo composed, or the initial. */
 export function headerImage(st, logos, name) {
-  const logo = st.logoIx >= 0 ? logos[st.logoIx] : null
+  const logo = st.logoId ? logos.find((l) => l.id === st.logoId) : null
   if (!logo) return composeInitial(name, st.color)
   return composeLogo(logo, { shape: st.shape, zoom: st.zoom, dx: st.dx, dy: st.dy, bg: st.bg === 'auto' ? autoBg(logo, st.color) : st.bg === 'color' ? st.color : st.bg })
 }
@@ -382,7 +396,8 @@ export function widgetFrom(st, p, img) {
   return {
     color: st.color,
     avatar: launcherFor(st.color, st.launcher),
-    header_avatar: img ? headerAvatar(img) : null,
+    // the header logo remembers which logo of the kit it shows and how (the report and the portal follow it)
+    header_avatar: img ? { ...headerAvatar(img), ...(st.logoId ? { look: { id: st.logoId, shape: st.shape, zoom: st.zoom, dx: st.dx, dy: st.dy, bg: st.bg } } : {}) } : null,
     title: st.title.trim() || p.texts.title,
     welcome: st.welcome.trim() || p.texts.welcome,
     teaser_text: p.texts.teaser || DEFAULT_WIDGET.teaser_text,

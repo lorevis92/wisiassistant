@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
-import { portalAdmin, previewApi } from '../../lib/portal'
+import { portalAdmin, previewApi, portalColorCss } from '../../lib/portal'
+import { SurfaceLook } from '../../components/BrandPicker'
+import { addToKit, followerImages, kitOf, loadKitLogos, mergeKits, saveImage, saveKit, writeKit } from '../../lib/brandKit'
 import { Modal, Toast, useToast, EmptyState, ConfirmModal } from '../../components/ui'
 import PortalApp from '../../components/portal/PortalApp'
 import ErrorBoundary from '../../components/ErrorBoundary'
@@ -30,13 +32,14 @@ export default function PortalSettings({ client }) {
   const [uploading, setUploading] = useState(false)
   const [preview, setPreview] = useState(false)
   const [toast, setToast] = useToast()
+  const [kit, setKit] = useState(() => kitOf(client)) // migration 0036: the logos and colours of the assistant
 
   const fill = (r) => {
     setState(r)
     const p = r.portal
     setF({
       enabled: p?.enabled || false, slug: p?.slug || r.defaults.slug || '', username: p?.username || '',
-      settings: { name: '', logo_url: '', color: r.defaults.color || '', welcome: '', hide_brand: false, privacy: 'anonymized', support: '', ...(p?.settings || {}) },
+      settings: { name: '', logo_url: '', color: r.defaults.color || '', welcome: '', hide_brand: false, privacy: 'anonymized', support: '', follow: !!r.defaults.follow, look: null, ...(p?.settings || {}) },
     })
   }
   useEffect(() => { if (state) setPassword(state.portal?.password || '') }, [state])
@@ -59,7 +62,23 @@ export default function PortalSettings({ client }) {
     setBusy(true)
     try {
       if (changedPassword && !password) throw new Error('Scrivi una password: l’accesso al portale è sempre con nome utente e password.')
-      const body = { client_id: client.id, ...f, ...patch, ...(changedPassword ? { password } : {}) }
+      // the logo composed here becomes our copy; while the portal follows the assistant its look is refreshed in the kit
+      let settings = f.settings
+      if (String(settings.logo_url || '').startsWith('data:')) settings = { ...settings, logo_url: await saveImage(client.id, settings.logo_url, 'portal-logo') }
+      if (kit) {
+        let k = kit
+        if (settings.follow) {
+          const { data: cur } = await supabase.from('wa_clients').select('widget').eq('id', client.id).maybeSingle()
+          k = { ...k, portal: followerImages(await loadKitLogos(k), cur?.widget || client.widget || {}).portal }
+        }
+        if (JSON.stringify(k) !== JSON.stringify(kitOf(client))) {
+          k = await saveKit(client.id, k)
+          const { data: saved } = await supabase.from('wa_clients').select('brand_kit').eq('id', client.id).maybeSingle()
+          await writeKit(client.id, mergeKits(k, saved?.brand_kit))
+          setKit(k)
+        }
+      }
+      const body = { client_id: client.id, ...f, settings, ...patch, ...(changedPassword ? { password } : {}) }
       const r = await portalAdmin('admin_save', body)
       fill(r)
       setToast(changedPassword ? 'Salvato. La nuova password vale da subito: chi era dentro deve accedere di nuovo' : 'Portale salvato')
@@ -162,26 +181,28 @@ export default function PortalSettings({ client }) {
             <label className="label" htmlFor="pt-name">Nome del portale</label>
             <input id="pt-name" className="input" value={f.settings.name} maxLength={80} onChange={(e) => setS('name', e.target.value)} placeholder={state.defaults.name} />
           </div>
-          <div className="field">
-            <span className="label">Logo</span>
-            <div className="row wrap" style={{ gap: 10 }}>
-              {f.settings.logo_url && <div className="portal-logo-box"><img src={f.settings.logo_url} alt="Logo del portale" /></div>}
-              <label className="btn sm" style={{ cursor: 'pointer' }}>
-                {uploading ? 'Caricamento…' : f.settings.logo_url ? 'Cambia logo' : 'Carica logo'}
-                <input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" hidden onChange={upload} disabled={uploading} />
-              </label>
-              {f.settings.logo_url && <button type="button" className="btn sm ghost" onClick={() => setS('logo_url', '')}>Togli</button>}
+          {!kit && (<>
+            <div className="field">
+              <span className="label">Logo</span>
+              <div className="row wrap" style={{ gap: 10 }}>
+                {f.settings.logo_url && <div className="portal-logo-box"><img src={f.settings.logo_url} alt="Logo del portale" /></div>}
+                <label className="btn sm" style={{ cursor: 'pointer' }}>
+                  {uploading ? 'Caricamento…' : f.settings.logo_url ? 'Cambia logo' : 'Carica logo'}
+                  <input type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp" hidden onChange={upload} disabled={uploading} />
+                </label>
+                {f.settings.logo_url && <button type="button" className="btn sm ghost" onClick={() => setS('logo_url', '')}>Togli</button>}
+              </div>
             </div>
-          </div>
-          <div className="field">
-            <span className="label">Colore principale</span>
-            <div className="row wrap" style={{ gap: 8 }}>
-              <input type="color" value={color || '#07766F'} onChange={(e) => setS('color', e.target.value)} aria-label="Colore principale del portale" style={{ width: 44, height: 32, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'none' }} />
-              <span className="mono small">{color || 'colori WiSiAgent'}</span>
-              {color && <button type="button" className="btn sm ghost" onClick={() => setS('color', '')}>Togli</button>}
+            <div className="field">
+              <span className="label">Colore principale</span>
+              <div className="row wrap" style={{ gap: 8 }}>
+                <input type="color" value={color || '#07766F'} onChange={(e) => setS('color', e.target.value)} aria-label="Colore principale del portale" style={{ width: 44, height: 32, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'none' }} />
+                <span className="mono small">{color || 'colori WiSiAgent'}</span>
+                {color && <button type="button" className="btn sm ghost" onClick={() => setS('color', '')}>Togli</button>}
+              </div>
+              <div className="hint">Nel tema chiaro e in quello scuro il colore viene schiarito o scurito quanto basta per restare leggibile.</div>
             </div>
-            <div className="hint">Nel tema chiaro e in quello scuro il colore viene schiarito o scurito quanto basta per restare leggibile.</div>
-          </div>
+          </>)}
           <div className="field">
             <label className="label" htmlFor="pt-welcome">Testo di benvenuto</label>
             <textarea id="pt-welcome" className="textarea" rows={3} maxLength={1200} value={f.settings.welcome} onChange={(e) => setS('welcome', e.target.value)} placeholder="Benvenuti nel portale dell’assistente virtuale…" />
@@ -198,6 +219,20 @@ export default function PortalSettings({ client }) {
           </label>
         </div>
       </div>
+
+      {kit && (
+        <div className="card">
+          <div className="card-title">Logo e colore del portale</div>
+          <SurfaceLook target="portal" kit={kit} widget={client.widget || {}}
+            value={f.settings.follow ? { color: kit.portal?.color || client.widget?.color, url: kit.portal?.logo_url || '', look: kit.portal?.look || null, follow: true } : { color: f.settings.color, url: f.settings.logo_url, look: f.settings.look, follow: false }}
+            onChange={(v, add) => {
+              setF((x) => ({ ...x, settings: { ...x.settings, follow: v.follow, ...(v.follow ? {} : { color: v.color, logo_url: v.url, look: v.look }) } }))
+              if (add.logos.length || add.colors.length) setKit((k) => addToKit(k, add))
+            }}
+            preview={(shown) => <PortalMock name={f.settings.name || state.defaults.name} color={shown.color} logo={shown.url} />} />
+          <div className="hint">Nel tema chiaro e in quello scuro il colore viene schiarito o scurito quanto basta per restare leggibile. Si salva con “Salva”.</div>
+        </div>
+      )}
 
       <div className="card">
         <div className="card-title">Privacy: mostra le conversazioni</div>
@@ -228,6 +263,30 @@ export default function PortalSettings({ client }) {
         )}
       </Modal>
     </div>
+  )
+}
+
+/** The portal's main screen in miniature, with the colour as the portal uses it (portalColorCss) in the current theme. */
+export function PortalMock({ name, color, logo }) {
+  const css = portalColorCss(color, '.pmock')
+  return (
+    <figure style={{ margin: 0 }}>
+      {css && <style>{css}</style>}
+      <div className="pmock" role="img" aria-label="Anteprima della schermata principale del portale">
+        <div className="pmock-head">
+          {logo && <img src={logo} alt="" />}
+          <div><b>{name}</b><span>Contenuti dell’assistente aggiornati il 2 dicembre</span></div>
+        </div>
+        <div className="pmock-tabs"><span className="on">Panoramica</span><span>Conversazioni</span><span>Domande</span><span>Report</span></div>
+        <div className="pmock-chips"><span className="on">30 giorni</span><span>90 giorni</span><span>Anno</span></div>
+        <div className="pmock-kpis">
+          {[['Conversazioni', '128'], ['Domande con risposta', '91%'], ['Soddisfazione', '4,6']].map(([k, v]) => <div key={k}><span>{k}</span><b>{v}</b></div>)}
+        </div>
+        <div className="pmock-chart">{[40, 62, 35, 80, 55, 92, 70, 48, 66, 85].map((h, i) => <span key={i} style={{ height: `${h}%` }} />)}</div>
+        <div className="pmock-btn"><span>Scarica il report</span></div>
+      </div>
+      <figcaption className="hint">La schermata principale, nel tema in uso qui.</figcaption>
+    </figure>
   )
 }
 

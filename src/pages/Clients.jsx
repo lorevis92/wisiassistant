@@ -10,6 +10,7 @@ import { loadAttentionItems, attentionByClient, ATTENTION } from '../lib/attenti
 import AttentionTags from '../components/AttentionTags'
 import ClientAvatar, { AVATAR_COLS } from '../components/ClientAvatar'
 import SiteStyleReview from '../components/SiteStyle'
+import { reportWith, writeKit } from '../lib/brandKit'
 
 export default function Clients() {
   const [clients, setClients] = useState(null)
@@ -62,10 +63,15 @@ export default function Clients() {
     nav(`/clients/${data.id}/crawling`)
   }
   const goOn = (c, to = 'crawling') => { setOpen(false); setCreated(null); setForm({ name: '', domain: '', slug: '' }); nav(`/clients/${c.id}/${to}`) }
-  const applyStyle = async (patch, edit) => {
+  // the chat's look; the report starts with the same logo (its document version) and colour and follows the assistant;
+  // the brand kit (every logo and colour found) is written on its own, so a database without migration 0036 still saves the rest
+  const applyStyle = async (patch, edit, brand) => {
     const c = created
-    const { error } = await supabase.from('wa_clients').update({ widget: { ...(c.widget || {}), ...patch } }).eq('id', c.id)
+    const row = { widget: { ...(c.widget || {}), ...patch } }
+    if (brand?.report && c.report_brand !== undefined) row.report_brand = reportWith(c.report_brand || {}, brand.report)
+    const { error } = await supabase.from('wa_clients').update(row).eq('id', c.id)
     if (error) setToast(`Aspetto non salvato: ${error.message}. Puoi impostarlo nelle impostazioni.`)
+    else if (brand?.brand_kit && !(await writeKit(c.id, brand.brand_kit))) setToast('Aspetto salvato. Per ritrovare loghi e colori del sito in report e portale esegui la migrazione 0036_brand_kit.sql.')
     goOn(c, edit ? 'settings#aspetto' : 'crawling')
   }
 

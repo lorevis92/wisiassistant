@@ -4,6 +4,9 @@ import { Modal } from '../../components/ui'
 import { AVATAR_PRESETS, DEFAULT_AVATAR, avatarMarkup, normalizeColor, presetSvg, resolveAvatar } from '../../../widget/avatars.js'
 import { DEFAULT_DISCLAIMER, mountChat } from '../../../widget/chat-ui.js'
 import SiteStyleReview from '../../components/SiteStyle'
+import { ColorPicker, LogoPicker, colorChoices, lookOf, stateFromLook } from '../../components/BrandPicker'
+import { addToKit, composeFor, loadKitLogos } from '../../lib/brandKit'
+import { SOURCE, composeInitial, headerAvatar } from '../../lib/siteStyle'
 
 const BUCKET = 'wa-avatars'
 const ACCEPTED = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
@@ -17,7 +20,7 @@ const PREVIEW_REPLY = 'Questa è un’anteprima: qui comparirà la risposta dell
  * Values live in clients.widget (avatar, header_avatar, bot_avatar, …) and reach the widget through the public
  * config of the `chat` function.
  */
-export default function Appearance({ client, widget, setWidget, setToast, bare = false }) {
+export default function Appearance({ client, widget, setWidget, setToast, bare = false, kit = null, setKit = null, onBrand = null }) {
   const launcher = resolveAvatar(widget)
   const header = widget.header_avatar && typeof widget.header_avatar === 'object' ? widget.header_avatar : null
   const suggestions = Array.isArray(widget.suggestions) ? widget.suggestions.join('\n') : widget.suggestions || ''
@@ -32,12 +35,17 @@ export default function Appearance({ client, widget, setWidget, setToast, bare =
       </div>
       {restyle && (
         <Modal open title="Riprendi stile dal sito" width={1040} onClose={() => setRestyle(false)}>
-          <SiteStyleReview client={client} widget={widget} mode="settings" onCancel={() => setRestyle(false)}
-            onApply={(patch) => { setWidget(patch); setRestyle(false); setToast('Stile del sito applicato: controlla l’anteprima e salva') }} />
+          <SiteStyleReview client={client} widget={widget} kit={kit} mode="settings" onCancel={() => setRestyle(false)}
+            onApply={(patch, _edit, brand) => {
+              setWidget(patch); setRestyle(false)
+              if (brand && onBrand) onBrand(brand)
+              setToast(`Stile del sito applicato${brand?.report || brand?.portal ? ` (anche a ${[brand.report && 'report', brand.portal && 'portale'].filter(Boolean).join(' e ')})` : ''}: controlla l’anteprima e salva`)
+            }} />
         </Modal>
       )}
       <div className="appearance-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 400px', gap: 24, alignItems: 'start' }}>
         <div className="col" style={{ gap: 0 }}>
+          {kit && setKit && <ChatBrand kit={kit} setKit={setKit} widget={widget} setWidget={setWidget} />}
           <div className="field">
             <label className="label">Immagine del pallino</label>
             <AvatarPicker slot="launcher" client={client} setToast={setToast} value={launcher}
@@ -103,6 +111,52 @@ export default function Appearance({ client, widget, setWidget, setToast, bare =
   )
 }
 
+/* ------------------------------------------------------------------ the brand kit in the chat */
+/**
+ * Colour and header logo of the chat from the brand kit (the same picker as the report and the portal): the colours
+ * and logos found on the site and the ones uploaded anywhere. A change of colour leaves a header image uploaded by hand
+ * as it is; only a logo composed from the kit (or the initial) is drawn again with the new colour.
+ */
+function ChatBrand({ kit, setKit, widget, setWidget }) {
+  const [logos, setLogos] = useState(null)
+  useEffect(() => { let alive = true; loadKitLogos(kit).then((l) => { if (alive) setLogos(l) }); return () => { alive = false } }, [kit.logos.length])
+  if (!logos) return <div className="field"><span className="label">Logo e colore del marchio</span><div className="small secondary" role="status">Carico loghi e colori…</div></div>
+  const hv = widget.header_avatar
+  const st = stateFromLook({ color: widget.color, look: hv?.look }, logos)
+  const composed = !!hv?.look
+  const draw = (next) => {
+    const l = next.logoId ? logos.find((x) => x.id === next.logoId) : null
+    const img = l ? composeFor('chat', l, lookOf(next), next.color) : composeInitial(widget.title || 'A', next.color)
+    return { ...headerAvatar(img), ...(l ? { look: lookOf(next) } : {}) }
+  }
+  const set = (patch) => {
+    const next = { ...st, ...patch }
+    const logoChange = ['logoId', 'shape', 'zoom', 'dx', 'dy', 'bg'].some((k) => k in patch)
+    const out = {}
+    if ('color' in patch) out.color = next.color
+    if (logoChange || (composed && 'color' in patch)) out.header_avatar = draw(next)
+    setWidget(out)
+    if (patch.colorSource === SOURCE.mine) setKit(addToKit(kit, { colors: [{ hex: next.color, source: SOURCE.mine }] }))
+  }
+  const addLogos = (fn) => setLogos((list) => {
+    const next = fn(list)
+    const added = next.filter((l) => !list.includes(l))
+    if (added.length) setKit(addToKit(kit, { logos: added }))
+    return next
+  })
+  const logo = st.logoId ? logos.find((l) => l.id === st.logoId) : null
+  const img = logo ? composeFor('chat', logo, lookOf(st), st.color) : null
+  return (
+    <div className="field chat-brand">
+      <span className="label">Logo e colore del marchio</span>
+      <div className="hint" style={{ marginTop: 0, marginBottom: 8 }}>Gli stessi loghi e colori del report e del portale: quelli trovati sul sito e quelli caricati a mano in uno dei tre posti.</div>
+      <ColorPicker target="chat" colors={colorChoices(kit, widget.color && { hex: widget.color, source: 'colore attuale' })} st={st} set={set} />
+      <LogoPicker target="chat" st={composed ? st : { ...st, logoId: '__manual__' }} set={set} logos={logos} setLogos={addLogos} img={img} name={widget.title} title="Logo nell’intestazione" />
+      {hv && !composed && <p className="small secondary ss-note">Ora l’intestazione usa un’immagine caricata qui sotto: sceglierne una qui la sostituisce.</p>}
+    </div>
+  )
+}
+
 /* ------------------------------------------------------------------ avatar picker (presets or uploaded image) */
 /**
  * value: avatar object, or null when `inherit` is given (= "same as the launcher").
@@ -119,7 +173,7 @@ function AvatarPicker({ slot, client, value, inherit, onChange, onRemove, setToa
   // a new image or a figure replaces a logo taken from the site: its shape, fit and plate belong to that logo only
   const set = (patch) => {
     const base = { ...(cur || { ...DEFAULT_AVATAR, bg: colors.bg, fg: colors.fg }) }
-    if ('url' in patch || 'kind' in patch || 'preset' in patch) { delete base.shape; delete base.fit; delete base.ratio; delete base.plate }
+    if ('url' in patch || 'kind' in patch || 'preset' in patch) { delete base.shape; delete base.fit; delete base.ratio; delete base.plate; delete base.look }
     onChange({ ...base, ...patch })
   }
 

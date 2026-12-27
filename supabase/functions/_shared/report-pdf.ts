@@ -40,6 +40,18 @@ export function luminance(h: string) {
   const ch = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4 }
   return 0.2126 * ch((n >> 16) & 255) + 0.7152 * ch((n >> 8) & 255) + 0.0722 * ch(n & 255)
 }
+/**
+ * The colour as bars, rules and bands draw it on white: a very light one (a cream, a pale yellow) is darkened, same hue,
+ * just enough to show (contrast 1.5:1 with white). Text never uses a light colour (see accentText).
+ */
+export function fillOnWhite(h: string) {
+  let c = brandColor(h)
+  const parse = (x: string) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16))
+  for (let i = 0; i < 12 && 1.05 / (luminance(c) + 0.05) < 1.5; i++) {
+    c = '#' + parse(c).map((v, j) => Math.round(v + ([29, 29, 31][j] - v) * 0.12).toString(16).padStart(2, '0')).join('')
+  }
+  return c
+}
 
 const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 let FONT_BYTES: { regular: Uint8Array; semibold: Uint8Array; italic: Uint8Array } | null = null
@@ -160,7 +172,7 @@ export async function renderReportPdf(report: any, client: any, brand: ReportBra
   }
   const tz = client?.timezone || 'Europe/Rome'
   const accentHex = brandColor(brand.color)
-  const accent = hex(accentHex)
+  const accent = hex(fillOnWhite(accentHex))
   const accentText = luminance(accentHex) > 0.35 ? hex(INK) : accent // light brand colours never used for text
   const name = String(client?.name || 'Cliente')
   const period = periodLabel(report, tz)

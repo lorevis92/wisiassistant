@@ -52,6 +52,19 @@ export type EmailParts = {
   platformLogo?: string
 }
 
+/** A brand colour as a line or band on white: a very light one darkened (same hue) just enough to show. */
+function lineOnWhite(h: string) {
+  const lum = (x: string) => {
+    const c = [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+  }
+  let c = h
+  for (let i = 0; i < 12 && 1.05 / (lum(c) + 0.05) < 1.5; i++) {
+    c = '#' + [1, 3, 5].map((k, j) => { const v = parseInt(c.slice(k, k + 2), 16); return Math.round(v + ([29, 29, 31][j] - v) * 0.12).toString(16).padStart(2, '0') }).join('')
+  }
+  return c
+}
+
 export function p(html: string) {
   return `<p style="margin:0 0 14px;font-family:${FONT};font-size:15px;line-height:1.6;color:${C.text}">${html}</p>`
 }
@@ -73,7 +86,7 @@ export function linkFallback(url: string) {
 export function emailHtml(e: EmailParts) {
   const w = e.width || 560
   const custom = /^#[0-9a-f]{6}$/i.test(String(e.brand?.color || ''))
-  const accent = custom ? String(e.brand!.color) : ''
+  const accent = custom ? lineOnWhite(String(e.brand!.color)) : ''
   const logo = e.platformLogo ?? emailLogoUrl()
   const ours = logo
     ? `<img src="${escHtml(logo)}" alt="${BRAND}" width="86" height="62" style="display:block;width:86px;height:auto;border:0">`
@@ -138,7 +151,7 @@ export function emailText(e: EmailParts) {
 /** Key figures of a report as an email table (same figures and order as the PDF's "In numeri"). */
 export function figuresEmailHtml(figures: { label: string; value: string; note?: string }[], color?: string | null) {
   if (!figures.length) return ''
-  const accent = /^#[0-9a-f]{6}$/i.test(String(color || '')) ? String(color) : C.link
+  const accent = /^#[0-9a-f]{6}$/i.test(String(color || '')) ? lineOnWhite(String(color)) : C.link
   const cells = figures.map((f) => `<td width="33%" valign="top" style="padding:4px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="border-left:3px solid ${accent};background-color:${C.soft};padding:10px 12px;border-radius:0 8px 8px 0">
 <div style="font-family:${FONT};font-size:12px;line-height:1.4;color:${C.muted}">${escHtml(f.label)}</div>

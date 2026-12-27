@@ -13,6 +13,11 @@ import ClientAvatar, { AVATAR_COLS } from '../../components/ClientAvatar'
 import { useAuth } from '../../lib/auth'
 import { MODELS, modelKey, supportsTemperature, LANGS, SPEEDS, modelSpeed, DEFAULT_MODEL, modelLabel } from '../../lib/models'
 import { useFeatures, REPORT_EMAIL } from '../../lib/features'
+import { SurfaceLook } from '../../components/BrandPicker'
+import { portalAdmin } from '../../lib/portal'
+import {
+  addToKit, fillOnWhite, followerImages, kitOf, loadKitLogos, mergeKits, reportLook, reportWith, saveImage, saveKit, saveReportBrand, textOnWhite, writeKit,
+} from '../../lib/brandKit'
 
 const DEFAULT_TZ = 'Europe/Rome'
 const COMMON_TZ = ['Europe/Rome', 'Europe/Zurich', 'Europe/London', 'Europe/Paris', 'Europe/Berlin', 'Europe/Madrid', 'America/New_York', 'UTC']
@@ -54,6 +59,7 @@ export default function Settings({ client, reload }) {
     report_recipients: (client.report_recipients || []).join(', '),
     report_auto_send: !!client.report_auto_send,
     ...(client.report_brand !== undefined ? { report_brand: brandForm(client.report_brand) } : {}), // migration 0020 / 0021
+    ...(client.brand_kit !== undefined ? { brand_kit: kitOf(client) } : {}), // migration 0036
     ...(client.report_settings !== undefined ? { report_settings: { layout: 'landscape', aspect: '16:9', ...(client.report_settings || {}), sections: sectionsForm(client.report_settings?.sections) } } : {}), // 0021
     rate_limit_per_hour: client.rate_limit_per_hour ?? 60,
     status: client.status,
@@ -101,8 +107,15 @@ export default function Settings({ client, reload }) {
   const setW = (k, v) => setF({ ...f, widget: { ...f.widget, [k]: v } })
   const patchW = (patch) => setF((prev) => ({ ...prev, widget: { ...prev.widget, ...patch } }))
 
+  // first the images (logos composed here, the report's and the portal's while they follow the assistant), then the rest
   const save = async () => {
     setBusy(true)
+    let g
+    try { g = await prepareBrand(client.id, f, base) } catch (e) { setBusy(false); return setToast(`Immagini non salvate: ${e.message}. Riprova.`) }
+    setF(g)
+    return saveWith(g)
+  }
+  const saveWith = async (f) => {
     const snap = f
     const domain = f.domain.trim()
     const payload = {
@@ -111,6 +124,8 @@ export default function Settings({ client, reload }) {
       domain: domain && !/^https?:\/\//i.test(domain) ? `https://${domain}` : domain,
       report_recipients: f.report_recipients.split(',').map((s) => s.trim()).filter(Boolean),
       ...(f.report_brand ? { report_brand: {
+        // follows the assistant's look (migration 0036): its colour and logo come with each change of the chat
+        ...(f.report_brand.follow ? { follow: true } : {}),
         ...(/^#[0-9a-f]{6}$/i.test(f.report_brand.color || '') ? { color: f.report_brand.color } : {}),
         logos: (f.report_brand.logos || []).filter((l) => l.url).slice(0, 4),
         ...(f.report_brand.cover_url ? {
@@ -137,9 +152,22 @@ export default function Settings({ client, reload }) {
         avatar_url: f.widget.avatar?.kind === 'image' ? f.widget.avatar.url : '',
       },
     }
+    delete payload.brand_kit; delete payload._portal
     const { error } = await supabase.from('wa_clients').update(payload).eq('id', client.id)
     if (error) { setBusy(false); return setToast(error.message) }
-    setBase(snap)
+    // the brand kit apart (a database without migration 0036 saves the rest), merged with the saved one: another page
+    // (the portal) may have added logos meanwhile
+    let kitNote = ''
+    if (f.brand_kit) {
+      const { data: cur } = await supabase.from('wa_clients').select('brand_kit').eq('id', client.id).maybeSingle()
+      if (!(await writeKit(client.id, mergeKits(f.brand_kit, cur?.brand_kit)))) kitNote = ' (loghi e colori trovati non salvati: esegui la migrazione 0036_brand_kit.sql)'
+    }
+    if (f._portal) {
+      try { await applyPortal(client.id, f._portal) } catch (e) { kitNote += ` · portale non aggiornato: ${e.message}` }
+    }
+    const fresh = { ...snap, _portal: undefined }
+    setF((x) => ({ ...x, _portal: undefined }))
+    setBase(fresh)
     if (asDefault && f.report_brand && client.org_id) {
       const d = cleanManager(f.report_brand.manager)
       const { error: e2 } = await supabase.from('wa_organizations').update({ report_brand: d }).eq('id', client.org_id)
@@ -149,7 +177,7 @@ export default function Settings({ client, reload }) {
       setToast('Impostazioni salvate; i nuovi clienti partiranno con questo gestore del servizio'); return reload()
     }
     setBusy(false)
-    setToast('Impostazioni salvate'); reload()
+    setToast(`Impostazioni salvate${kitNote}`); reload()
   }
 
   const recrawlNow = async () => {
@@ -275,7 +303,14 @@ export default function Settings({ client, reload }) {
       </Section>
 
       <Section {...sec('aspetto')} summary={<><span className="set-swatch" style={{ background: /^#[0-9a-f]{3,8}$/i.test(f.widget.color || '') ? f.widget.color : 'transparent' }} aria-hidden="true" />{`Nome: ${f.widget.title || '—'} · Tema: ${{ auto: 'automatico', light: 'chiaro', dark: 'scuro' }[f.widget.theme || 'auto'] || 'automatico'} · Pallino a ${f.widget.position === 'left' ? 'sinistra' : 'destra'}`}</>}>
-        <Appearance client={client} widget={f.widget} setWidget={patchW} setToast={setToast} bare />
+        <Appearance client={client} widget={f.widget} setWidget={patchW} setToast={setToast} bare
+          kit={f.brand_kit} setKit={f.brand_kit ? (k) => setF((x) => ({ ...x, brand_kit: k })) : null}
+          onBrand={(b) => setF((x) => ({
+            ...x,
+            ...(b.brand_kit && x.brand_kit !== undefined ? { brand_kit: mergeKits(b.brand_kit, x.brand_kit) } : {}),
+            ...(b.report && x.report_brand ? { report_brand: reportWith(x.report_brand, b.report) } : {}),
+            ...(b.portal ? { _portal: b.portal } : {}),
+          }))} />
       </Section>
 
       <Section {...sec('voce')} summary={`Vocali: ${f.widget.voice_input === true ? `sì, fino a ${f.widget.voice_max_seconds} secondi` : 'no'}`}>
@@ -350,7 +385,15 @@ export default function Settings({ client, reload }) {
           ? 'A fine periodo il report viene creato in bozza nella pagina Report; con “Invio automatico” parte subito ai destinatari.'
           : 'A fine periodo il report viene creato in bozza nella pagina Report: lo rivedi, lo approvi e scarichi il PDF.'}</div>
         <ReportLayout settings={f.report_settings} onChange={(v) => set('report_settings', v)} />
-        <ReportBrand client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast} settings={f.report_settings} clientName={f.name} />
+        {f.report_brand && (
+          <ReportLookCard kit={f.brand_kit} widget={f.widget} brand={f.report_brand} settings={f.report_settings} clientName={f.name}
+            onChange={(v, add) => setF((x) => ({
+              ...x,
+              report_brand: reportWith(x.report_brand, v),
+              ...(x.brand_kit ? { brand_kit: addToKit(x.brand_kit, add) } : {}),
+            }))} />
+        )}
+        <ReportBrand client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast} settings={f.report_settings} clientName={f.name} hasKit={!!f.brand_kit} />
         <ReportManager client={client} brand={f.report_brand} onChange={(b) => set('report_brand', b)} setToast={setToast}
           orgDefault={orgDefault} canSetDefault={isOrgAdmin && !!client.org_id} asDefault={asDefault} setAsDefault={setAsDefault} />
       </Section>
@@ -443,6 +486,7 @@ function brandForm(rb) {
     color: b.color || '', cover_url: b.cover_url || '', logos,
     cover_fit: b.cover_fit === 'cover' ? 'cover' : 'contain', cover_focus: b.cover_focus || 'center',
     cover_bg: b.cover_bg === 'blur' ? 'blur' : 'color', cover_blur_url: b.cover_blur_url || '', use_org_manager: b.use_org_manager !== false,
+    follow: b.follow === true,
     manager: managerForm(m), managerOwn: !!m,
   }
 }
@@ -502,7 +546,7 @@ function ReportLayout({ settings, onChange }) {
  * role and position (cover, footer of every page), main colour, optional cover image. The service manager is in
  * ReportManager below. PNG or JPG (what a PDF can embed), stored in the public avatars bucket.
  */
-function ReportBrand({ client, brand, onChange, setToast, settings, clientName }) {
+function ReportBrand({ client, brand, onChange, setToast, settings, clientName, hasKit }) {
   const [uploading, setUploading] = useState(null)
   if (!brand) return <div className="hint">Esegui la migrazione 0020 per usare loghi e colore del cliente nei report PDF.</div>
   const color = /^#[0-9a-f]{6}$/i.test(brand.color || '') ? brand.color : ''
@@ -524,7 +568,7 @@ function ReportBrand({ client, brand, onChange, setToast, settings, clientName }
     const url = await upload(f, 'logo')
     if (url) onChange({ ...brand, logos: [...logos, { url, role: logos.some((l) => l.role === 'client') ? 'other' : 'client', cover: true, footer: true }] })
   }
-  const setLogo = (i, patch) => onChange({ ...brand, logos: logos.map((l, j) => (j === i ? { ...l, ...patch } : l)) })
+  const setLogo = (i, patch) => onChange({ ...brand, logos: logos.map((l, j) => (j === i ? { ...l, ...patch } : l)), ...('url' in patch || 'role' in patch ? { follow: false } : {}) })
   // a new cover also gets its blurred copy right away (for "Adatta" with the blurred background)
   const pickCover = async (e) => {
     const f = e.target.files?.[0]; e.target.value = ''
@@ -545,7 +589,7 @@ function ReportBrand({ client, brand, onChange, setToast, settings, clientName }
   }
   return (
     <div className="field" style={{ marginTop: 6 }}>
-      <span className="label">Loghi e aspetto del report (PDF ed email)</span>
+      <span className="label">{hasKit ? 'Altri loghi e immagine di copertina' : 'Loghi e aspetto del report (PDF ed email)'}</span>
       {logos.map((l, i) => (
         <div key={l.url} className="row wrap" style={{ gap: 10, alignItems: 'center', padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
           <div style={{ width: 120, height: 44, border: '1px solid var(--border)', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fff' }}>
@@ -556,7 +600,7 @@ function ReportBrand({ client, brand, onChange, setToast, settings, clientName }
           </select>
           <label className="row small" style={{ gap: 4 }}><input type="checkbox" className="checkbox" checked={l.cover !== false} onChange={(e) => setLogo(i, { cover: e.target.checked })} /> copertina</label>
           <label className="row small" style={{ gap: 4 }}><input type="checkbox" className="checkbox" checked={l.footer !== false} onChange={(e) => setLogo(i, { footer: e.target.checked })} /> piè di pagina</label>
-          <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, logos: logos.filter((_, j) => j !== i) })}>Togli</button>
+          <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, logos: logos.filter((_, j) => j !== i), ...(l.role === 'client' ? { follow: false } : {}) })}>Togli</button>
         </div>
       ))}
       <div className="row wrap" style={{ gap: 10, alignItems: 'center', marginTop: 8 }}>
@@ -571,11 +615,11 @@ function ReportBrand({ client, brand, onChange, setToast, settings, clientName }
           <input type="file" accept="image/png,image/jpeg" hidden onChange={pickCover} disabled={!!uploading} />
         </label>
         {brand.cover_url && <><img src={brand.cover_url} alt="Immagine di copertina" style={{ height: 36, borderRadius: 6 }} /><button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, cover_url: '', cover_blur_url: '' })}>Togli immagine</button></>}
-        <label className="row small" style={{ gap: 6, alignItems: 'center' }}>
+        {!hasKit && <label className="row small" style={{ gap: 6, alignItems: 'center' }}>
           Colore principale
           <input type="color" value={color || '#07766F'} onChange={(e) => onChange({ ...brand, color: e.target.value })} aria-label="Colore principale del report" style={{ width: 40, height: 28, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'none' }} />
-        </label>
-        {color && <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, color: '' })}>Colore WiSiAgent</button>}
+        </label>}
+        {color && <button type="button" className="btn sm ghost" onClick={() => onChange({ ...brand, color: '', follow: false })}>Colore WiSiAgent</button>}
       </div>
       <div className="hint">Loghi e immagine: PNG o JPG fino a 2 MB, anche con sfondo trasparente; i loghi orizzontali rendono meglio. Senza loghi e colore il report usa il marchio WiSiAgent. Un colore molto chiaro viene usato solo per barre e filetti, mai per il testo.</div>
       <CoverFit brand={brand} onChange={onChange} settings={settings} clientName={clientName} makeBlurFor={makeBlurFor} busy={uploading === 'coverblur'} />
@@ -650,7 +694,10 @@ function CoverPreview({ brand, settings, clientName }) {
   const [W, H] = portrait ? [595, 842] : settings?.aspect === '4:3' ? [800, 600] : [960, 540]
   const pw = portrait ? 170 : 280
   const k = pw / W
-  const accent = /^#[0-9a-f]{6}$/i.test(brand.color || '') ? brand.color : '#07766F'
+  const accent0 = /^#[0-9a-f]{6}$/i.test(brand.color || '') ? brand.color : '#C4261C'
+  // as the PDF: bands in the colour (a very light one darkened to show), the name in it only when it reads on white
+  const accent = fillOnWhite(accent0)
+  const nameColor = textOnWhite(accent0)
   const img = brand.cover_url
   const fit = brand.cover_fit === 'cover' ? 'cover' : 'contain'
   const area = portrait ? { left: 0, top: 8 * k, width: pw, height: (H * 0.42 - 8) * k } : { left: W * 0.62 * k, top: 8 * k, width: W * 0.38 * k, height: (H - 8) * k }
@@ -676,7 +723,7 @@ function CoverPreview({ brand, settings, clientName }) {
         )}
         <div className="cover-preview-text" style={{ left: cx, top: (portrait ? H * 0.5 - 28 : H * 0.38 - 34) * k, width: ((portrait ? W : W * 0.62) - cx / k - 58) * k }}>
           <span style={{ fontSize: Math.max(6, (portrait ? 28 : 34) * k), color: '#0B1020' }}>Report Assistente Virtuale</span>
-          <span style={{ fontSize: Math.max(6, (portrait ? 28 : 34) * k), color: accent }}>{clientName || 'Cliente'}</span>
+          <span style={{ fontSize: Math.max(6, (portrait ? 28 : 34) * k), color: nameColor }}>{clientName || 'Cliente'}</span>
           <i style={{ background: accent }} />
         </div>
       </div>
@@ -908,3 +955,109 @@ function ApplyManager({ client, manager, saved, onClose, setToast }) {
 }
 
 /** How to put the assistant on the client's site (moved here from the Panoramica). */
+
+/**
+ * Before saving: the images composed in the page become our copies (wa-avatars), and the report and the portal that
+ * follow the assistant get its colour and the document version of its logo again when the chat's look changed (or
+ * when "Usa lo stesso aspetto dell'assistente" was just chosen). Places customised by hand are left as they are.
+ */
+async function prepareBrand(clientId, f, base) {
+  const out = { ...f }
+  const hv = out.widget?.header_avatar
+  if (String(hv?.url || '').startsWith('data:')) out.widget = { ...out.widget, header_avatar: { ...hv, url: await saveImage(clientId, hv.url, 'site-logo') } }
+  const kit = out.brand_kit
+  if (kit) {
+    const changed = JSON.stringify(out.widget?.color) !== JSON.stringify(base.widget?.color) || JSON.stringify(out.widget?.header_avatar) !== JSON.stringify(base.widget?.header_avatar)
+    const reportFollows = out.report_brand?.follow === true
+    const reportNow = reportFollows && (changed || base.report_brand?.follow !== true)
+    const portalNow = (kit.portal && changed) || out._portal?.follow === true
+    if (reportNow || portalNow) {
+      // a header image uploaded by hand (Aspetto) is a logo of the kit too
+      const h = out.widget?.header_avatar
+      const extra = h?.kind === 'image' && h.url && !h.look && !(kit.logos || []).some((l) => l.url === h.url) ? [{ url: h.url, kind: 'upload', source: 'caricato da te', score: 99 }] : []
+      const logos = await loadKitLogos(kit, extra)
+      const fi = followerImages(logos, out.widget)
+      if (reportNow) out.report_brand = reportWith(out.report_brand, { ...fi.report, follow: true })
+      out.brand_kit = addToKit({ ...kit, portal: fi.portal }, { logos: logos.filter((l) => extra.some((e) => e.url === l.url)) })
+    }
+    out.brand_kit = await saveKit(clientId, out.brand_kit)
+  }
+  if (out.report_brand) out.report_brand = await saveReportBrand(clientId, out.report_brand)
+  if (out._portal) out._portal = { ...out._portal, logo_url: await saveImage(clientId, out._portal.logo_url, 'portal-logo') }
+  return out
+}
+
+/** "Riprendi stile dal sito" → portal: it follows the assistant again, or takes the look as its own. */
+async function applyPortal(clientId, look) {
+  const r = await portalAdmin('admin_get', { client_id: clientId })
+  const p = r.portal
+  if (!p && look.follow) return // a portal not created yet already starts with the assistant's look
+  const settings = { ...(p?.settings || {}), follow: !!look.follow, ...(look.follow ? {} : { color: look.color, logo_url: look.logo_url || '', look: look.look }) }
+  await portalAdmin('admin_save', { client_id: clientId, enabled: p?.enabled || false, slug: p?.slug || r.defaults.slug, username: p?.username || '', settings })
+}
+
+/** Logo and colour of the report (PDF, report emails, booking emails), with the cover and an inner page as preview. */
+export function ReportLookCard({ kit, widget, brand, settings, clientName, onChange }) {
+  const value = reportLook(brand)
+  if (!kit) {
+    return <div className="hint">Esegui la migrazione 0036_brand_kit.sql per scegliere logo e colore del report tra quelli trovati sul sito.</div>
+  }
+  const withLook = (shown) => {
+    const logos = [...(brand.logos || [])]
+    const i = logos.findIndex((l) => l.role === 'client')
+    if (shown.url) { if (i >= 0) logos[i] = { ...logos[i], url: shown.url }; else logos.unshift({ url: shown.url, role: 'client', cover: true, footer: true }) }
+    else if (i >= 0) logos.splice(i, 1)
+    return { ...brand, color: shown.color, logos }
+  }
+  return (
+    <div className="field" style={{ marginTop: 6 }}>
+      <span className="label">Logo e colore del report</span>
+      <SurfaceLook target="report" kit={kit} widget={widget} value={value} onChange={onChange}
+        intro={!value.follow && !value.color ? <p className="small secondary ss-note">Ora il report usa i colori WiSiAgent: scegli un colore per usare quello del cliente.</p> : null}
+        preview={(shown) => (
+          <div className="bp-pages">
+            <CoverPreview brand={withLook(shown)} settings={settings} clientName={clientName} />
+            <InnerPreview brand={withLook(shown)} settings={settings} clientName={clientName} />
+          </div>
+        )} />
+      <div className="hint">Lo stesso logo e colore vanno nel PDF, nelle email dei report e in quelle delle prenotazioni. Un colore molto chiaro viene scurito quanto basta per le barre dei grafici e non si usa mai per il testo.</div>
+    </div>
+  )
+}
+
+/** An inner page as the PDF draws it (report-pdf-v2.ts): section title, figures, a chart, the footer with the logos. */
+function InnerPreview({ brand, settings, clientName }) {
+  const portrait = settings?.layout === 'portrait'
+  const [W, H] = portrait ? [595, 842] : settings?.aspect === '4:3' ? [800, 600] : [960, 540]
+  const pw = portrait ? 170 : 280
+  const k = pw / W
+  const accent = /^#[0-9a-f]{6}$/i.test(brand.color || '') ? brand.color : '#C4261C'
+  const fill = fillOnWhite(accent)
+  const text = textOnWhite(accent)
+  const foot = (brand.logos || []).filter((l) => l.url && l.footer !== false).map((l) => l.url).slice(0, 3)
+  const bars = [62, 88, 45, 100, 73, 54, 81]
+  const mx = (portrait ? 50 : 64) * k
+  return (
+    <figure className="cover-preview" style={{ margin: 0 }}>
+      <div className="cover-preview-page inner-preview" style={{ width: pw, height: H * k }} role="img" aria-label="Anteprima di una pagina interna del report">
+        <div className="ip-title" style={{ left: mx, top: 34 * k }}>
+          <i style={{ background: fill, height: 22 * k }} /><span style={{ fontSize: Math.max(7, 22 * k) }}>Numero di conversazioni</span>
+        </div>
+        <div className="ip-tiles" style={{ left: mx, right: mx, top: 84 * k, height: 70 * k }}>
+          {['Conversazioni', 'Messaggi', 'Risolte'].map((t, i) => (
+            <div key={t}><i style={{ background: fill }} /><span style={{ fontSize: Math.max(5, 9 * k) }}>{t}</span><b style={{ fontSize: Math.max(7, 22 * k) }}>{[128, 342, '86%'][i]}</b></div>
+          ))}
+        </div>
+        <div className="ip-chart" style={{ left: mx, right: mx, top: 176 * k, bottom: 80 * k }}>
+          {bars.map((v, i) => <span key={i} style={{ height: `${v}%`, background: fill }} />)}
+        </div>
+        <div className="ip-link" style={{ left: mx, bottom: 58 * k, fontSize: Math.max(5, 10 * k), color: text }}>Vai alla pagina del sito</div>
+        <div className="ip-foot" style={{ left: mx, right: mx, bottom: 14 * k, height: 26 * k }}>
+          {foot.length ? foot.map((u, i) => <img key={i} src={u} alt="" style={{ height: 18 * k }} />) : <span style={{ fontSize: Math.max(5, 8 * k) }}>{clientName}</span>}
+          <span style={{ marginLeft: 'auto', fontSize: Math.max(5, 8.5 * k) }}>3</span>
+        </div>
+      </div>
+      <figcaption className="hint">Una pagina interna: titoli, grafici e link nel colore scelto, leggibili anche con colori molto chiari o molto scuri.</figcaption>
+    </figure>
+  )
+}

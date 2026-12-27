@@ -84,6 +84,28 @@ function cleanSettings(s: any) {
     // "Contatto per assistenza": free text (email or phone) shown on the login page
     support: str(s.support, 160),
     privacy: PRIVACY.includes(s.privacy) ? s.privacy : 'anonymized',
+    // migration 0036: follows the assistant's look (wa_clients.brand_kit.portal) until changed by hand; look = how the
+    // logo was composed from the brand kit, for the editor
+    follow: s.follow === true,
+    look: cleanLook(s.look),
+  }
+}
+function cleanLook(l: any) {
+  if (!l || typeof l !== 'object' || typeof l.id !== 'string') return null
+  const n = (v: unknown, a: number, b: number, d: number) => (typeof v === 'number' && isFinite(v) ? Math.max(a, Math.min(b, v)) : d)
+  return {
+    id: l.id.slice(0, 40), shape: ['circle', 'square', 'wide'].includes(l.shape) ? l.shape : 'wide',
+    zoom: n(l.zoom, 0.5, 2.5, 1), dx: n(l.dx, -0.5, 0.5, 0), dy: n(l.dy, -0.5, 0.5, 0),
+    bg: typeof l.bg === 'string' && /^(auto|color|none|#[0-9a-f]{6})$/i.test(l.bg) ? l.bg : 'auto',
+  }
+}
+/** The look while the portal follows the assistant: brand_kit.portal, kept up to date by the app on every change of the chat. */
+function kitLook(client: any) {
+  const k = client?.brand_kit?.portal
+  if (!k || typeof k !== 'object') return null
+  return {
+    logo_url: /^https:\/\/[^\s"'<>]+$/i.test(k.logo_url || '') ? String(k.logo_url).slice(0, 600) : '',
+    color: /^#[0-9a-f]{6}$/i.test(k.color || '') ? k.color : '',
   }
 }
 
@@ -135,12 +157,17 @@ type Ctx = { portal: any; client: any; preview: boolean; privacy: string }
 /** Only what the portal shows of the client: never instructions, pages, model or other settings. */
 function publicView(portal: any, client: any) {
   const s = cleanSettings(portal?.settings)
-  return { slug: portal?.slug || null, name: s.name || client?.name || 'Portale', logo_url: s.logo_url, color: s.color, welcome: s.welcome, hide_brand: s.hide_brand, privacy: s.privacy, support: s.support }
+  const k = s.follow ? kitLook(client) : null
+  return { slug: portal?.slug || null, name: s.name || client?.name || 'Portale', logo_url: k ? k.logo_url : s.logo_url, color: k ? k.color : s.color, welcome: s.welcome, hide_brand: s.hide_brand, privacy: s.privacy, support: s.support }
 }
 
 async function clientOf(sb: any, id: string) {
-  const { data } = await sb.from('wa_clients').select('id,name,last_crawl_at,timezone,confidence_threshold').eq('id', id).maybeSingle()
-  return data
+  const cols = 'id,name,last_crawl_at,timezone,confidence_threshold'
+  const { data, error } = await sb.from('wa_clients').select(`${cols},brand_kit`).eq('id', id).maybeSingle()
+  if (!error) return data
+  // before migration 0036 (no brand_kit): the portal keeps its own logo and colour
+  const { data: d2 } = await sb.from('wa_clients').select(cols).eq('id', id).maybeSingle()
+  return d2
 }
 
 async function portalBySlug(sb: any, slug: unknown) {
@@ -243,7 +270,8 @@ async function modeLogin(sb: any, req: Request, b: any) {
 async function adminGet(sb: any, req: Request, b: any) {
   const denied = await requireClientAccess(req, b.client_id)
   if (denied) return denied
-  const { data: c } = await sb.from('wa_clients').select('id,name,slug,widget,report_brand').eq('id', b.client_id).maybeSingle()
+  let { data: c, error: ce } = await sb.from('wa_clients').select('id,name,slug,widget,report_brand,brand_kit').eq('id', b.client_id).maybeSingle()
+  if (ce) ({ data: c } = await sb.from('wa_clients').select('id,name,slug,widget,report_brand').eq('id', b.client_id).maybeSingle())
   if (!c) return err('Cliente non trovato', 404)
   const { data: p, error } = await sb.from('wa_portals').select('*').eq('client_id', c.id).maybeSingle()
   if (error) return err('Esegui la migrazione 0026_client_portal.sql per usare il portale cliente.', 503)
@@ -251,7 +279,8 @@ async function adminGet(sb: any, req: Request, b: any) {
   return json({
     // the password is shown in clear to whoever manages the client (0029); one set before 0029 must be written again
     portal: p ? { enabled: p.enabled, slug: p.slug, username: p.username || '', has_password: !!p.password_hash, password: p.password_plain || '', password_reset: !!p.password_hash && !p.password_plain, password_set_at: p.password_set_at, settings: cleanSettings(p.settings), updated_at: p.updated_at, active_sessions: sessions || 0 } : null,
-    defaults: { slug: String(c.slug || '').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 60), name: c.name, color: c.report_brand?.color || c.widget?.color || '' },
+    // a portal not created yet follows the assistant's look when the brand kit has one (new assistants, migration 0036)
+    defaults: { slug: String(c.slug || '').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 60), name: c.name, color: kitLook(c)?.color || c.report_brand?.color || c.widget?.color || '', follow: !!kitLook(c) },
   })
 }
 

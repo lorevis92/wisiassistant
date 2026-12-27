@@ -387,6 +387,40 @@ apre lo stesso riquadro.
 - **Cosa resta di chi usa l'app:** `widget.site_style.applied` ricorda i valori presi dal sito. Un campo cambiato a
   mano non viene mai sovrascritto.
 
+## Kit del marchio: chat, report e portale (migrazione 0036)
+
+I loghi e i colori trovati sul sito alla creazione di un assistente (e con "Riprendi stile dal sito") si salvano con
+l'assistente in `wa_clients.brand_kit`, insieme a quelli caricati a mano in chat, report o portale. I loghi sono copie PNG
+nel bucket `wa-avatars`. Così compaiono tra le scelte di tutti e tre i posti, senza rileggere il sito.
+
+- **Un solo componente** (`src/components/BrandPicker.jsx`) in Aspetto, nel report e nel portale:
+  - colori con la loro fonte e "Scegli il tuo colore";
+  - loghi, con "Carica" per aggiungerne uno;
+  - regolazioni del logo: zoom, posizione, forma e fondo.
+
+  Le anteprime cambiano subito: copertina e pagina interna per il report, schermata principale per il portale. Si
+  salva solo con "Salva".
+- **Ogni posto ha la sua immagine**, composta dal logo del kit (`src/lib/brandKit.js`):
+  - chat: `widget.header_avatar` (con `.look`);
+  - report: `report_brand.color` e il logo con ruolo "client";
+  - portale: `wa_portals.settings` (`color`, `logo_url`, `look`).
+
+  Nel report e nel portale la forma predefinita è larga per le scritte e quadrata per il resto, ad alta risoluzione per
+  la stampa. Il report usa lo stesso logo della chat; se la chat usa un'icona, il report prende il logo completo del sito.
+- **Fondo del logo:**
+  - un logo normale nel report non ha fondo; nel portale sta su un fondo bianco, così si legge anche nel tema scuro;
+  - un logo bianco ha dietro il colore scelto, oppure un fondo scuro se il bianco non vi si legge.
+- **Segue l'assistente:**
+  - con `report_brand.follow` o `settings.follow`, report e portale prendono colore e logo della chat a ogni salvataggio;
+  - il portale, finché segue, usa `brand_kit.portal`;
+  - una modifica a mano li rende "Personalizzati", e "Usa lo stesso aspetto dell'assistente" li fa tornare a seguire;
+  - i nuovi assistenti nascono con report e portale che seguono;
+  - quelli esistenti non hanno `follow` e non cambiano da soli.
+- **"Riprendi stile dal sito"** salva comunque loghi e colori trovati e chiede dove applicarli: chat, report, portale.
+- **Email delle prenotazioni:** usano l'aspetto del report, quindi seguono la stessa logica.
+- **Colori molto chiari:** nel PDF e nelle email vengono scuriti quanto basta per barre e filetti (contrasto 1,5:1 col
+  bianco), e il testo resta nero. I report già generati non cambiano.
+
 ## Webhook e API personalizzata (migrazione 0038)
 
 Due integrazioni nel gruppo Azioni, costruite sul sistema della 0036.

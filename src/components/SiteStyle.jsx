@@ -1,31 +1,39 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { LivePreview } from '../pages/client/Appearance'
+import { ColorPicker, LogoPicker } from './BrandPicker'
 import {
-  FIELDS, INK, SHAPES, SOURCE, autoBg, buildProposal, contrast, headerImage, initialOf, isHex, launcherAuto, launcherFor, onColor,
-  patchFor, readSiteStyle, readUpload, saveHeaderAvatar, startState, untouched, widgetFrom, defaultShape,
+  FIELDS, SOURCE, buildProposal, headerImage, launcherAuto, launcherFor, patchFor, readSiteStyle, saveHeaderAvatar, startState, untouched, widgetFrom,
 } from '../lib/siteStyle'
+import { addToKit, followerImages, loadKitLogos, saveImage, saveKit } from '../lib/brandKit'
 
 /**
  * "Stiamo preparando l'aspetto" → the preview already set up, chat closed and open. Everything is changed right here:
  * colour (the ones found on the site, or your own), logo (the ones found, or your own, with zoom, position, shape and
  * background), the closed chat, name, welcome and questions. mode 'create' (a new assistant) or 'settings' ("Riprendi
- * stile dal sito": the fields the user changed by hand stay unticked unless they tick them). onApply(patch, edit) gets
- * the patch for clients.widget; nothing is saved before.
+ * stile dal sito": the fields the user changed by hand stay unticked unless they tick them, and where to apply the look:
+ * chat, report, portal).
+ *
+ * onApply(patch, edit, brand) gets the patch for clients.widget and, in `brand`, the brand kit with every logo and colour
+ * found (saved in wa-avatars) and the look for the report and the portal ({ color, url | logo_url, look, follow }, or
+ * null when not chosen). Images are saved on confirm; nothing reaches the database before onApply.
  */
-export default function SiteStyleReview({ client, widget = {}, mode = 'create', url, onApply, onCancel, onSkip }) {
+export default function SiteStyleReview({ client, widget = {}, kit = null, mode = 'create', url, onApply, onCancel, onSkip }) {
   const [p, setP] = useState(null)
   const [st, setSt] = useState(null)
   const [logos, setLogos] = useState([]) // the site's logos and icons, plus any the user uploads
   const [chosen, setChosen] = useState(null)
+  const [targets, setTargets] = useState({ chat: true, report: mode === 'create', portal: mode === 'create' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const free = useMemo(() => untouched(widget), []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let alive = true
-    readSiteStyle(client.id, url || client.domain).then((res) => buildProposal(res, client.name)).then((prop) => {
+    readSiteStyle(client.id, url || client.domain).then((res) => buildProposal(res, client.name)).then(async (prop) => {
+      // the logos uploaded by hand earlier (here, in the report or in the portal) stay among the choices
+      const mine = kit?.logos?.some((l) => l.kind === 'upload') ? await loadKitLogos({ logos: kit.logos.filter((l) => l.kind === 'upload') }) : []
       if (!alive) return
-      setP(prop); setLogos(prop.logoOptions); setSt(startState(prop))
+      setP(prop); setLogos([...prop.logoOptions, ...mine]); setSt(startState(prop))
       setChosen(Object.fromEntries(FIELDS.map(([k]) => [k, mode === 'create' ? true : !!free[k]])))
     }).catch(() => { if (alive) setP({ ok: false, failed: true }) })
     return () => { alive = false }
@@ -50,40 +58,68 @@ export default function SiteStyleReview({ client, widget = {}, mode = 'create', 
     setSt((s) => ({ ...s, ...patch }))
     if (fields.length) setChosen((c) => ({ ...c, ...Object.fromEntries(fields.map((f) => [f, true])) }))
   }
-  const logo = st.logoIx >= 0 ? logos[st.logoIx] || null : null
   const values = widgetFrom(st, p, img)
   const previewWidget = { ...widget }
   for (const [k] of FIELDS) if (chosen?.[k]) previewWidget[k] = values[k]
 
-  // the logo is saved first; if that fails the preview stays open: try again, or go on without the logo
+  // the images are saved first; if that fails the preview stays open: try again, or go on without the logo
   const apply = async (edit = false, withoutLogo = false) => {
     setBusy(true); setError('')
-    const pick = withoutLogo ? { ...chosen, header_avatar: false } : chosen
-    let final = values
+    const pick = !targets.chat ? Object.fromEntries(FIELDS.map(([k]) => [k, false])) : withoutLogo ? { ...chosen, header_avatar: false } : chosen
+    let final = values, brand
     try {
-      if (pick.header_avatar) final = { ...values, header_avatar: await saveHeaderAvatar(client.id, img) }
+      if (pick.header_avatar) final = { ...values, header_avatar: await saveHeaderAvatar(client.id, { ...img, look: values.header_avatar?.look }) }
+      brand = await brandFor(withoutLogo)
     } catch (e) {
       setBusy(false); setError(e.message || 'errore di rete')
       return
     }
     setBusy(false)
-    onApply(patchFor(final, pick, widget, p.url), edit)
+    onApply(patchFor(final, pick, widget, p.url), edit, brand)
   }
-  const reset = () => { setSt(startState(p)); setLogos((l) => [...p.logoOptions, ...l.filter((x) => x.source === 'caricato da te')]) }
+  /**
+   * The kit (every logo and colour found, the uploads, a colour of your own) and the look of the report and the portal:
+   * the document version of the chosen logo (the wide one when the site has it) in the chosen colour. They follow the
+   * assistant when the chat takes the same look.
+   */
+  const brandFor = async (withoutLogo) => {
+    const own = st.colorSource === SOURCE.mine ? [{ hex: st.color, source: SOURCE.mine }] : []
+    let k = addToKit({ ...(kit || {}), at: new Date().toISOString(), url: p.url || kit?.url || null }, { logos, colors: [...p.colorOptions, ...own] })
+    const src = { color: st.color, header_avatar: st.logoId && !withoutLogo ? { look: { id: st.logoId } } : null }
+    const f = followerImages(logos, src)
+    const follow = targets.chat
+    const report = targets.report ? { color: f.report.color, url: await saveImage(client.id, f.report.url, 'report-logo'), look: f.report.look, follow } : null
+    const portal = targets.portal ? { color: f.portal.color, logo_url: await saveImage(client.id, f.portal.logo_url, 'portal-logo'), look: f.portal.look, follow } : null
+    if (portal && follow) k = { ...k, portal: { color: portal.color, logo_url: portal.logo_url, look: portal.look } }
+    return { brand_kit: await saveKit(client.id, k), report, portal }
+  }
+  const reset = () => { setSt(startState(p)); setLogos((l) => [...p.logoOptions, ...l.filter((x) => x.kind === 'upload')]) }
 
   return (
     <div className="ss-wrap">
       {!p.ok && <div className="callout warn small" style={{ marginBottom: 14 }}>{p.reason || 'Il sito non si legge.'} Ho preparato l’aspetto con i valori predefiniti: puoi cambiarlo qui o dopo, nelle impostazioni.</div>}
       <div className="ss-grid">
         <div className="ss-side">
-          <ColorPicker p={p} st={st} set={set} />
+          <ColorPicker target="chat" colors={p.colorOptions} st={st} set={set} />
           <LauncherPicker st={st} set={set} />
-          <LogoPicker p={p} st={st} set={set} logos={logos} setLogos={setLogos} logo={logo} img={img} />
+          <LogoPicker target="chat" st={st} set={set} logos={logos} setLogos={setLogos} img={img} name={p.texts.name} title="Logo nell’intestazione" />
           <Texts p={p} st={st} set={set} />
 
+          {mode === 'create' && (
+            <p className="small secondary ss-note ss-where">Lo stesso colore e lo stesso logo vanno anche nel <b>report</b> e nel <b>portale cliente</b>, nella versione più adatta (di solito quella larga e completa). Si possono cambiare separatamente nelle loro impostazioni.</p>
+          )}
           {mode === 'settings' && (
             <fieldset className="ss-fields">
-              <legend className="ss-h">Cosa cambiare</legend>
+              <legend className="ss-h">Dove applicarlo</legend>
+              {[['chat', 'Chat'], ['report', 'Report (PDF ed email, anche delle prenotazioni)'], ['portal', 'Portale cliente']].map(([k, label]) => (
+                <label key={k} className="small"><input type="checkbox" className="checkbox" checked={targets[k]} onChange={() => setTargets({ ...targets, [k]: !targets[k] })} /> {label}</label>
+              ))}
+              <p className="small secondary ss-note">Loghi e colori trovati restano comunque salvati con l’assistente: li ritrovi tra le scelte di chat, report e portale.{!targets.chat && (targets.report || targets.portal) ? ' Senza la chat, report e portale prendono questo aspetto come personalizzato.' : ''}</p>
+            </fieldset>
+          )}
+          {mode === 'settings' && targets.chat && (
+            <fieldset className="ss-fields">
+              <legend className="ss-h">Cosa cambiare nella chat</legend>
               {FIELDS.map(([k, label]) => (
                 <label key={k} className="small"><input type="checkbox" className="checkbox" checked={!!chosen?.[k]} onChange={() => setChosen({ ...chosen, [k]: !chosen[k] })} /> {label}{!free[k] && <span className="secondary"> · modificato da te</span>}</label>
               ))}
@@ -114,38 +150,11 @@ export default function SiteStyleReview({ client, widget = {}, mode = 'create', 
         ) : (
           <>
             <button type="button" className="btn ghost" disabled={busy} onClick={onCancel}>Annulla</button>
-            <button type="button" className="btn primary" disabled={busy || !Object.values(chosen || {}).some(Boolean)} onClick={() => apply()}>{busy ? 'Applico…' : 'Applica'}</button>
+            <button type="button" className="btn primary" disabled={busy || !((targets.chat && Object.values(chosen || {}).some(Boolean)) || targets.report || targets.portal)} onClick={() => apply()}>{busy ? 'Applico…' : 'Applica'}</button>
           </>
         )}
       </div>
     </div>
-  )
-}
-
-function ColorPicker({ p, st, set }) {
-  const [hex, setHex] = useState(st.color)
-  useEffect(() => setHex(st.color), [st.color])
-  const mine = !p.colorOptions.some((o) => o.hex === st.color)
-  const pick = (c, source) => set({ color: c, colorSource: source }, ['color', 'avatar', 'header_avatar'])
-  return (
-    <section aria-labelledby="ss-color-h">
-      <h3 className="ss-h" id="ss-color-h">Colore</h3>
-      <div className="ss-swatches" role="radiogroup" aria-labelledby="ss-color-h">
-        {p.colorOptions.map((o) => (
-          <button key={o.hex} type="button" role="radio" aria-checked={st.color === o.hex} className={`ss-swatch${st.color === o.hex ? ' on' : ''}${o.source === SOURCE.suggest ? ' suggest' : ''}`} onClick={() => pick(o.hex, o.source)} title={`${o.hex} · ${o.source}`}>
-            <span style={{ background: o.hex }} aria-hidden="true" /><span className="sr-only">{o.hex}, {o.source === SOURCE.suggest ? 'suggerimento' : `dai ${o.source}`}</span>
-          </button>
-        ))}
-      </div>
-      <p className="small secondary ss-note">{st.colorSource === SOURCE.suggest ? 'Suggerimento: un colore che si accorda con quelli del sito.' : `Preso da: ${st.colorSource}.`} <span className="mono">{st.color}</span></p>
-      <div className="ss-own">
-        <span className="small">Scegli il tuo colore</span>
-        <input type="color" className="ss-color-input" value={st.color.toLowerCase()} aria-label="Scegli il tuo colore" onChange={(e) => pick(e.target.value.toUpperCase(), SOURCE.mine)} />
-        <input className="input ss-hex mono" value={hex} aria-label="Codice esadecimale del colore" maxLength={7} spellCheck={false}
-          onChange={(e) => { const v = e.target.value.trim(); setHex(v); const h = v.startsWith('#') ? v : `#${v}`; if (isHex(h)) pick(h.toUpperCase(), SOURCE.mine) }} />
-        {mine && <span className="small secondary">scelto da te</span>}
-      </div>
-    </section>
   )
 }
 
@@ -173,106 +182,6 @@ function LauncherPicker({ st, set }) {
   )
 }
 
-function LogoPicker({ p, st, set, logos, setLogos, logo, img }) {
-  const file = useRef(null)
-  const [upErr, setUpErr] = useState('')
-  const choose = (i) => set({ logoIx: i, shape: defaultShape(i >= 0 ? logos[i] : null), zoom: 1, dx: 0, dy: 0, bg: 'auto' }, ['header_avatar'])
-  const upload = async (e) => {
-    const f = e.target.files?.[0]; e.target.value = ''
-    if (!f) return
-    setUpErr('')
-    try {
-      const l = await readUpload(f)
-      setLogos((list) => [...list, l])
-      set({ logoIx: logos.length, shape: defaultShape(l), zoom: 1, dx: 0, dy: 0, bg: 'auto' }, ['header_avatar'])
-    } catch (er) { setUpErr(er.message) }
-  }
-  return (
-    <section aria-labelledby="ss-logo-h">
-      <h3 className="ss-h" id="ss-logo-h">Logo nell’intestazione</h3>
-      <div className="ss-logos" role="radiogroup" aria-labelledby="ss-logo-h">
-        {logos.map((l, i) => (
-          <button key={i} type="button" role="radio" aria-checked={st.logoIx === i} className={`ss-logo${st.logoIx === i ? ' on' : ''}`} onClick={() => choose(i)} title={l.source}
-            style={{ background: autoBg(l, st.color) }}>
-            <img src={l.data} alt={`${l.role === 'icon' || l.kind === 'icon' ? 'Icona' : 'Logo'} ${i + 1} (${l.source})`} />
-          </button>
-        ))}
-        <button type="button" role="radio" aria-checked={st.logoIx === -1} className={`ss-logo initial${st.logoIx === -1 ? ' on' : ''}`} onClick={() => choose(-1)} title="L’iniziale del nome" style={{ background: st.color }}>
-          <span style={{ color: onColor(st.color) }} aria-hidden="true">{initialOf(p.texts.name)}</span>
-          <span className="sr-only">L’iniziale del nome</span>
-        </button>
-        <button type="button" className="ss-logo add" onClick={() => file.current?.click()}>
-          <span aria-hidden="true">+</span><span className="small">Carica</span>
-        </button>
-        <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={upload} />
-      </div>
-      {upErr && <p className="small ss-note" role="alert">{upErr}</p>}
-      {!p.logoOptions.length && <p className="small secondary ss-note">Sul sito non ho trovato un logo: uso l’iniziale del nome. Puoi caricarne uno.</p>}
-      {logo && <LogoEditor st={st} set={set} logo={logo} img={img} />}
-    </section>
-  )
-}
-
-/** Zoom, position (drag, or the arrow keys), shape and background of the logo, on the image that will be saved. */
-function LogoEditor({ st, set, logo, img }) {
-  const drag = useRef(null)
-  const H = 96
-  const W = Math.round(H * (img?.ratio || 1))
-  const onDown = (e) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, dx: st.dx, dy: st.dy } }
-  const onMove = (e) => {
-    const d = drag.current
-    if (!d) return
-    set({ dx: clamp(d.dx + (e.clientX - d.x) / W, -0.5, 0.5), dy: clamp(d.dy + (e.clientY - d.y) / H, -0.5, 0.5) }, ['header_avatar'])
-  }
-  const onKey = (e) => {
-    const step = { ArrowLeft: [-0.02, 0], ArrowRight: [0.02, 0], ArrowUp: [0, -0.02], ArrowDown: [0, 0.02] }[e.key]
-    if (!step) return
-    e.preventDefault()
-    set({ dx: clamp(st.dx + step[0], -0.5, 0.5), dy: clamp(st.dy + step[1], -0.5, 0.5) }, ['header_avatar'])
-  }
-  const bgAuto = autoBg(logo, st.color)
-  const bgs = [['auto', 'Automatico', bgAuto], ['#FFFFFF', 'Bianco', '#FFFFFF'], ['color', 'Colore scelto', st.color], [INK, 'Scuro', INK]]
-  // 'auto' and 'color' follow the colour when it changes; a picked hex stays
-  const bgNow = st.bg === 'auto' ? bgAuto : st.bg === 'color' ? st.color : st.bg
-  const isOn = (k) => st.bg === k
-  const faint = (logo.white || logo.partWhite) && contrast(bgNow, '#FFFFFF') < 2
-  return (
-    <div className="ss-editor">
-      <div className={`ss-stage shape-${st.shape}`} style={{ width: W, height: H }} tabIndex={0} role="img"
-        aria-label="Logo nell’intestazione: trascina o usa le frecce per spostarlo"
-        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }} onKeyDown={onKey}>
-        {img && <img src={img.url} alt="" draggable={false} />}
-      </div>
-      <div className="ss-controls">
-        <div className="tabs" role="radiogroup" aria-label="Forma">
-          {SHAPES.map(([k, label]) => (
-            <button key={k} type="button" role="radio" aria-checked={st.shape === k} className={`tab ${st.shape === k ? 'active' : ''}`} style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => set({ shape: k, zoom: 1, dx: 0, dy: 0 }, ['header_avatar'])}>{label}</button>
-          ))}
-        </div>
-        <label className="ss-zoom small">Zoom
-          <input type="range" min="0.5" max="2.5" step="0.05" value={st.zoom} onChange={(e) => set({ zoom: Number(e.target.value) }, ['header_avatar'])} />
-          <span className="mono">{Math.round(st.zoom * 100)}%</span>
-        </label>
-        <div className="ss-bgs" role="radiogroup" aria-label="Fondo del logo">
-          <span className="small">Fondo</span>
-          {bgs.map(([k, label, c]) => (
-            <button key={k} type="button" role="radio" aria-checked={isOn(k)} title={label} className={`ss-bg${isOn(k) ? ' on' : ''}`} style={{ background: c }} onClick={() => set({ bg: k }, ['header_avatar'])}>
-              <span className="sr-only">{label}</span>{k === 'auto' && <span className="ss-bg-a" style={{ color: onColor(c) }} aria-hidden="true">A</span>}
-            </button>
-          ))}
-          <input type="color" className="ss-color-input sm" aria-label="Scegli il colore del fondo" value={bgNow.toLowerCase()} onChange={(e) => set({ bg: e.target.value.toUpperCase() }, ['header_avatar'])} />
-        </div>
-        {(st.zoom !== 1 || st.dx !== 0 || st.dy !== 0) && <button type="button" className="btn ghost sm" onClick={() => set({ zoom: 1, dx: 0, dy: 0 }, ['header_avatar'])}>Centra di nuovo</button>}
-      </div>
-      {st.shape === 'circle' && logo.ratio > 1.6 && <p className="small secondary ss-note">Nel cerchio un logo largo diventa piccolo: meglio “Largo”, o l’icona del sito se c’è.</p>}
-      {logo.mixed && <p className="small secondary ss-note">Questo logo ha parti bianche e scritte scure: nessun fondo le fa leggere tutte. Se c’è, scegli la versione per fondo chiaro o caricala.</p>}
-      {logo.partWhite && st.bg === 'auto' && <p className="small secondary ss-note">Il logo ha parti bianche: dietro c’è {bgAuto === st.color ? 'il colore scelto, che cambia con lui' : 'un fondo scuro'}, così si leggono.</p>}
-      {logo.white && !logo.mixed && st.bg === 'auto' && <p className="small secondary ss-note">{bgAuto === st.color ? 'Il logo è bianco: dietro c’è il colore scelto, e cambia con lui.' : 'Il logo è bianco e sul colore scelto non si leggerebbe: dietro c’è un fondo scuro. Con un colore più deciso il fondo diventa quel colore.'}</p>}
-      {faint && <p className="small ss-note" role="alert">Il logo bianco si legge poco su questo fondo: scegline uno più scuro.</p>}
-    </div>
-  )
-}
-
 function Texts({ p, st, set }) {
   const sug = [...st.suggestions]
   while (sug.length < 3) sug.push('')
@@ -294,7 +203,6 @@ function Texts({ p, st, set }) {
   )
 }
 
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 
 function Preparing() {
   return (

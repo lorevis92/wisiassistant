@@ -1156,6 +1156,55 @@ a.ig-card:focus-visible { box-shadow: var(--focus); }
 @media (prefers-reduced-motion: reduce) { .ss-spinner { animation-duration: 2.4s; } }
 @media (max-width: 960px) { .ss-grid { grid-template-columns: minmax(0, 1fr); } }
 
+/* Logo e colore di report e portale (src/components/BrandPicker.jsx, SurfaceLook) */
+.ss-logo.none { width: 72px; background: var(--surface); color: var(--textSecondary); text-align: center; line-height: 1.2; }
+.ss-bg.clear { background: repeating-conic-gradient(var(--surface) 0 25%, var(--borderStrong) 0 50%) 0 0 / 8px 8px; }
+.ss-where { padding: 10px 12px; border-radius: var(--r-section); background: var(--surfaceAlt); }
+.bp-surface { display: flex; flex-direction: column; gap: 14px; }
+.bp-follow { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; padding: 10px 14px; border-radius: var(--r-section); border: 1px solid var(--border); background: var(--surfaceAlt); }
+.bp-follow.on { border-color: color-mix(in srgb, var(--green) 40%, transparent); background: var(--greenSoft); }
+.bp-follow b { color: var(--heading); }
+.bp-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: start; }
+.bp-side { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.bp-preview { position: sticky; top: 12px; }
+.bp-pages { display: flex; flex-direction: column; gap: 14px; }
+@media (max-width: 1100px) { .bp-grid { grid-template-columns: minmax(0, 1fr); } .bp-preview { position: static; } .bp-pages { flex-direction: row; flex-wrap: wrap; } }
+.chat-brand { display: flex; flex-direction: column; gap: 14px; padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid var(--border); }
+/* an inner page of the report, as report-pdf-v2.ts draws it */
+.inner-preview { background: #fff; color: #0B1020; font-family: var(--font-ui); }
+.inner-preview > div { position: absolute; }
+.ip-title { display: flex; align-items: center; gap: 4px; font-weight: 700; }
+.ip-title i { display: block; width: 2px; }
+.ip-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.ip-tiles > div { position: relative; display: flex; flex-direction: column; justify-content: center; padding-left: 7px; background: #F4F6FA; border: 0.5px solid #E3E7EE; }
+.ip-tiles i { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; }
+.ip-tiles span { color: #5B6475; }
+.ip-tiles b { font-weight: 700; line-height: 1.1; }
+.ip-chart { display: flex; align-items: flex-end; gap: 4px; border-bottom: 0.5px solid #E3E7EE; }
+.ip-chart span { flex: 1; min-height: 1px; }
+.ip-link { text-decoration: underline; text-underline-offset: 1px; }
+.ip-foot { display: flex; align-items: center; gap: 4px; border-top: 0.5px solid #E3E7EE; color: #5B6475; }
+.ip-foot img { width: auto; max-width: 70px; object-fit: contain; }
+/* the portal's main screen in miniature (PortalSettings) */
+.pmock { width: 320px; max-width: 100%; display: flex; flex-direction: column; gap: 9px; padding: 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 10px; box-shadow: 0 2px 10px rgba(10, 16, 32, 0.08); }
+.pmock-head { display: flex; align-items: center; gap: 9px; }
+.pmock-head img { max-height: 30px; max-width: 110px; object-fit: contain; border-radius: 6px; }
+.pmock-head b { display: block; font-size: 13px; color: var(--heading); overflow-wrap: anywhere; }
+.pmock-head span { color: var(--textMuted); font-size: 9px; }
+.pmock-tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--border); }
+.pmock-tabs span { padding: 3px 0; color: var(--textSecondary); }
+.pmock-tabs .on { color: var(--primary); box-shadow: inset 0 -2px 0 var(--primary); font-weight: 600; }
+.pmock-chips { display: flex; gap: 5px; }
+.pmock-chips span { padding: 2px 8px; border-radius: 99px; border: 1px solid var(--border); }
+.pmock-chips .on { background: var(--primaryLight); border-color: var(--primaryBorder); color: var(--primary); font-weight: 600; }
+.pmock-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.pmock-kpis div { display: flex; flex-direction: column; gap: 2px; padding: 7px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); }
+.pmock-kpis span { color: var(--textMuted); font-size: 8.5px; }
+.pmock-kpis b { font-size: 15px; color: var(--heading); }
+.pmock-chart { display: flex; align-items: flex-end; gap: 4px; height: 70px; padding: 6px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); }
+.pmock-chart span { flex: 1; border-radius: 2px 2px 0 0; background: linear-gradient(180deg, var(--chartFrom, var(--primary)), var(--chartTo, var(--primary))); }
+.pmock-btn span { display: inline-block; padding: 5px 12px; border-radius: 99px; background: var(--grad, var(--primary)); color: var(--onGrad, #fff); font-weight: 600; }
+
 /* Integrazioni › Webhook */
 .wh-eps { display: flex; flex-direction: column; gap: 14px; }
 .wh-ep { margin: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-section); background: var(--surfaceAlt); min-width: 0; }

@@ -11,7 +11,7 @@
 import { PDFDocument, PDFName, PDFString, clip, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb, type PDFFont, type PDFImage, type PDFPage } from 'npm:pdf-lib@1.17.1'
 import fontkit from 'npm:@pdf-lib/fontkit@1.1.1'
 import { faqVisible } from './faq.ts'
-import { CHANNEL, brandColor, fmtDay, fontBytes, hex, inline, luminance, num, parseMarkdown, type Run } from './report-pdf.ts'
+import { CHANNEL, brandColor, fillOnWhite, fmtDay, fontBytes, hex, inline, luminance, num, parseMarkdown, type Run } from './report-pdf.ts'
 
 export const DEFAULT_SECTIONS = ['cover', 'index', 'intro', 'numbers', 'themes', 'faq', 'quality', 'examples', 'conclusions']
 export const SECTION_NAME: Record<string, string> = {
@@ -76,7 +76,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
   doc.setCreationDate(new Date(report.created_at || Date.now()))
 
   const accentHex = brandColor(brand.color)
-  const accent = hex(accentHex)
+  const accent = hex(fillOnWhite(accentHex)) // bars, rules, bands: a very light colour darkened just enough to show
   const accentText = luminance(accentHex) > 0.35 ? hex(INK) : accent
   const charset = new Set(F.regular.getCharacterSet())
   const FALLBACK: Record<string, string> = { '→': '->', '←': '<-', '✓': 'v', '✔': 'v', '✗': 'x', '★': '*', '≥': '>=', '≤': '<=', ' ': ' ', '\t': '    ' }
