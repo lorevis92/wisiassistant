@@ -59,14 +59,29 @@ export async function metaSend(client: any, to: string, text: string, channel: '
 }
 
 async function emailReply(client: any, conv: any, text: string) {
-  const { sendEmail } = await import('./common.ts')
+  const { sendEmail, admin } = await import('./common.ts')
   const { emailHtml, escHtml, p } = await import('./email.ts')
+  const { tm } = await import('./mail-texts.ts')
   if (!conv.lead_email) return
+  const lang = await conversationLang(admin(), client, conv)
   const html = emailHtml({
-    title: `Risposta da ${client.name}`,
+    lang,
+    title: tm(lang, 'reply_title', { name: client.name }),
     brandSuffix: client.name,
     body: [p(escHtml(text).replace(/\n/g, '<br>'))],
-    footer: `Ricevi questa email perché hai scritto all’assistente di ${escHtml(client.name)}. Puoi rispondere a questa email.`,
+    footer: tm(lang, 'reply_footer', { name: escHtml(client.name) }),
   })
-  await sendEmail([conv.lead_email], `Re: ${client.name}`, html, text)
+  await sendEmail([conv.lead_email], tm(lang, 'reply_subject', { name: client.name }), html, text)
+}
+
+/**
+ * The language a visitor wrote in: the assistant's when it is fixed to one, otherwise the one the conversation was
+ * detected in (wa_conversations.language, or the last action of the conversation), otherwise Italian.
+ */
+async function conversationLang(sb: any, client: any, conv: any) {
+  const { pickLang, validLang } = await import('./langs.ts')
+  if (validLang(String(client?.language || '').slice(0, 2))) return pickLang(client.language)
+  if (validLang(String(conv?.language || '').slice(0, 2))) return pickLang(conv.language)
+  const { data } = await sb.from('wa_action_runs').select('input').eq('conversation_id', conv.id).order('created_at', { ascending: false }).limit(1).maybeSingle()
+  return pickLang(data?.input?.language, 'it')
 }

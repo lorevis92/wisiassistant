@@ -1,4 +1,5 @@
 import { BRAND, ECOSYSTEM, ECOSYSTEM_URL, emailLogoUrl } from './brand.ts'
+import { tm } from './mail-texts.ts'
 
 /**
  * WiSiAgent email layout (light, Apple-like, as DESIGN.md): the same markup for every email we send from the Edge
@@ -9,6 +10,7 @@ import { BRAND, ECOSYSTEM, ECOSYSTEM_URL, emailLogoUrl } from './brand.ts'
  * then the system font), a solid red button, light colour scheme declared, and the link always repeated as text under
  * the button. One image only: the WiSiAgent logo (public/brand/wisiagent-email.png on the app's address, alt text
  * "WiSiAgent"); with no address configured the logo is written as text.
+ * Language: EmailParts.lang (default Italian); the fixed words of the layout come from mail-texts.ts.
  */
 
 export const C = {
@@ -48,8 +50,10 @@ export type EmailParts = {
   width?: number
   /** a client's own look (reports, wa_clients.report_brand): logo instead of the WiSiAgent logo, accent colour on the top bar */
   brand?: { name?: string; logoUrl?: string | null; color?: string | null }
-  /** address of the WiSiAgent logo image (default: emailLogoUrl(); the Auth templates pass a Supabase variable) */
+  /** address of the WiSiAgent logo image (default: emailLogoUrl(); the Auth templates pass a fixed address) */
   platformLogo?: string
+  /** language of the reader (langs.ts): the fixed words of the layout and the html lang; default Italian */
+  lang?: string
 }
 
 /** A brand colour as a line or band on white: a very light one darkened (same hue) just enough to show. */
@@ -78,12 +82,13 @@ export function button(label: string, url: string) {
 }
 
 /** The link repeated as text, for clients that block buttons. */
-export function linkFallback(url: string) {
-  return `<p style="margin:0 0 16px;font-family:${FONT};font-size:13px;line-height:1.55;color:${C.muted}">Se il pulsante non funziona, copia e incolla questo indirizzo nel browser:<br>
+export function linkFallback(url: string, lang = 'it') {
+  return `<p style="margin:0 0 16px;font-family:${FONT};font-size:13px;line-height:1.55;color:${C.muted}">${tm(lang, 'button_fallback')}<br>
 <a href="${url}" target="_blank" style="color:${C.link};text-decoration:underline;word-break:break-all">${url}</a></p>`
 }
 
 export function emailHtml(e: EmailParts) {
+  const lang = e.lang || 'it'
   const w = e.width || 560
   const custom = /^#[0-9a-f]{6}$/i.test(String(e.brand?.color || ''))
   const accent = custom ? lineOnWhite(String(e.brand!.color)) : ''
@@ -94,7 +99,7 @@ export function emailHtml(e: EmailParts) {
   const pre = e.preheader ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${escHtml(e.preheader)}&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>` : ''
   const code = e.code ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:6px 0 18px"><tr><td style="padding:14px 22px;border-radius:12px;background-color:${C.soft};border:1px solid ${C.border};font-family:'SFMono-Regular',Menlo,Consolas,monospace;font-size:28px;font-weight:700;letter-spacing:6px;color:${C.heading}">${e.code}</td></tr></table>` : ''
   return `<!doctype html>
-<html lang="it">
+<html lang="${escHtml(lang)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -117,7 +122,7 @@ ${e.brand?.logoUrl ? '' : `<tr><td style="padding:28px 32px 0"><table role="pres
 <tr><td style="padding:${e.brand?.logoUrl ? 34 : 22}px 32px 16px">
 <h1 style="margin:0 0 16px;font-family:${FONT};font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-0.5px;color:${C.heading}">${escHtml(e.title)}</h1>
 ${e.body.join('\n')}
-${e.button ? button(e.button.label, e.button.url) + linkFallback(e.button.url) : ''}
+${e.button ? button(e.button.label, e.button.url) + linkFallback(e.button.url, lang) : ''}
 ${code}
 ${e.extra || ''}
 ${e.note ? `<p style="margin:0 0 16px;font-family:${FONT};font-size:13px;line-height:1.55;color:${C.muted}">${e.note}</p>` : ''}
@@ -125,8 +130,8 @@ ${e.note ? `<p style="margin:0 0 16px;font-family:${FONT};font-size:13px;line-he
 </table>
 </td></tr>
 <tr><td style="padding:16px 8px 0;font-family:${FONT};font-size:12px;line-height:1.55;color:${C.muted};text-align:center">
-${e.footer || `Hai ricevuto questa email da ${BRAND}.`}
-${e.brand?.logoUrl ? '' : `<br><span style="color:${C.muted}">${BRAND} &middot; Parte dell’ecosistema <a href="${ECOSYSTEM_URL}" style="color:${C.muted};text-decoration:underline">${ECOSYSTEM}</a></span>`}
+${e.footer || tm(lang, 'default_footer', { brand: BRAND })}
+${e.brand?.logoUrl ? '' : `<br><span style="color:${C.muted}">${BRAND} &middot; ${tm(lang, 'ecosystem')} <a href="${ECOSYSTEM_URL}" style="color:${C.muted};text-decoration:underline">${ECOSYSTEM}</a></span>`}
 </td></tr>
 </table>
 </td></tr>
@@ -142,14 +147,14 @@ export function emailText(e: EmailParts) {
     BRAND, '', e.title, '',
     ...e.body.map(strip).flatMap((x) => [x, '']),
     e.button ? `${e.button.label}: ${e.button.url}\n` : '',
-    e.code ? `Codice: ${e.code}\n` : '',
+    e.code ? `${tm(e.lang || 'it', 'code')}: ${e.code}\n` : '',
     e.note ? strip(e.note) : '',
     '', strip(e.footer || ''),
   ].filter((x, i, a) => !(x === '' && a[i - 1] === '')).join('\n').trim()
 }
 
 /** Key figures of a report as an email table (same figures and order as the PDF's "In numeri"). */
-export function figuresEmailHtml(figures: { label: string; value: string; note?: string }[], color?: string | null) {
+export function figuresEmailHtml(figures: { label: string; value: string; note?: string }[], color?: string | null, lang = 'it') {
   if (!figures.length) return ''
   const accent = /^#[0-9a-f]{6}$/i.test(String(color || '')) ? lineOnWhite(String(color)) : C.link
   const cells = figures.map((f) => `<td width="33%" valign="top" style="padding:4px">
@@ -160,7 +165,7 @@ ${f.note ? `<div style="font-family:${FONT};font-size:12px;line-height:1.4;color
 </td></tr></table></td>`)
   const rows: string[] = []
   for (let i = 0; i < cells.length; i += 3) rows.push(`<tr>${cells.slice(i, i + 3).join('')}${'<td width="33%"></td>'.repeat(3 - cells.slice(i, i + 3).length)}</tr>`)
-  return `<h2 style="margin:6px 0 8px;font-family:${FONT};font-size:17px;line-height:1.35;font-weight:700;color:${C.heading}">In numeri</h2>
+  return `<h2 style="margin:6px 0 8px;font-family:${FONT};font-size:17px;line-height:1.35;font-weight:700;color:${C.heading}">${tm(lang, 'fig_title')}</h2>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 -4px 10px">${rows.join('')}</table>`
 }
 

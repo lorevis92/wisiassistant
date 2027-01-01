@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { NavLink, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { supabase, callFunction } from '../lib/supabase'
 import { useAuth, nameMetadata } from '../lib/auth'
+import { LANGS } from '../lib/lang'
 import { useTheme } from '../lib/theme'
 import { Toast, useToast, ConfirmModal } from '../components/ui'
 import { Avatar, signOut } from '../components/Account'
@@ -132,6 +133,17 @@ function Profile({ setToast }) {
           </div>
           <button className="btn primary" disabled={busy === 'name' || !nameChanged}>Salva il nome</button>
         </form>
+      </section>
+      <section className="card">
+        <div className="card-title">Lingua</div>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label className="label" htmlFor="pf-lang">La tua lingua</label>
+          <select id="pf-lang" className="select" style={{ maxWidth: 260 }} value={profile?.lang || 'it'} disabled={busy === 'lang'}
+            onChange={(e) => update({ lang: e.target.value }, 'Lingua salvata', 'lang')}>
+            {LANGS.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+          </select>
+          <div className="hint">Le email di WiSiAgent ti arrivano in questa lingua: accesso, inviti, avvisi e notifiche. Presto varrà anche per l’app.</div>
+        </div>
       </section>
       <PasswordCard setToast={setToast} />
       <DeleteAccount />

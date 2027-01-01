@@ -9,6 +9,9 @@ import { langOf, pendingConfirmBlock, pendingReply, prepareActions, t } from './
 import { emit as emitEvent } from './actions/events.ts'
 import { blocksToText, buttonTalkFilter, hasButtons, mentionsButtons, stripButtonTalk } from './actions/blocks.ts'
 import { appUrl } from './brand.ts'
+import type { Lang } from './langs.ts'
+import { assistantLang, mailDateTime, tm } from './mail-texts.ts'
+import { byLanguage } from './recipient-lang.ts'
 
 export type RunOpts = {
   /** request timer started when the request arrived (chat function), for the per-answer timings */
@@ -223,19 +226,27 @@ async function notifyEscalation(sb: any, client: any, conv: any, reason: string)
   if (!client.escalation_email) return
   const { data: msgs } = await sb.from('wa_messages').select('role,content,created_at').eq('conversation_id', conv.id).order('created_at')
   const app = appUrl()
-  const who = (r: string) => (r === 'user' ? 'Visitatore' : r === 'human' ? 'Operatore' : 'Assistente')
-  const thread = (msgs || []).map((m: any) => `<tr><td style="padding:10px 0;border-top:1px solid #E8E8ED;font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3A4254"><b style="color:#1D1D1F">${who(m.role)}</b> <span style="color:#6B7385;font-size:12px">${new Date(m.created_at).toLocaleString('it-CH')}</span><br>${escHtml(m.content).replace(/\n/g, '<br>')}</td></tr>`).join('')
-  const facts = [['Motivo', reason], ['Canale', conv.channel], ['Nome', conv.lead_name], ['Email', conv.lead_email], ['Pagina', conv.page_url]]
-    .filter(([, v]) => v).map(([k, v]) => `<b style="color:#1D1D1F">${k}:</b> ${escHtml(v)}`).join('<br>')
-  const mail = {
-    preheader: `${reason}: una conversazione aspetta un operatore.`,
-    title: 'Una conversazione chiede un operatore',
-    brandSuffix: client.name,
-    body: [p(facts)],
-    button: app ? { label: 'Apri in Inbox', url: escHtml(`${app}/clients/${client.id}/inbox`) } : undefined,
-    extra: thread ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 10px">${thread}</table>` : '',
-    footer: `Ricevi questa email perché è l’indirizzo di escalation di ${escHtml(client.name)} su WiSiAgent.`,
+  const tz = client.timezone || 'Europe/Rome'
+  const asked = /esplicita/i.test(reason)
+  // each address in its own language: its account's, otherwise the assistant's
+  const to = String(client.escalation_email).split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean)
+  for (const [lang, list] of await byLanguage(sb, to, assistantLang(client)).catch(() => [[assistantLang(client), to]] as [Lang, string[]][])) {
+    const T = (k: string, v: Record<string, unknown> = {}) => tm(lang, k, v)
+    const why = T(asked ? 'esc_reason_asked' : 'esc_reason_unanswered')
+    const who = (r: string) => T(r === 'user' ? 'esc_who_user' : r === 'human' ? 'esc_who_human' : 'esc_who_bot')
+    const thread = (msgs || []).map((m: any) => `<tr><td style="padding:10px 0;border-top:1px solid #E8E8ED;font-family:Helvetica,Arial,sans-serif;font-size:14px;line-height:1.55;color:#3A4254"><b style="color:#1D1D1F">${who(m.role)}</b> <span style="color:#6B7385;font-size:12px">${escHtml(mailDateTime(m.created_at, lang, tz))}</span><br>${escHtml(m.content).replace(/\n/g, '<br>')}</td></tr>`).join('')
+    const facts = [[T('esc_f_reason'), why], [T('esc_f_channel'), conv.channel], [T('esc_f_name'), conv.lead_name], [T('esc_f_email'), conv.lead_email], [T('esc_f_page'), conv.page_url]]
+      .filter(([, v]) => v).map(([k, v]) => `<b style="color:#1D1D1F">${k}:</b> ${escHtml(v)}`).join('<br>')
+    const mail = {
+      lang,
+      preheader: T('esc_pre', { reason: why }),
+      title: T('esc_title'),
+      brandSuffix: client.name,
+      body: [p(facts)],
+      button: app ? { label: T('esc_btn'), url: escHtml(`${app}/clients/${client.id}/inbox`) } : undefined,
+      extra: thread ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 10px">${thread}</table>` : '',
+      footer: T('esc_footer', { name: escHtml(client.name) }),
+    }
+    await sendEmail(list, T('esc_subject', { name: client.name }), emailHtml(mail), emailText(mail))
   }
-  const html = emailHtml(mail)
-  await sendEmail([client.escalation_email], `[${client.name}] Richiesta di intervento umano`, html, emailText(mail))
 }

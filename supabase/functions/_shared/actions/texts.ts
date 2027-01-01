@@ -57,6 +57,20 @@ const TXT: Record<string, Record<string, string>> = {
     go_on: 'Dis-moi comment tu veux continuer.',
     cancel_btn: 'Annuler',
   },
+  es: {
+    cancelled: 'De acuerdo, no he cambiado nada. ¿Te ayudo con algo más?',
+    expired: 'Esta solicitud ha caducado y no se ha realizado. Si quieres, la hacemos de nuevo juntos.',
+    already_done: 'Esta solicitud ya está confirmada: no hace falta nada más.',
+    already_closed: 'Esta solicitud ya no está activa. Si quieres, empezamos de nuevo.',
+    in_progress: 'Ya estoy completando esta solicitud, un momento.',
+    failed: 'Lo siento, ahora mismo no puedo completar la operación. Si quieres, déjame tu nombre y un teléfono o correo y te contactaremos lo antes posible.',
+    failed_known: 'Lo siento, ahora mismo no puedo completar la operación. Ya tengo tus datos: se los paso a quien se encarga para que te contactemos lo antes posible.',
+    test: 'Prueba: en un chat real la operación se realizaría ahora. No se ha guardado nada.',
+    confirm_title: 'Por confirmar',
+    confirm_btn: 'Confirmar',
+    go_on: 'Dime cómo quieres seguir.',
+    cancel_btn: 'Cancelar',
+  },
 }
 export const langOf = (v: unknown, client?: any) => {
   const l = String(v || '').slice(0, 2).toLowerCase()

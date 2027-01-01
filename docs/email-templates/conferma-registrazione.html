@@ -1,4 +1,172 @@
-<!doctype html>
+{{ if eq .Data.lang "en" }}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>Confirm your email</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F5F5F7">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">One click and your WiSiAgent account is ready.&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F5F5F7" style="background-color:#F5F5F7">
+<tr><td align="center" style="padding:28px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%">
+
+<tr><td bgcolor="#FFFFFF" style="background-color:#FFFFFF;border:1px solid #E8E8ED;border-radius:24px;overflow:hidden">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+
+<tr><td style="padding:28px 32px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="vertical-align:middle"><img src="https://www.wisiagent.com/brand/wisiagent-email.png" alt="WiSiAgent" width="86" height="62" style="display:block;width:86px;height:auto;border:0"></td></tr></table></td></tr>
+<tr><td style="padding:22px 32px 16px">
+<h1 style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-0.5px;color:#1D1D1F">Confirm your email</h1>
+<p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Hi, thanks for signing up to WiSiAgent with <b style="color:#1D1D1F">{{ .Email }}</b>.</p>
+<p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Confirm your email to activate your account. Then you can create your organisation or accept the invitations you’ve received.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
+<td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
+<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Confirm email</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">If the button doesn’t work, copy and paste this address into your browser:<br>
+<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+
+
+<p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">The link works for a limited time and only once.</p>
+</td></tr>
+</table>
+</td></tr>
+<tr><td style="padding:16px 8px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.55;color:#6E6E73;text-align:center">
+You received this email because someone signed up to WiSiAgent with this address. If this wasn’t you, you can ignore this email: nothing changes on your account.<br>Need help? Write to <a href="mailto:mail@wisiagent.com" style="color:#6E6E73;text-decoration:underline">mail@wisiagent.com</a> &middot; <a href="https://wisiagent.com" style="color:#6E6E73;text-decoration:underline">wisiagent.com</a>
+<br><span style="color:#6E6E73">WiSiAgent &middot; Part of the <a href="https://wisiverse.com" style="color:#6E6E73;text-decoration:underline">WiSiVERSE</a></span>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>{{ else if eq .Data.lang "de" }}<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>Bestätige deine E-Mail</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F5F5F7">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">Ein Klick und dein WiSiAgent-Konto ist bereit.&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F5F5F7" style="background-color:#F5F5F7">
+<tr><td align="center" style="padding:28px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%">
+
+<tr><td bgcolor="#FFFFFF" style="background-color:#FFFFFF;border:1px solid #E8E8ED;border-radius:24px;overflow:hidden">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+
+<tr><td style="padding:28px 32px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="vertical-align:middle"><img src="https://www.wisiagent.com/brand/wisiagent-email.png" alt="WiSiAgent" width="86" height="62" style="display:block;width:86px;height:auto;border:0"></td></tr></table></td></tr>
+<tr><td style="padding:22px 32px 16px">
+<h1 style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-0.5px;color:#1D1D1F">Bestätige deine E-Mail</h1>
+<p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Hallo, danke für deine Registrierung bei WiSiAgent mit der Adresse <b style="color:#1D1D1F">{{ .Email }}</b>.</p>
+<p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Bestätige deine E-Mail, um das Konto zu aktivieren. Danach kannst du deine Organisation anlegen oder erhaltene Einladungen annehmen.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
+<td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
+<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">E-Mail bestätigen</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Falls die Schaltfläche nicht funktioniert, kopiere diese Adresse in deinen Browser:<br>
+<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+
+
+<p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Der Link ist nur kurze Zeit gültig und funktioniert nur einmal.</p>
+</td></tr>
+</table>
+</td></tr>
+<tr><td style="padding:16px 8px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.55;color:#6E6E73;text-align:center">
+Du erhältst diese E-Mail, weil sich jemand mit dieser Adresse bei WiSiAgent registriert hat. Warst du das nicht? Dann kannst du diese E-Mail ignorieren: An deinem Konto ändert sich nichts.<br>Brauchst du Hilfe? Schreib an <a href="mailto:mail@wisiagent.com" style="color:#6E6E73;text-decoration:underline">mail@wisiagent.com</a> &middot; <a href="https://wisiagent.com" style="color:#6E6E73;text-decoration:underline">wisiagent.com</a>
+<br><span style="color:#6E6E73">WiSiAgent &middot; Teil des <a href="https://wisiverse.com" style="color:#6E6E73;text-decoration:underline">WiSiVERSE</a></span>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>{{ else if eq .Data.lang "fr" }}<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>Confirmez votre e-mail</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F5F5F7">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">Un clic et votre compte WiSiAgent est prêt.&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F5F5F7" style="background-color:#F5F5F7">
+<tr><td align="center" style="padding:28px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%">
+
+<tr><td bgcolor="#FFFFFF" style="background-color:#FFFFFF;border:1px solid #E8E8ED;border-radius:24px;overflow:hidden">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+
+<tr><td style="padding:28px 32px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="vertical-align:middle"><img src="https://www.wisiagent.com/brand/wisiagent-email.png" alt="WiSiAgent" width="86" height="62" style="display:block;width:86px;height:auto;border:0"></td></tr></table></td></tr>
+<tr><td style="padding:22px 32px 16px">
+<h1 style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-0.5px;color:#1D1D1F">Confirmez votre e-mail</h1>
+<p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Bonjour, merci de vous être inscrit à WiSiAgent avec l’adresse <b style="color:#1D1D1F">{{ .Email }}</b>.</p>
+<p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Confirmez votre e-mail pour activer le compte : vous pourrez ensuite créer votre organisation ou accepter les invitations reçues.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
+<td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
+<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Confirmer l’e-mail</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur :<br>
+<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+
+
+<p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Le lien est valable peu de temps et ne fonctionne qu’une seule fois.</p>
+</td></tr>
+</table>
+</td></tr>
+<tr><td style="padding:16px 8px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.55;color:#6E6E73;text-align:center">
+Vous recevez cet e-mail parce que quelqu’un s’est inscrit à WiSiAgent avec cette adresse. Si ce n’était pas vous, ignorez cet e-mail : rien ne change sur votre compte.<br>Besoin d’aide ? Écrivez à <a href="mailto:mail@wisiagent.com" style="color:#6E6E73;text-decoration:underline">mail@wisiagent.com</a> &middot; <a href="https://wisiagent.com" style="color:#6E6E73;text-decoration:underline">wisiagent.com</a>
+<br><span style="color:#6E6E73">WiSiAgent &middot; Fait partie de l’écosystème <a href="https://wisiverse.com" style="color:#6E6E73;text-decoration:underline">WiSiVERSE</a></span>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>{{ else if eq .Data.lang "es" }}<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>Confirma tu correo</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F5F5F7">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">Un clic y tu cuenta de WiSiAgent está lista.&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F5F5F7" style="background-color:#F5F5F7">
+<tr><td align="center" style="padding:28px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%">
+
+<tr><td bgcolor="#FFFFFF" style="background-color:#FFFFFF;border:1px solid #E8E8ED;border-radius:24px;overflow:hidden">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+
+<tr><td style="padding:28px 32px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="vertical-align:middle"><img src="https://www.wisiagent.com/brand/wisiagent-email.png" alt="WiSiAgent" width="86" height="62" style="display:block;width:86px;height:auto;border:0"></td></tr></table></td></tr>
+<tr><td style="padding:22px 32px 16px">
+<h1 style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-0.5px;color:#1D1D1F">Confirma tu correo</h1>
+<p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Hola, gracias por registrarte en WiSiAgent con la dirección <b style="color:#1D1D1F">{{ .Email }}</b>.</p>
+<p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Confirma tu correo para activar la cuenta: después podrás crear tu organización o aceptar las invitaciones que hayas recibido.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
+<td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
+<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Confirmar el correo</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Si el botón no funciona, copia y pega esta dirección en tu navegador:<br>
+<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+
+
+<p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">El enlace es válido por poco tiempo y solo se puede usar una vez.</p>
+</td></tr>
+</table>
+</td></tr>
+<tr><td style="padding:16px 8px 0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.55;color:#6E6E73;text-align:center">
+Has recibido este correo porque alguien se ha registrado en WiSiAgent con esta dirección. Si no has sido tú, puedes ignorar este correo: tu cuenta no cambia.<br>¿Necesitas ayuda? Escribe a <a href="mailto:mail@wisiagent.com" style="color:#6E6E73;text-decoration:underline">mail@wisiagent.com</a> &middot; <a href="https://wisiagent.com" style="color:#6E6E73;text-decoration:underline">wisiagent.com</a>
+<br><span style="color:#6E6E73">WiSiAgent &middot; Parte del ecosistema <a href="https://wisiverse.com" style="color:#6E6E73;text-decoration:underline">WiSiVERSE</a></span>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>{{ else }}<!doctype html>
 <html lang="it">
 <head>
 <meta charset="utf-8">
@@ -40,4 +208,4 @@ Hai ricevuto questa email perché qualcuno si è registrato a WiSiAgent con ques
 </td></tr>
 </table>
 </body>
-</html>
+</html>{{ end }}

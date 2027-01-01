@@ -3,6 +3,8 @@ import { sendEmail } from './common.ts'
 import { emailHtml, figuresEmailHtml, mdToEmailHtml } from './email.ts'
 import { brandV2, keyFigures, loadOrg, pdfFileName, periodLabel, reportBrand } from './report-pdf.ts'
 import { renderReport } from './report-render.ts'
+import { localeOf } from './langs.ts'
+import { assistantLang, tm } from './mail-texts.ts'
 
 /**
  * Internal switch for sending reports by email (secret REPORT_EMAIL_ENABLED = "true" on Supabase; off by default):
@@ -28,7 +30,9 @@ export function reportRecipients(report: any, client: any): string[] {
  */
 export async function sendReport(sb: any, report: any, client: any) {
   const tz = client?.timezone || 'Europe/Rome'
-  const period = periodLabel(report, tz)
+  // the email speaks the assistant's language (the report text and the PDF are written as they were generated)
+  const lang = assistantLang(client)
+  const period = periodLabel(report, tz, localeOf(lang))
   const org = await loadOrg(sb, client)
   const v2 = report?.content?.version === 2
   const brand = v2 ? await brandV2(client, org) : await reportBrand(client)
@@ -36,14 +40,15 @@ export async function sendReport(sb: any, report: any, client: any) {
   const custom = !!(client?.report_brand?.color || logoUrl)
   const pdf = await renderReport(report, client, org)
   const html = emailHtml({
-    preheader: `Come è andato l’assistente di ${client.name}${period ? `, ${period}` : ''}. Il report completo è allegato in PDF.`,
-    title: `Report dell’assistente${period ? `: ${period}` : ''}`,
+    lang,
+    preheader: tm(lang, 'report_pre', { name: client.name, period: period ? `, ${period}` : '' }),
+    title: `${tm(lang, 'report_title')}${period ? `: ${period}` : ''}`,
     brandSuffix: client.name,
     brand: custom ? { name: client.name, logoUrl, color: client.report_brand?.color || null } : undefined,
     body: [],
-    extra: figuresEmailHtml(keyFigures(report.stats), custom ? brand.color : null) + mdToEmailHtml(report.body_md || ''),
+    extra: figuresEmailHtml(keyFigures(report.stats, lang), custom ? brand.color : null, lang) + mdToEmailHtml(report.body_md || ''),
     width: 680,
-    footer: `Report generato automaticamente da WiSiAgent per ${String(client.name).replace(/</g, '&lt;')}. In allegato la versione PDF. Ricevi questa email perché sei tra i destinatari dei report.`,
+    footer: tm(lang, 'report_footer', { name: String(client.name).replace(/</g, '&lt;') }),
   })
   const to = reportRecipients(report, client)
   if (!to.length) throw new Error('Nessun destinatario')

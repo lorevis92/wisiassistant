@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth, ROLE_LABEL } from '../lib/auth'
 import { BRAND } from '../lib/brand'
+import { langMetadata } from '../lib/lang'
 import AuthFrame from './AuthFrame'
 
 /**
@@ -46,7 +47,7 @@ export default function Invite() {
     e.preventDefault()
     setBusy(true); setMsg(null)
     if (mode === 'signup') {
-      const { data, error } = await supabase.auth.signUp({ email: info.email, password, options: { emailRedirectTo: window.location.href } })
+      const { data, error } = await supabase.auth.signUp({ email: info.email, password, options: { emailRedirectTo: window.location.href, data: langMetadata() } })
       setBusy(false)
       if (error) return setMsg({ kind: 'danger', text: error.message })
       if (!data.session) setMsg({ kind: 'ok', text: `Ti abbiamo mandato un’email di conferma a ${info.email}. Aprila, poi torna su questo link per entrare. Se avevi già un account, scegli “Ho già un account”.` })

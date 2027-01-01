@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase, callFunction } from '../lib/supabase'
 import { useAuth, nameMetadata } from '../lib/auth'
 import { BRAND } from '../lib/brand'
+import { langMetadata } from '../lib/lang'
 import AuthFrame from './AuthFrame'
 
 /** Reads the global switch wa_settings.public_signup (off by default: access by invitation only). */
@@ -114,8 +115,9 @@ export default function Signup() {
   }
 
   const signUp = async (email) => {
-    // optional first / last name go in the account's metadata (shown in the app and in the Team)
-    const { error } = await supabase.auth.signUp({ email, password: f.password, options: { emailRedirectTo: `${window.location.origin}/`, data: nameMetadata(f.first, f.last) } })
+    // optional first / last name go in the account's metadata (shown in the app and in the Team), with the browser's
+    // language: the confirmation email and every later email come in it (lib/lang.js)
+    const { error } = await supabase.auth.signUp({ email, password: f.password, options: { emailRedirectTo: `${window.location.origin}/`, data: { ...nameMetadata(f.first, f.last), ...langMetadata() } } })
     if (error) { setMsg({ kind: 'danger', text: error.message }); return false }
     return true
   }

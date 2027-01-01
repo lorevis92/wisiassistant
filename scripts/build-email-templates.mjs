@@ -1,8 +1,13 @@
-// Generates docs/email-templates/*.html (Supabase → Authentication → Email Templates) from the same layout the Edge
-// Functions use (supabase/functions/_shared/email.ts), so every WiSiAgent email looks the same.
+// Generates docs/email-templates/*.html and LEGGIMI.md (Supabase → Authentication → Email Templates) from the same
+// layout the Edge Functions use (supabase/functions/_shared/email.ts) and the same texts (mail-texts.ts), so every
+// WiSiAgent email looks the same. Each template holds the whole email once per language; Supabase sends only the one
+// of the reader: {{ if eq .Data.lang "en" }}…{{ else }}Italian{{ end }}. .Data is the account's user_metadata, where the
+// app saves the language (sign-up, profile, invitations); accounts without one get Italian.
 // Run: node scripts/build-email-templates.mjs   (Node 22.18+ / 24: reads the .ts file directly)
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { emailHtml, p } from '../supabase/functions/_shared/email.ts'
+import { tm } from '../supabase/functions/_shared/mail-texts.ts'
+import { LANGS, LEGACY_LANG } from '../supabase/functions/_shared/langs.ts'
 
 const OUT = new URL('../docs/email-templates/', import.meta.url)
 mkdirSync(OUT, { recursive: true })
@@ -22,128 +27,119 @@ const CONTACT = 'mail@wisiagent.com'
 // follow a redirect for images
 const LOGO = 'https://www.wisiagent.com/brand/wisiagent-email.png'
 const LINK = 'color:#6E6E73;text-decoration:underline'
-const CONTACT_LINE = `<br>Serve aiuto? Scrivi a <a href="mailto:${CONTACT}" style="${LINK}">${CONTACT}</a> &middot; <a href="${SITE}" style="${LINK}">wisiagent.com</a>`
-const IGNORE = 'Se non sei stato tu, puoi ignorare questa email: il tuo account non cambia.'
+const contactLine = (l) => `<br>${tm(l, 'help', { contact: `<a href="mailto:${CONTACT}" style="${LINK}">${CONTACT}</a>` })} &middot; <a href="${SITE}" style="${LINK}">wisiagent.com</a>`
 
+// each template: its file, the Supabase entry, the key prefix in mail-texts.ts, and how its body is made in language l
 export const TEMPLATES = [
   {
-    file: 'conferma-registrazione.html',
-    supabase: 'Confirm signup',
-    subject: 'Conferma la tua email per entrare in WiSiAgent',
-    vars: '{{ .ConfirmationURL }}, {{ .Email }}',
-    parts: {
-      preheader: 'Un clic e il tuo account WiSiAgent è pronto.',
-      title: 'Conferma la tua email',
-      body: [
-        p(`Ciao, grazie per esserti registrato a WiSiAgent con l’indirizzo ${b(T.email)}.`),
-        p('Conferma l’email per attivare l’account: poi potrai creare la tua organizzazione o accettare gli inviti ricevuti.'),
-      ],
-      button: { label: 'Conferma l’email', url: T.url },
-      note: 'Il link vale per un tempo limitato e si può usare una sola volta.',
-      footer: `Hai ricevuto questa email perché qualcuno si è registrato a WiSiAgent con questo indirizzo. ${IGNORE}`,
-    },
+    file: 'conferma-registrazione.html', supabase: 'Confirm signup', key: 'signup', vars: '{{ .ConfirmationURL }}, {{ .Email }}',
+    parts: (l) => ({
+      body: [p(tm(l, 'signup_p1', { email: b(T.email) })), p(tm(l, 'signup_p2'))],
+      button: { label: tm(l, 'signup_btn'), url: T.url },
+      note: tm(l, 'link_once'),
+      footer: `${tm(l, 'signup_footer')} ${tm(l, 'ignore')}`,
+    }),
   },
   {
-    file: 'invito.html',
-    supabase: 'Invite user',
-    subject: 'Ti hanno invitato su WiSiAgent',
-    vars: '{{ .ConfirmationURL }}',
-    parts: {
-      preheader: 'Entra nel team su WiSiAgent: scegli la password e sei dentro.',
-      title: 'Ti hanno invitato su WiSiAgent',
-      body: [
-        p('Ciao, qualcuno del tuo team ti ha invitato su WiSiAgent, dove si creano e si curano gli assistenti AI dei siti dei clienti.'),
-        p('Apri l’invito per confermare l’email e scegliere la password: entri nel team in automatico.'),
-      ],
-      button: { label: 'Accetta l’invito', url: T.url },
-      note: 'Il link vale per un tempo limitato e si può usare una sola volta.',
-      footer: 'Hai ricevuto questa email perché qualcuno ti ha invitato su WiSiAgent. Se non te lo aspettavi, puoi ignorarla.',
-    },
+    file: 'invito.html', supabase: 'Invite user', key: 'invite', vars: '{{ .ConfirmationURL }}',
+    parts: (l) => ({
+      body: [p(tm(l, 'invite_p1')), p(tm(l, 'invite_p2'))],
+      button: { label: tm(l, 'invite_btn'), url: T.url },
+      note: tm(l, 'link_once'),
+      footer: tm(l, 'invite_footer'),
+    }),
   },
   {
-    file: 'link-magico.html',
-    supabase: 'Magic Link',
-    subject: 'Il tuo link per accedere a WiSiAgent',
-    vars: '{{ .ConfirmationURL }}, {{ .Token }}',
-    parts: {
-      preheader: 'Accedi a WiSiAgent con un clic, senza password.',
-      title: 'Accedi a WiSiAgent',
-      body: [p('Ecco il link per entrare nel tuo account, senza password.')],
-      button: { label: 'Accedi', url: T.url },
-      note: `In alternativa usa questo codice: ${b(T.token)}. Link e codice valgono per poco tempo e una sola volta.`,
-      footer: `Hai ricevuto questa email perché è stato chiesto un accesso a WiSiAgent con questo indirizzo. ${IGNORE}`,
-    },
+    file: 'link-magico.html', supabase: 'Magic Link', key: 'magic', vars: '{{ .ConfirmationURL }}, {{ .Token }}',
+    parts: (l) => ({
+      body: [p(tm(l, 'magic_p1'))],
+      button: { label: tm(l, 'magic_btn'), url: T.url },
+      note: tm(l, 'magic_note', { code: b(T.token) }),
+      footer: `${tm(l, 'magic_footer')} ${tm(l, 'ignore')}`,
+    }),
   },
   {
-    file: 'reset-password.html',
-    supabase: 'Reset Password',
-    subject: 'Scegli una nuova password per WiSiAgent',
-    vars: '{{ .ConfirmationURL }}',
-    parts: {
-      preheader: 'Il link per impostare una nuova password.',
-      title: 'Scegli una nuova password',
-      body: [
-        p('Ciao, abbiamo ricevuto una richiesta per reimpostare la password del tuo account WiSiAgent.'),
-        p('Apri il link e scegli la nuova password: quella vecchia smette di valere.'),
-      ],
-      button: { label: 'Imposta la nuova password', url: T.url },
-      note: 'Il link vale per un tempo limitato e si può usare una sola volta.',
-      footer: `Hai ricevuto questa email perché qualcuno ha chiesto di reimpostare la password di questo account. Se non sei stato tu, ignorala: la password resta quella di prima.`,
-    },
+    file: 'reset-password.html', supabase: 'Reset Password', key: 'reset', vars: '{{ .ConfirmationURL }}',
+    parts: (l) => ({
+      body: [p(tm(l, 'reset_p1')), p(tm(l, 'reset_p2'))],
+      button: { label: tm(l, 'reset_btn'), url: T.url },
+      note: tm(l, 'link_once'),
+      footer: tm(l, 'reset_footer'),
+    }),
   },
   {
-    file: 'cambio-email.html',
-    supabase: 'Change Email Address',
-    subject: 'Conferma il nuovo indirizzo email di WiSiAgent',
-    vars: '{{ .ConfirmationURL }}, {{ .Email }}, {{ .NewEmail }}',
-    parts: {
-      preheader: 'Conferma il cambio di indirizzo del tuo account.',
-      title: 'Conferma il nuovo indirizzo',
-      body: [
-        p(`È stato chiesto di cambiare l’email del tuo account WiSiAgent da ${b(T.email)} a ${b(T.newEmail)}.`),
-        p('Conferma per completare il cambio: da quel momento accederai con il nuovo indirizzo.'),
-      ],
-      button: { label: 'Conferma il cambio', url: T.url },
-      note: 'Il link vale per un tempo limitato e si può usare una sola volta.',
-      footer: 'Se non hai chiesto tu questo cambio, non aprire il link e cambia la password del tuo account.',
-    },
+    file: 'cambio-email.html', supabase: 'Change Email Address', key: 'change', vars: '{{ .ConfirmationURL }}, {{ .Email }}, {{ .NewEmail }}',
+    parts: (l) => ({
+      body: [p(tm(l, 'change_p1', { email: b(T.email), new_email: b(T.newEmail) })), p(tm(l, 'change_p2'))],
+      button: { label: tm(l, 'change_btn'), url: T.url },
+      note: tm(l, 'link_once'),
+      footer: tm(l, 'change_footer'),
+    }),
   },
   {
-    file: 'riconferma-identita.html',
-    supabase: 'Reauthentication',
-    subject: 'Il tuo codice di verifica WiSiAgent',
-    vars: '{{ .Token }}',
-    parts: {
-      preheader: 'Il codice per confermare che sei tu.',
-      title: 'Il tuo codice di verifica',
-      body: [p('Per sicurezza ti chiediamo di confermare che sei tu prima di un’operazione importante, come il cambio della password. Inserisci questo codice in WiSiAgent:')],
+    file: 'riconferma-identita.html', supabase: 'Reauthentication', key: 'reauth', vars: '{{ .Token }}',
+    parts: (l) => ({
+      body: [p(tm(l, 'reauth_p1'))],
       code: T.token,
-      note: 'Il codice vale per pochi minuti. Non condividerlo con nessuno: WiSiAgent non te lo chiederà mai per telefono o via chat.',
-      footer: `Hai ricevuto questa email perché è stata chiesta una verifica sul tuo account WiSiAgent. Se non sei stato tu, cambia la password.`,
-    },
+      note: tm(l, 'reauth_note'),
+      footer: tm(l, 'reauth_footer'),
+    }),
   },
 ]
 
-for (const t of TEMPLATES) writeFileSync(new URL(t.file, OUT), emailHtml({ platformLogo: LOGO, ...t.parts, footer: t.parts.footer + CONTACT_LINE }))
+// {{ if eq .Data.lang "en" }}…{{ else if … }}…{{ else }}<Italian>{{ end }}: Italian last, for accounts without a language
+const others = LANGS.map((x) => x.code).filter((c) => c !== LEGACY_LANG)
+const byLang = (make) => `${others.map((c, i) => `{{ ${i ? 'else if' : 'if'} eq .Data.lang "${c}" }}${make(c)}`).join('')}{{ else }}${make(LEGACY_LANG)}{{ end }}`
+
+const email = (t, l) => emailHtml({
+  lang: l, platformLogo: LOGO,
+  preheader: tm(l, `${t.key}_pre`), title: tm(l, `${t.key}_title`),
+  ...t.parts(l),
+  footer: t.parts(l).footer + contactLine(l),
+})
+for (const t of TEMPLATES) writeFileSync(new URL(t.file, OUT), byLang((l) => email(t, l)) + '\n')
 
 // LEGGIMI.md: which template goes where in Supabase, with its subject
-const rows = TEMPLATES.map((t) => `| **${t.supabase}** | ${t.subject} | \`${t.file}\` |`).join('\n')
+const subject = (t) => byLang((l) => tm(l, `${t.key}_subject`))
+const rows = TEMPLATES.map((t) => `| **${t.supabase}** | \`${t.file}\` | ${tm(LEGACY_LANG, `${t.key}_subject`)} |`).join('\n')
+const subjects = TEMPLATES.map((t) => `**${t.supabase}**\n\n\`\`\`\n${subject(t)}\n\`\`\``).join('\n\n')
 writeFileSync(new URL('LEGGIMI.md', OUT), `# Modelli email di Supabase
 
-Supabase → **Authentication → Email Templates**. Per ogni riga apri il modello, incolla l'oggetto nel campo
-*Subject* e tutto il contenuto del file nel campo *Message body* (modalità *Source*), poi **Save**.
+Supabase → **Authentication → Email Templates**. Per ogni modello della tabella:
 
-| Modello in Supabase | Oggetto da usare | File da incollare |
+1. apri il modello in Supabase;
+2. nel campo **Subject** incolla l'oggetto con le lingue (sotto, nella sezione "Oggetti da incollare");
+3. nel campo **Message body** (modalità *Source*) incolla tutto il contenuto del file;
+4. **Save**.
+
+| Modello in Supabase | File da incollare | Oggetto (versione italiana) |
 |---|---|---|
 ${rows}
 
-- Il logo si carica da \`${LOGO}\` (risponde subito, senza redirect); i link puntano a ${SITE}; il contatto
-  in fondo è ${CONTACT}.
-- Le variabili di Supabase (\`{{ .ConfirmationURL }}\`, \`{{ .Email }}\`, \`{{ .NewEmail }}\`, \`{{ .Token }}\`) vanno
-  lasciate come sono: Supabase le riempie a ogni invio.
+## Lingue
+
+Ogni file contiene l'email intera in ${LANGS.length} lingue (${LANGS.map((x) => x.code).join(', ')}). Supabase ne manda **una sola**,
+quella dell'account di chi la riceve: \`{{ if eq .Data.lang "en" }}…{{ else }}italiano{{ end }}\`. \`.Data\` sono i
+dati dell'account (user_metadata): l'app vi salva \`lang\` alla registrazione (lingua del browser, inglese se non è
+tra le cinque), dal profilo e negli inviti (la lingua scelta da chi invita). Gli account creati prima, senza lingua,
+ricevono l'italiano.
+
+## Oggetti da incollare
+
+Anche l'oggetto sceglie la lingua. Incolla la riga intera nel campo *Subject*; se Supabase non la accettasse, usa la
+versione italiana della tabella.
+
+${subjects}
+
+## Note
+
+- Il logo si carica da \`${LOGO}\` (risponde subito, senza redirect); i link puntano a ${SITE}; il contatto in
+  fondo è ${CONTACT}.
+- Le variabili di Supabase (\`{{ .ConfirmationURL }}\`, \`{{ .Email }}\`, \`{{ .NewEmail }}\`, \`{{ .Token }}\`,
+  \`{{ .Data.lang }}\`) vanno lasciate come sono: Supabase le riempie a ogni invio.
 - In **Authentication → URL Configuration** il *Site URL* deve essere ${SITE} e tra i *Redirect URLs* deve esserci
   \`${SITE}/**\`: i link di conferma portano lì.
-- File generati da \`node scripts/build-email-templates.mjs\` (stesso layout delle email delle funzioni): dopo una
-  modifica rigenerali e incollali di nuovo.
+- Tutti i testi sono in \`supabase/functions/_shared/mail-texts.ts\` (gli stessi delle email dell'app). Dopo una
+  modifica: \`node scripts/build-email-templates.mjs\`, poi incolla di nuovo i file e gli oggetti.
 `)
-console.log(TEMPLATES.map((t) => `${t.file} → ${t.supabase}: "${t.subject}"`).join('\n'))
+console.log(TEMPLATES.map((t) => `${t.file} → ${t.supabase}`).join('\n'))

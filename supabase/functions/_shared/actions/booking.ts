@@ -1,9 +1,10 @@
 // deno-lint-ignore-file no-explicit-any
 import type { ToolDef } from '../common.ts'
-import { mailCustomer } from './mail.ts'
+import { mailCustomer, nt } from './mail.ts'
 import { emit } from './events.ts'
 import type { ActionCtx, ActionDef, ActionRow, ExecOutcome, ToolOutcome } from './index.ts'
 import { langOf, t as tGeneric } from './texts.ts'
+import { tm } from '../mail-texts.ts'
 import type { Block } from './blocks.ts'
 import { busyBetween, createEvent, deleteEvent, GcalError, updateEvent, type Busy } from './gcal.ts'
 import { addDays, dayLabel, dowOf, fromMin, isYmd, localParts, normHm, shortDayLabel, toMin, validZone, zonedToUtc } from './time.ts'
@@ -115,6 +116,22 @@ const L: Record<string, Record<string, (...a: any[]) => string>> = {
     mail_subject: (s, w) => `Réservation confirmée : ${s}, ${w}`,
     mail_intro: (b) => `ta réservation chez ${b} est confirmée.`,
     mail_hint: () => 'Pour la modifier ou l’annuler, écris à l’assistant avec ton code de réservation.',
+  },
+  es: {
+    title_book: () => 'Confirma la reserva', title_move: () => 'Confirma el cambio de hora', title_cancel: () => 'Confirma la cancelación',
+    confirm: () => 'Confirmar', cancel: () => 'Cancelar', at: (d, h) => `${d} a las ${h}`, from_to: (d, a, b) => `${d}, ${a}–${b}`,
+    booked: (s, w, c, mail) => `¡Hecho! Te esperamos ${w} para ${s}. Tu código de reserva es ${c}: guárdalo, lo necesitas para cambiarla o cancelarla.${mail ? ' También te he enviado una confirmación por correo.' : ''}`,
+    moved: (w, c) => `Hecho: la cita pasa a ${w}. El código sigue siendo ${c}.`,
+    cancelled: (w) => `Hecho: la cita del ${w} está cancelada.`,
+    taken: () => 'Lo siento, esa hora se acaba de ocupar. Estas son las primeras horas que siguen libres:',
+    taken_none: () => 'Lo siento, esa hora se acaba de ocupar y no veo más huecos libres en los próximos días. ¿Busco más adelante?',
+    card_booked: () => 'Reserva confirmada', card_moved: () => 'Cita cambiada', card_cancelled: () => 'Cita cancelada',
+    code: (c) => `Código ${c}`, was: (w) => `Antes: ${w}`,
+    done_book: () => 'Confirmada', done_move: () => 'Cambiada', done_cancel: () => 'Cancelada', move: () => 'Cambiar', drop: () => 'Cancelar',
+    move_msg: (c) => `Quiero cambiar la reserva ${c}`, drop_msg: (c) => `Quiero cancelar la reserva ${c}`,
+    mail_subject: (s, w) => `Reserva confirmada: ${s}, ${w}`,
+    mail_intro: (b) => `tu reserva en ${b} está confirmada.`,
+    mail_hint: () => 'Para cambiarla o cancelarla, escribe al asistente indicando tu código de reserva.',
   },
 }
 const T = (lang: string) => L[lang] || L.it
@@ -248,7 +265,7 @@ async function ownBooking(ctx: ActionCtx, row: ActionRow, code: unknown, contact
 }
 
 // ------------------------------------------------------------------ tools
-const LANG = { type: 'string', description: 'Lingua in cui scrive l\'utente (it, en, de, fr…)' }
+const LANG = { type: 'string', description: 'Lingua in cui scrive l\'utente (it, en, de, fr, es…)' }
 const TOOLS: ToolDef[] = [
   {
     name: 'check_availability',
@@ -467,7 +484,7 @@ export const bookingAction: ActionDef = {
     const who = [run.customer_name, run.customer_contact].filter(Boolean).join(' · ')
     const fail = (code: string, error: string, extra: Partial<ExecOutcome> = {}): ExecOutcome => ({
       ok: false, code, error, text: failText,
-      notify: { subject: 'Operazione non riuscita', title: `Una richiesta di ${run.customer_name || 'un cliente'} non è andata a buon fine`, lines: [opLabel(run.operation), ...(run.summary?.lines || []), `Motivo tecnico: ${error}`, 'Ricontatta il cliente se serve.'] },
+      notify: { subject: nt('n_failed_subject'), title: nt('n_failed_title', { customer: run.customer_name || ((l: string) => tm(l, 'n_a_customer')) }), lines: [opLabel(run.operation), ...(run.summary?.lines || []), nt('n_reason', { error }), nt('n_call_back')] },
       ...extra,
     } as ExecOutcome)
 
@@ -510,7 +527,7 @@ export const bookingAction: ActionDef = {
           ok: true, text: T(lang).booked(svc.name, w, booking.code, mailed),
           after: receipt(lang, T(lang).done_book(), booking.code, true),
           result: { booking_id: booking.id, code: booking.code, start: booking.start_at, end: booking.end_at, customer_email: mailed },
-          notify: { subject: 'Nuova prenotazione', title: `${run.customer_name || 'Un cliente'} ha prenotato ${svc.name}`, lines: [`Quando: ${when(i.date, i.time, 'it')}`, `Cliente: ${who}`, `Codice: ${booking.code}`, i.notes ? `Note: ${i.notes}` : ''], replyTo: booking.customer_contact },
+          notify: { subject: nt('n_booked_subject'), title: nt('n_booked_title', { customer: someone(run.customer_name), service: svc.name }), lines: [nt('n_when', { when: (l: string) => when(i.date, i.time, l) }), nt('n_who', { who }), nt('n_code', { code: booking.code }), i.notes ? nt('n_notes', { notes: i.notes }) : ''], replyTo: booking.customer_contact },
         }
       }
 
@@ -545,17 +562,17 @@ export const bookingAction: ActionDef = {
           ok: true, text: T(lang).moved(w, b.code),
           after: receipt(lang, T(lang).done_move(), b.code, true),
           result: { booking_id: b.id, code: b.code, from: prev.start_at, to: next.start_at },
-          notify: { subject: 'Prenotazione spostata', title: `${b.customer_name || 'Un cliente'} ha spostato un appuntamento`, lines: [`${b.service_name}: da ${bookingView(b, cfg.tz, 'it').when} a ${when(i.date, i.time, 'it')}`, `Cliente: ${who}`, `Codice: ${b.code}`], replyTo: b.customer_contact },
+          notify: { subject: nt('n_moved_subject'), title: nt('n_moved_title', { customer: someone(b.customer_name) }), lines: [nt('n_move_line', { service: b.service_name, from: (l: string) => bookingView(b, cfg.tz, l).when, to: (l: string) => when(i.date, i.time, l) }), nt('n_who', { who }), nt('n_code', { code: b.code })], replyTo: b.customer_contact },
         }
       }
 
       if (run.operation === 'cancel') {
         if (ctx.isTest) return { ok: true, text: tGeneric(lang, 'test'), after: receipt(lang, T(lang).done_cancel(), b.code, false), result: { simulated: true } }
         await ctx.sb.from('wa_bookings').update({ status: 'cancelled', cancelled_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', b.id)
-        let calendarNote = ''
+        let calendarNote = '', calendarError = ''
         if (b.calendar_event_id) {
           try { await deleteEvent(cfg.calendarId, b.calendar_event_id) }
-          catch (e) { calendarNote = `L'evento nel calendario non è stato cancellato (${(e as Error).message}): toglilo a mano.`; console.error('booking cancel event', (e as Error).message) }
+          catch (e) { calendarError = (e as Error).message; calendarNote = tm('it', 'n_calendar_left', { error: calendarError }); console.error('booking cancel event', calendarError) }
         }
         emit(ctx.sb, ctx.client, 'booking.cancelled', bookingEvent(b, { cancelled_by: 'customer', channel: ctx.channel }))
         await mailCustomer('cancelled', b, ctx.client, row.config, lang).catch((e) => console.error('booking mail', e.message))
@@ -563,7 +580,7 @@ export const bookingAction: ActionDef = {
           ok: true, text: T(lang).cancelled(was.when),
           after: receipt(lang, T(lang).done_cancel(), b.code, false),
           result: { booking_id: b.id, code: b.code, ...(calendarNote ? { warning: calendarNote } : {}) },
-          notify: { subject: 'Prenotazione cancellata', title: `${b.customer_name || 'Un cliente'} ha cancellato un appuntamento`, lines: [`${b.service_name}: ${bookingView(b, cfg.tz, 'it').when}`, `Cliente: ${who}`, `Codice: ${b.code}`, calendarNote], replyTo: b.customer_contact },
+          notify: { subject: nt('n_cancelled_subject'), title: nt('n_cancelled_title', { customer: someone(b.customer_name) }), lines: [nt('n_cancel_line', { service: b.service_name, when: (l: string) => bookingView(b, cfg.tz, l).when }), nt('n_who', { who }), nt('n_code', { code: b.code }), calendarError ? nt('n_calendar_left', { error: calendarError }) : ''], replyTo: b.customer_contact },
         }
       }
       return fail('unknown_operation', `Operazione sconosciuta: ${run.operation}`)
@@ -579,7 +596,9 @@ const bookingEvent = (b: any, extra: Record<string, unknown> = {}) => ({
   code: b.code, service: b.service_name, start: b.start_at, end: b.end_at, timezone: b.timezone, customer_name: b.customer_name || null,
   customer_contact: b.customer_contact || null, notes: b.notes || null, conversation_id: b.conversation_id || null, ...extra,
 })
-const opLabel = (op: string) => ({ book: 'Nuova prenotazione', reschedule: 'Spostamento', cancel: 'Cancellazione' } as any)[op] || op
+const opLabel = (op: string) => (['book', 'reschedule', 'cancel'].includes(op) ? nt(`n_op_${op}`) : op)
+/** The customer's name in a notification, or "A customer" in the reader's language. */
+const someone = (name: unknown) => String(name || '').trim() || ((l: string) => tm(l, 'n_customer'))
 
 /** The time was taken between the summary and the confirmation: the visitor gets the next free times right away. */
 async function slotTaken(ctx: ActionCtx, row: ActionRow, cfg: Cfg, svc: Svc, ymd: string, lang: string, exclude?: { bookingId?: string; eventId?: string | null }): Promise<ExecOutcome> {

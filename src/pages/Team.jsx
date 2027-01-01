@@ -6,6 +6,7 @@ import { useAuth, ROLE_LABEL } from '../lib/auth'
 import { APP_URL } from '../lib/brand'
 import { Modal, ConfirmModal, Toast, useToast, EmptyState, Spinner } from '../components/ui'
 import { fmtDate, fmtDateTime } from '../lib/utils'
+import { LANGS, pickLang } from '../lib/lang'
 
 /**
  * Team of the organization in use.
@@ -66,17 +67,18 @@ export default function Team() {
   }
 
   // after creating / renewing: deliver it (send-invite function) and always show the link as a fallback
-  const showLink = async (inv, email, existing) => {
+  const showLink = async (inv, email, existing, lang) => {
     setLink({ email, token: inv.token, existing, result: null })
     let result
-    try { result = await callFunction('send-invite', { invite_id: inv.id, token: inv.token }) } catch (e) { result = { sent: false, missing: true, reason: e.message } }
+    // lang: the language of the email for a person without an account (who has one gets theirs)
+    try { result = await callFunction('send-invite', { invite_id: inv.id, token: inv.token, ...(lang ? { lang } : {}) }) } catch (e) { result = { sent: false, missing: true, reason: e.message } }
     setLink((l) => (l && l.token === inv.token ? { ...l, result } : l))
     load()
   }
   const renew = async (inv) => {
     const { data, error } = await supabase.rpc('wa_renew_invite', { p_invite: inv.id, p_days: 7 })
     if (error) return setToast(errMsg(error))
-    load(); showLink(data, inv.email, inv.target_existed)
+    load(); showLink(data, inv.email, inv.target_existed, inv.lang)
   }
 
   const saveOrgName = async () => {
@@ -228,7 +230,7 @@ export default function Team() {
         }} />
 
       <InviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} org={org} isOrgAdmin={isOrgAdmin} clients={clients} setToast={setToast}
-        onCreated={(inv, email) => { setInviteOpen(false); load(); showLink(inv, email, inv.target_existed) }} />
+        onCreated={(inv, email, lang) => { setInviteOpen(false); load(); showLink(inv, email, inv.target_existed, lang) }} />
       <AssignModal member={editAssign} onClose={() => setEditAssign(null)} clients={clients} current={editAssign ? assignedTo(editAssign.user_id) : []}
         onSave={async (ids) => { await rpc('wa_set_client_assignments', { p_org: org.id, p_user: editAssign.user_id, p_client_ids: ids }, 'Clienti aggiornati'); setEditAssign(null) }} />
       <LinkModal link={link} onClose={() => setLink(null)} setToast={setToast} />
@@ -370,7 +372,9 @@ function ClientChecklist({ clients, value, onChange }) {
 }
 
 function InviteModal({ open, onClose, org, isOrgAdmin, clients, onCreated, setToast }) {
-  const [f, setF] = useState({ email: '', role: 'collaborator', clients: [], days: 7 })
+  const { profile } = useAuth()
+  const myLang = pickLang(profile?.lang, 'it') // the inviter's own language, proposed first
+  const [f, setF] = useState({ email: '', role: 'collaborator', clients: [], days: 7, lang: myLang })
   const [busy, setBusy] = useState(false)
   const [mail, setMail] = useState(null) // { resend: boolean } | { missing: true }
   const [who, setWho] = useState({ email: '', kind: null }) // kind: checking | member | existing | new | unknown
@@ -384,7 +388,7 @@ function InviteModal({ open, onClose, org, isOrgAdmin, clients, onCreated, setTo
   }
   useEffect(() => {
     if (!open) return
-    setF({ email: '', role: 'collaborator', clients: [], days: 7 }); setWho({ email: '', kind: null })
+    setF({ email: '', role: 'collaborator', clients: [], days: 7, lang: myLang }); setWho({ email: '', kind: null })
     callFunction('send-invite', { mode: 'status' }).then(setMail, () => setMail({ missing: true }))
   }, [open])
   const submit = async (e) => {
@@ -394,7 +398,7 @@ function InviteModal({ open, onClose, org, isOrgAdmin, clients, onCreated, setTo
     const { data, error } = await supabase.rpc('wa_create_invite', { p_org: org.id, p_email: f.email.trim(), p_role: f.role, p_client_ids: f.role === 'admin' ? [] : f.clients, p_days: Number(f.days) })
     setBusy(false)
     if (error) return setToast(errMsg(error))
-    onCreated(data, f.email.trim().toLowerCase())
+    onCreated(data, f.email.trim().toLowerCase(), f.lang)
   }
   return (
     <Modal open={open} title={isOrgAdmin ? 'Invita nel team' : 'Invita un collaboratore'} onClose={onClose}>
@@ -424,6 +428,14 @@ function InviteModal({ open, onClose, org, isOrgAdmin, clients, onCreated, setTo
           <div className="field"><span className="label">Clienti</span>
             <ClientChecklist clients={clients} value={f.clients} onChange={(ids) => setF({ ...f, clients: ids })} />
             {!isOrgAdmin && <div className="hint">Puoi scegliere solo tra i clienti assegnati a te.</div>}
+          </div>
+        )}
+        {who.kind !== 'existing' && who.kind !== 'member' && (
+          <div className="field"><label className="label" htmlFor="inv-lang">Lingua dell’email d’invito</label>
+            <select id="inv-lang" className="select" style={{ maxWidth: 200 }} value={f.lang} onChange={(e) => setF({ ...f, lang: e.target.value })}>
+              {LANGS.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+            </select>
+            <div className="hint">Vale anche per il suo account, che potrà cambiarla dal profilo. Chi ha già un account riceve l’email nella sua lingua.</div>
           </div>
         )}
         <div className="field"><label className="label" htmlFor="inv-days">Il link scade dopo</label>

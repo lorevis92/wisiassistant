@@ -3,8 +3,10 @@ import { admin, json, err, CORS, requireClientAccess, emailStatus } from '../_sh
 import { checkCalendar, GcalError, serviceAccount } from '../_shared/actions/gcal.ts'
 import { ownerCancel, previewSlots, settings } from '../_shared/actions/booking.ts'
 import { saveSecret, secretsConfigured } from '../_shared/actions/secrets.ts'
-import { customerMail, mailSettings, ownerMail, sampleBooking, senderFor } from '../_shared/actions/mail.ts'
-import { sendEmail, requireServiceRole } from '../_shared/common.ts'
+import { customerMail, mailSettings, nt, ownerMail, sampleBooking, senderFor } from '../_shared/actions/mail.ts'
+import { sendEmail, requireServiceRole, getUser } from '../_shared/common.ts'
+import { accountLang } from '../_shared/langs.ts'
+import { assistantLang, tm } from '../_shared/mail-texts.ts'
 import { EVENTS, endpointsOf, payloadOf, redeliver, retryDue, rotateKey, sampleData, sendTest } from '../_shared/actions/events.ts'
 import { draftFromText, itemsOf, sayWith, testItem, type ApiItem } from '../_shared/actions/api.ts'
 
@@ -95,11 +97,15 @@ Deno.serve(async (req) => {
       case 'mail_test': {
         const row = await action()
         const config = { ...(row?.config || {}), mail: { ...(row?.config?.mail || {}), from_name: String(b.mail?.from_name ?? row?.config?.mail?.from_name ?? '').slice(0, 70), reply_to: String(b.mail?.reply_to ?? row?.config?.mail?.reply_to ?? '').slice(0, 300) }, ...(b.notify_email != null ? { notify_email: String(b.notify_email).slice(0, 300) } : {}) }
-        const lang = ['it', 'en', 'de', 'fr'].includes(String(client.language || '').slice(0, 2)) ? String(client.language).slice(0, 2) : 'it'
+        // the customer's email in the assistant's language, the owner's in the language of whoever is looking
+        const lang = assistantLang(client)
+        const me = await getUser(req).catch(() => null)
+        const ownLang = me ? accountLang((me as any).user_metadata) : lang
         const sample = sampleBooking(config, config.timezone || client.timezone || 'Europe/Rome')
         const cust = customerMail('booked', sample, client, config, lang)
-        const notice = { subject: 'Nuova prenotazione', title: `${sample.customer_name} ha prenotato ${sample.service_name}`, lines: [`Quando: ${cust.subject.split(': ').slice(1).join(': ')}`, `Cliente: ${sample.customer_name} · ${sample.customer_contact}`, `Codice: ${sample.code}`], replyTo: sample.customer_contact }
-        const own = ownerMail(notice, client, config, true)
+        const ownCust = customerMail('booked', sample, client, config, ownLang)
+        const notice = { subject: nt('n_booked_subject'), title: nt('n_booked_title', { customer: sample.customer_name, service: sample.service_name }), lines: [nt('n_when', { when: ownCust.subject.split(': ').slice(1).join(': ') }), nt('n_who', { who: `${sample.customer_name} · ${sample.customer_contact}` }), nt('n_code', { code: sample.code })], replyTo: sample.customer_contact }
+        const own = ownerMail(notice, client, config, true, ownLang)
         const ms = mailSettings(client, config)
         const sender = senderFor(client, config)
         if (b.mode === 'mail_preview') {
@@ -108,8 +114,8 @@ Deno.serve(async (req) => {
         const to = String(b.to || '').trim()
         if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/.test(to)) return err('Indirizzo email non valido')
         if (!emailStatus().configured) return err(emailStatus().reason || 'L’invio delle email non è configurato', 503)
-        await sendEmail([to], `[Prova] ${cust.subject}`, cust.html, cust.text, cust.attachments, { from: sender.from, replyTo: ms.replyTo })
-        await sendEmail([to], `[Prova] ${own.subject}`, own.html, own.text, [], { from: sender.from, replyTo: [sample.customer_contact] })
+        await sendEmail([to], `${tm(lang, 'n_test')} ${cust.subject}`, cust.html, cust.text, cust.attachments, { from: sender.from, replyTo: ms.replyTo })
+        await sendEmail([to], `${tm(ownLang, 'n_test')} ${own.subject}`, own.html, own.text, [], { from: sender.from, replyTo: [sample.customer_contact] })
         return json({ ok: true, from: sender.from, reply_to: ms.replyTo })
       }
       case 'secrets': {

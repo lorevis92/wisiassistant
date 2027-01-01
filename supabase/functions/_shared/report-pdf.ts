@@ -10,6 +10,8 @@
  * Brand: wa_clients.report_brand { logo_url, color } (migration 0020) replaces the WiSiAgent accent and mark.
  * Nothing about the report's data changes here: it only presents report.body_md and report.stats.
  */
+import { tm } from './mail-texts.ts'
+import { localeOf } from './langs.ts'
 import { PDFDocument, PDFName, PDFString, rgb, type PDFFont, type PDFImage, type PDFPage } from 'npm:pdf-lib@1.17.1'
 import fontkit from 'npm:@pdf-lib/fontkit@1.1.1'
 import REGULAR from './fonts/geist-regular.ts'
@@ -60,26 +62,30 @@ export function fontBytes() {
   return FONT_BYTES
 }
 
-export function fmtDay(d: string | Date | null | undefined, tz = 'Europe/Rome') {
+export function fmtDay(d: string | Date | null | undefined, tz = 'Europe/Rome', locale = 'it-IT') {
   if (!d) return ''
   const date = typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(`${d}T12:00:00Z`) : new Date(d)
   if (Number.isNaN(date.getTime())) return ''
-  try { return new Intl.DateTimeFormat('it-IT', { timeZone: tz, day: 'numeric', month: 'long', year: 'numeric' }).format(date) } catch { return date.toISOString().slice(0, 10) }
+  try { return new Intl.DateTimeFormat(locale, { timeZone: tz, day: 'numeric', month: 'long', year: 'numeric' }).format(date) } catch { return date.toISOString().slice(0, 10) }
 }
-export const periodLabel = (r: any, tz?: string) => (r.period_start && r.period_end ? `${fmtDay(r.period_start, tz)} – ${fmtDay(r.period_end, tz)}` : '')
-export const num = (v: unknown) => new Intl.NumberFormat('it-IT').format(Number(v) || 0)
+export const periodLabel = (r: any, tz?: string, locale = 'it-IT') => (r.period_start && r.period_end ? `${fmtDay(r.period_start, tz, locale)} – ${fmtDay(r.period_end, tz, locale)}` : '')
+export const num = (v: unknown, locale = 'it-IT') => new Intl.NumberFormat(locale).format(Number(v) || 0)
 
 /** Key figures shown in the PDF (and in the email): only what the report's stats contain. */
-export function keyFigures(stats: any) {
+/** Key figures of a report (PDF and email), in `lang` (mail-texts.ts; the PDF stays in Italian). */
+export function keyFigures(stats: any, lang = 'it') {
   const s = stats || {}
+  const T = (k: string, v: Record<string, unknown> = {}) => tm(lang, k, v)
+  const loc = localeOf(lang)
+  const n = (v: unknown) => num(v, loc)
   const out: { label: string; value: string; note?: string }[] = []
-  if (s.conversations !== undefined) out.push({ label: 'Conversazioni', value: num(s.conversations) })
-  if (s.user_messages !== undefined) out.push({ label: 'Domande dei visitatori', value: num(s.user_messages) })
-  if (s.answered_rate !== undefined && s.answered_rate !== null) out.push({ label: 'Domande con risposta', value: `${s.answered_rate}%`, note: s.no_answer ? `${num(s.no_answer)} senza risposta` : undefined })
-  if (s.thumbs_up !== undefined || s.thumbs_down !== undefined) out.push({ label: 'Feedback dei visitatori', value: `${num(s.thumbs_up)} positivi`, note: `${num(s.thumbs_down)} negativi` })
-  if (s.voice_messages) out.push({ label: 'Messaggi vocali', value: num(s.voice_messages), note: `${String(s.voice_minutes ?? 0).replace('.', ',')} minuti trascritti` })
-  if (s.escalations !== undefined) out.push({ label: 'Passate a un operatore', value: num(s.escalations), note: s.resolved_by_bot !== undefined ? `${num(s.resolved_by_bot)} risolte dall’assistente` : undefined })
-  if (s.leads !== undefined) out.push({ label: 'Contatti raccolti', value: num(s.leads) })
+  if (s.conversations !== undefined) out.push({ label: T('fig_conversations'), value: n(s.conversations) })
+  if (s.user_messages !== undefined) out.push({ label: T('fig_questions'), value: n(s.user_messages) })
+  if (s.answered_rate !== undefined && s.answered_rate !== null) out.push({ label: T('fig_answered'), value: `${s.answered_rate}%`, note: s.no_answer ? T('fig_no_answer', { n: n(s.no_answer) }) : undefined })
+  if (s.thumbs_up !== undefined || s.thumbs_down !== undefined) out.push({ label: T('fig_feedback'), value: T('fig_positive', { n: n(s.thumbs_up) }), note: T('fig_negative', { n: n(s.thumbs_down) }) })
+  if (s.voice_messages) out.push({ label: T('fig_voice'), value: n(s.voice_messages), note: T('fig_minutes', { n: new Intl.NumberFormat(loc).format(Number(s.voice_minutes ?? 0) || 0) }) })
+  if (s.escalations !== undefined) out.push({ label: T('fig_escalations'), value: n(s.escalations), note: s.resolved_by_bot !== undefined ? T('fig_resolved', { n: n(s.resolved_by_bot) }) : undefined })
+  if (s.leads !== undefined) out.push({ label: T('fig_leads'), value: n(s.leads) })
   return out
 }
 export const channelRows = (stats: any) =>

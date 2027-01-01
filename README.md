@@ -731,6 +731,25 @@ Crawler locale: `cd crawler && pip install -r requirements.txt && playwright ins
 - `wa_match_chunks` usa similarità coseno su HNSW; la soglia di confidenza per cliente decide quando il bot "non sa".
 - Per aggiungere un modello: una riga in `src/lib/models.js` (provider/id). Provider supportati in `supabase/functions/_shared/common.ts`.
 
+## Lingue delle email
+
+Tutte le email escono nella lingua di chi le riceve: italiano, inglese, tedesco, francese o spagnolo.
+
+- **Lingua dell'utente:** salvata con l'account (`user_metadata.lang`). Alla registrazione si prende quella del
+  browser (inglese se non è tra le cinque); si cambia da Impostazioni → Profilo → Lingua. Gli account creati prima
+  non ce l'hanno e restano in italiano. Pronta per il sito e l'app (`src/lib/lang.js`), che non sono ancora tradotti.
+- **Email dell'account** (conferma, invito, link di accesso, cambio email, nuova password, codice): modelli di Supabase
+  con tutte le lingue, ne parte una sola (`docs/email-templates/LEGGIMI.md`).
+- **Inviti:** chi non ha un account riceve la lingua scelta da chi invita (proposta la sua); chi ce l'ha, la propria.
+- **Lista d'attesa:** la lingua del browser al momento dell'iscrizione (`wa_waitlist.lang`, migrazione 0041).
+- **Avvisi** (operatore richiesto, notifiche delle prenotazioni e delle azioni): la lingua dell'account di ogni
+  destinatario, altrimenti quella dell'assistente.
+- **Prenotazioni al cliente finale:** la lingua della conversazione (anche spagnolo). **Risposte via email a un
+  visitatore:** la lingua dell'assistente, altrimenti quella della conversazione.
+- **Report:** l'email è nella lingua dell'assistente; testo e PDF restano come sono generati (in italiano).
+- **Un solo posto per i testi:** `supabase/functions/_shared/mail-texts.ts`; le lingue sono in `langs.ts` (una riga
+  per aggiungerne una, poi il suo blocco di testi).
+
 ## Nome e dominio
 
 Nome, ecosistema, contatto e indirizzo pubblico sono in un solo posto per parte:

@@ -1,3 +1,4 @@
+import { accountLang } from './lang'
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { supabase } from './supabase'
 
@@ -50,6 +51,8 @@ export function profileOf(user) {
     first: first || name.split(/\s+/)[0] || '', last, name,
     display: name || email.split('@')[0], email,
     avatar: typeof md.avatar_url === 'string' && md.avatar_url ? md.avatar_url : null,
+    // language of the account (lib/lang.js): emails today, the whole app later; Italian for accounts without one
+    lang: accountLang(md),
   }
 }
 

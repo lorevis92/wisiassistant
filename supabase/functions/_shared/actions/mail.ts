@@ -2,6 +2,9 @@
 import { appUrl, fromAddress } from '../brand.ts'
 import { emailStatus, sendEmail, type EmailAttachment } from '../common.ts'
 import { escHtml } from '../email.ts'
+import { localeOf, pickLang, type Lang } from '../langs.ts'
+import { assistantLang, tm } from '../mail-texts.ts'
+import { byLanguage } from '../recipient-lang.ts'
 import { localParts, zonedToUtc } from './time.ts'
 
 /**
@@ -16,6 +19,9 @@ import { localParts, zonedToUtc } from './time.ts'
  *  - Look: the business's logo (wa_clients.report_brand: the client's logo) and colour (report_brand.color, else the
  *    widget colour), name as a monogram when there is no logo; button and link colours are chosen to stay readable.
  *  - The customer's email has service, date, time, code, how to move or cancel, and an .ics file for the calendar.
+ *
+ * Languages: every text is in ../mail-texts.ts. The customer reads the language of the conversation; the owner's
+ * notification is written in each recipient's own language (their account's, otherwise the assistant's).
  *
  * Own domain (future, not built): config.mail.sender = { kind: 'own_domain', domain, address, status }. senderFor() is
  * the one place that picks the address: once a domain is verified on the email provider it returns that address
@@ -190,101 +196,49 @@ export function bookingIcs(b: any, look: Look, opts: { method: 'PUBLISH' | 'CANC
 
 // ------------------------------------------------------------------ customer emails
 export type CustomerKind = 'booked' | 'moved' | 'cancelled'
-const LOCALE: Record<string, string> = { it: 'it-IT', en: 'en-GB', de: 'de-DE', fr: 'fr-FR' }
-const CM: Record<string, Record<string, (...a: any[]) => string>> = {
-  it: {
-    s_booked: (s, d) => `Prenotazione confermata: ${s}, ${d}`, s_moved: (s, d) => `Appuntamento spostato: ${s}, ${d}`, s_cancelled: (s, d) => `Appuntamento cancellato: ${s}, ${d}`,
-    t_booked: () => 'La tua prenotazione è confermata', t_moved: () => 'Il tuo appuntamento è stato spostato', t_cancelled: () => 'Il tuo appuntamento è cancellato',
-    hi: (n) => (n ? `Ciao ${n},` : 'Ciao,'),
-    i_booked: (b) => `ecco il riepilogo del tuo appuntamento da ${b}.`, i_moved: (b) => `il tuo appuntamento da ${b} ha un nuovo orario.`, i_cancelled: (b) => `il tuo appuntamento da ${b} è stato cancellato.`,
-    service: () => 'Servizio', date: () => 'Data', time: () => 'Ora', code: () => 'Codice della prenotazione',
-    how: (reply) => `Per spostarla o cancellarla ${reply ? 'rispondi a questa email oppure ' : ''}scrivi all’assistente sul nostro sito indicando il codice della prenotazione.`,
-    ics: () => 'In allegato trovi il file per aggiungere l’appuntamento al tuo calendario.',
-    ics_cancel: () => 'Se l’avevi aggiunto al calendario, apri l’allegato per toglierlo.',
-    again: (reply) => `Se vuoi un nuovo appuntamento ${reply ? 'rispondi a questa email oppure ' : ''}scrivi all’assistente sul nostro sito.`,
-    footer: (b) => `${b} · Hai ricevuto questa email per una prenotazione fatta con questo indirizzo.`,
-    owner_cancelled: (b) => `${b} ha dovuto cancellare il tuo appuntamento. Ci scusiamo per l’inconveniente.`,
-  },
-  en: {
-    s_booked: (s, d) => `Booking confirmed: ${s}, ${d}`, s_moved: (s, d) => `Appointment moved: ${s}, ${d}`, s_cancelled: (s, d) => `Appointment cancelled: ${s}, ${d}`,
-    t_booked: () => 'Your booking is confirmed', t_moved: () => 'Your appointment has been moved', t_cancelled: () => 'Your appointment is cancelled',
-    hi: (n) => (n ? `Hi ${n},` : 'Hi,'),
-    i_booked: (b) => `here is the summary of your appointment at ${b}.`, i_moved: (b) => `your appointment at ${b} has a new time.`, i_cancelled: (b) => `your appointment at ${b} has been cancelled.`,
-    service: () => 'Service', date: () => 'Date', time: () => 'Time', code: () => 'Booking code',
-    how: (reply) => `To move or cancel it, ${reply ? 'reply to this email or ' : ''}write to the assistant on our website with your booking code.`,
-    ics: () => 'The attached file adds the appointment to your calendar.',
-    ics_cancel: () => 'If you added it to your calendar, open the attachment to remove it.',
-    again: (reply) => `For a new appointment, ${reply ? 'reply to this email or ' : ''}write to the assistant on our website.`,
-    footer: (b) => `${b} · You received this email for a booking made with this address.`,
-    owner_cancelled: (b) => `${b} had to cancel your appointment. We apologise for the inconvenience.`,
-  },
-  de: {
-    s_booked: (s, d) => `Buchung bestätigt: ${s}, ${d}`, s_moved: (s, d) => `Termin verschoben: ${s}, ${d}`, s_cancelled: (s, d) => `Termin abgesagt: ${s}, ${d}`,
-    t_booked: () => 'Deine Buchung ist bestätigt', t_moved: () => 'Dein Termin wurde verschoben', t_cancelled: () => 'Dein Termin ist abgesagt',
-    hi: (n) => (n ? `Hallo ${n},` : 'Hallo,'),
-    i_booked: (b) => `hier ist die Übersicht deines Termins bei ${b}.`, i_moved: (b) => `dein Termin bei ${b} hat eine neue Uhrzeit.`, i_cancelled: (b) => `dein Termin bei ${b} wurde abgesagt.`,
-    service: () => 'Leistung', date: () => 'Datum', time: () => 'Uhrzeit', code: () => 'Buchungscode',
-    how: (reply) => `Um ihn zu verschieben oder abzusagen, ${reply ? 'antworte auf diese E-Mail oder ' : ''}schreib dem Assistenten auf unserer Website mit deinem Buchungscode.`,
-    ics: () => 'Mit der angehängten Datei fügst du den Termin deinem Kalender hinzu.',
-    ics_cancel: () => 'Wenn du ihn in deinen Kalender eingetragen hast, öffne den Anhang, um ihn zu entfernen.',
-    again: (reply) => `Für einen neuen Termin ${reply ? 'antworte auf diese E-Mail oder ' : ''}schreib dem Assistenten auf unserer Website.`,
-    footer: (b) => `${b} · Du erhältst diese E-Mail wegen einer Buchung mit dieser Adresse.`,
-    owner_cancelled: (b) => `${b} musste deinen Termin leider absagen. Entschuldige die Unannehmlichkeiten.`,
-  },
-  fr: {
-    s_booked: (s, d) => `Réservation confirmée : ${s}, ${d}`, s_moved: (s, d) => `Rendez-vous déplacé : ${s}, ${d}`, s_cancelled: (s, d) => `Rendez-vous annulé : ${s}, ${d}`,
-    t_booked: () => 'Ta réservation est confirmée', t_moved: () => 'Ton rendez-vous a été déplacé', t_cancelled: () => 'Ton rendez-vous est annulé',
-    hi: (n) => (n ? `Bonjour ${n},` : 'Bonjour,'),
-    i_booked: (b) => `voici le récapitulatif de ton rendez-vous chez ${b}.`, i_moved: (b) => `ton rendez-vous chez ${b} a un nouvel horaire.`, i_cancelled: (b) => `ton rendez-vous chez ${b} a été annulé.`,
-    service: () => 'Prestation', date: () => 'Date', time: () => 'Heure', code: () => 'Code de réservation',
-    how: (reply) => `Pour le déplacer ou l’annuler, ${reply ? 'réponds à cet e-mail ou ' : ''}écris à l’assistant sur notre site avec ton code de réservation.`,
-    ics: () => 'Le fichier joint ajoute le rendez-vous à ton calendrier.',
-    ics_cancel: () => 'Si tu l’avais ajouté à ton calendrier, ouvre la pièce jointe pour le retirer.',
-    again: (reply) => `Pour un nouveau rendez-vous, ${reply ? 'réponds à cet e-mail ou ' : ''}écris à l’assistant sur notre site.`,
-    footer: (b) => `${b} · Tu as reçu cet e-mail pour une réservation faite avec cette adresse.`,
-    owner_cancelled: (b) => `${b} a dû annuler ton rendez-vous. Nous nous excusons pour la gêne occasionnée.`,
-  },
-}
-const CMT = (lang: string) => CM[lang] || CM.it
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 /** Date and time of a booking in the business's time zone: "sabato 20 dicembre 2026", "11:00–11:30". */
 function dateTime(b: any, lang: string) {
   const tz = b.timezone || 'Europe/Rome'
   const s = Date.parse(b.start_at), e = Date.parse(b.end_at)
-  const date = new Intl.DateTimeFormat(LOCALE[lang] || 'it-IT', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(s))
+  const date = new Intl.DateTimeFormat(localeOf(lang), { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(s))
   return { date: cap(date), short: localParts(s, tz).ymd, time: `${localParts(s, tz).hm}–${localParts(e, tz).hm}` }
 }
 
 /** The customer's email for a booking (built, not sent): used by the sending and by the preview in the app. */
-export function customerMail(kind: CustomerKind, b: any, client: any, config: any, lang: string, opts: { byOwner?: boolean } = {}) {
-  const L = CMT(lang)
+export function customerMail(kind: CustomerKind, b: any, client: any, config: any, language: string, opts: { byOwner?: boolean } = {}) {
+  const lang = pickLang(language, assistantLang(client))
+  const T = (k: string, v: Record<string, unknown> = {}) => tm(lang, k, v)
   const look = businessLook(client, config)
   const ms = mailSettings(client, config)
   const reply = ms.replyTo.length > 0
   const dt = dateTime(b, lang)
   const name = String(b.customer_name || '').trim().split(/\s+/)[0] || ''
-  const intro = `${L.hi(name)} ${kind === 'cancelled' && opts.byOwner ? L.owner_cancelled(look.name).replace(/^./, (c) => c.toLowerCase()) : L[`i_${kind}`](look.name)}`
+  const business = look.name
+  const lower = (x: string) => x.replace(/^./, (c) => c.toLowerCase())
+  const intro = `${name ? T('bk_hi_name', { name }) : T('bk_hi')} ${kind === 'cancelled' && opts.byOwner ? lower(T('bk_i_owner_cancelled', { business })) : T(`bk_i_${kind}`, { business })}`
+  const subject = T(`bk_s_${kind}`, { service: b.service_name, date: dt.date })
   const mail: BizMail = {
     lang,
-    preheader: L[`s_${kind}`](b.service_name, dt.date),
-    title: L[`t_${kind}`](),
+    preheader: subject,
+    title: T(`bk_t_${kind}`),
     intro,
-    details: [[L.service(), b.service_name], [L.date(), dt.date], [L.time(), dt.time]],
-    code: kind === 'cancelled' ? undefined : { label: L.code(), value: b.code },
-    paras: kind === 'cancelled' ? [L.again(reply), L.ics_cancel()] : [L.how(reply), L.ics()],
-    footer: L.footer(look.name),
+    details: [[T('bk_service'), b.service_name], [T('bk_date'), dt.date], [T('bk_time'), dt.time]],
+    code: kind === 'cancelled' ? undefined : { label: T('bk_code'), value: b.code },
+    paras: kind === 'cancelled' ? [T(reply ? 'bk_again_reply' : 'bk_again'), T('bk_ics_cancel')] : [T(reply ? 'bk_how_reply' : 'bk_how'), T('bk_ics')],
+    footer: T('bk_footer', { business }),
   }
-  if (kind === 'cancelled') mail.details!.push([L.code(), b.code])
+  if (kind === 'cancelled') mail.details!.push([T('bk_code'), b.code])
   const ics = bookingIcs(b, look, {
     method: kind === 'cancelled' ? 'CANCEL' : 'PUBLISH',
     summary: `${b.service_name} · ${look.name}`,
-    description: `${L.service()}: ${b.service_name}\n${L.code()}: ${b.code}\n${L.how(false)}`,
+    description: `${T('bk_service')}: ${b.service_name}\n${T('bk_code')}: ${b.code}\n${T('bk_how')}`,
   })
   return {
-    subject: L[`s_${kind}`](b.service_name, dt.date),
+    subject,
     html: bizHtml(mail, look), text: bizText(mail, look),
-    attachments: [{ filename: kind === 'cancelled' ? 'annullamento.ics' : 'appuntamento.ics', content: ics, contentType: `text/calendar; charset=utf-8; method=${kind === 'cancelled' ? 'CANCEL' : 'PUBLISH'}` }] as EmailAttachment[],
+    attachments: [{ filename: T(kind === 'cancelled' ? 'bk_file_cancelled' : 'bk_file_booked'), content: ics, contentType: `text/calendar; charset=utf-8; method=${kind === 'cancelled' ? 'CANCEL' : 'PUBLISH'}` }] as EmailAttachment[],
     look,
   }
 }
@@ -299,21 +253,37 @@ export async function mailCustomer(kind: CustomerKind, b: any, client: any, conf
 }
 
 // ------------------------------------------------------------------ owner notifications
-export type OwnerNotice = { subject: string; title: string; lines: string[]; replyTo?: string | null }
+/**
+ * A notification to the owner, written once and read in each recipient's language: a text is either a key of
+ * mail-texts.ts with its values ({ k, v }; a value can depend on the language, e.g. a date) or a plain string that is
+ * already in its final language (what the customer wrote, a summary shown in the chat).
+ */
+export type NoticeText = string | { k: string; v?: Record<string, unknown | ((lang: Lang) => string)> }
+export type OwnerNotice = { subject: NoticeText; title: NoticeText; lines: NoticeText[]; replyTo?: string | null }
+export const nt = (k: string, v?: Record<string, unknown | ((lang: Lang) => string)>): NoticeText => ({ k, v })
+export function noticeText(x: NoticeText | null | undefined, lang: Lang): string {
+  if (!x) return ''
+  if (typeof x === 'string') return x
+  const v: Record<string, unknown> = {}
+  for (const [k, val] of Object.entries(x.v || {})) v[k] = typeof val === 'function' ? (val as (l: Lang) => string)(lang) : val
+  return tm(lang, x.k, v)
+}
 
-/** The owner's notification (built, not sent). withButton: the recipient has an account in the organisation. */
-export function ownerMail(n: OwnerNotice, client: any, config: any, withButton: boolean) {
+/** The owner's notification (built, not sent) in `lang`. withButton: the recipient has an account in the organisation. */
+export function ownerMail(n: OwnerNotice, client: any, config: any, withButton: boolean, lang: Lang = assistantLang(client)) {
   const look = businessLook(client, config)
   const customer = isEmail(n.replyTo) ? String(n.replyTo).trim() : ''
   const app = appUrl()
+  const title = noticeText(n.title, lang)
   const mail: BizMail = {
-    preheader: n.title,
-    title: n.title,
-    paras: [...n.lines.filter(Boolean), customer ? `Rispondi a questa email per scrivere direttamente al cliente (${customer}).` : ''],
-    button: withButton && app ? { label: 'Apri le prenotazioni', url: `${app}/clients/${client.id}/integrations/google-calendar` } : undefined,
-    footer: `Ricevi questa email perché è l’indirizzo per le notifiche delle prenotazioni di ${look.name}.`,
+    lang,
+    preheader: title,
+    title,
+    paras: [...n.lines.map((l) => noticeText(l, lang)).filter(Boolean), customer ? tm(lang, 'own_reply', { customer }) : ''],
+    button: withButton && app ? { label: tm(lang, 'own_btn'), url: `${app}/clients/${client.id}/integrations/google-calendar` } : undefined,
+    footer: tm(lang, 'own_footer', { business: look.name }),
   }
-  return { subject: `[${look.name}] ${n.subject}`, html: bizHtml(mail, look), text: bizText(mail, look), customer }
+  return { subject: `[${look.name}] ${noticeText(n.subject, lang)}`, html: bizHtml(mail, look), text: bizText(mail, look), customer }
 }
 
 /** Addresses (lower case) of people with an account in the client's organisation. */
@@ -323,17 +293,20 @@ async function orgAccounts(sb: any, client: any): Promise<Set<string>> {
   return new Set((data || []).map((r: any) => String(r.email || '').trim().toLowerCase()).filter(Boolean))
 }
 
-/** Sends the owner's notification: recipients with an account get the version with the button, the others without. */
+/** Sends the owner's notification in each recipient's language: those with an account get the button, the others not. */
 export async function notifyOwnerMail(sb: any, client: any, config: any, n: OwnerNotice) {
   const to = mailSettings(client, config).notifyTo
   if (!to.length || !emailStatus().configured) return
   const members = await orgAccounts(sb, client).catch(() => new Set<string>())
-  const groups = [to.filter((x) => members.has(x.toLowerCase())), to.filter((x) => !members.has(x.toLowerCase()))]
   const from = senderFor(client, config).from
-  for (const [i, list] of groups.entries()) {
-    if (!list.length) continue
-    const m = ownerMail(n, client, config, i === 0)
-    await sendEmail(list, m.subject, m.html, m.text, [], { from, replyTo: m.customer ? [m.customer] : [] })
+  // one email per language (the recipient's account, otherwise the assistant's) and per button / no button
+  for (const [lang, list] of await byLanguage(sb, to, assistantLang(client)).catch(() => [[assistantLang(client), to]] as [Lang, string[]][])) {
+    const groups = [list.filter((x) => members.has(x.toLowerCase())), list.filter((x) => !members.has(x.toLowerCase()))]
+    for (const [i, part] of groups.entries()) {
+      if (!part.length) continue
+      const m = ownerMail(n, client, config, i === 0, lang)
+      await sendEmail(part, m.subject, m.html, m.text, [], { from, replyTo: m.customer ? [m.customer] : [] })
+    }
   }
 }
 
