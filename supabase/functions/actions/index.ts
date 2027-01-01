@@ -6,7 +6,7 @@ import { saveSecret, secretsConfigured } from '../_shared/actions/secrets.ts'
 import { customerMail, mailSettings, ownerMail, sampleBooking, senderFor } from '../_shared/actions/mail.ts'
 import { sendEmail, requireServiceRole } from '../_shared/common.ts'
 import { EVENTS, endpointsOf, payloadOf, redeliver, retryDue, rotateKey, sampleData, sendTest } from '../_shared/actions/events.ts'
-import { itemsOf, testItem, type ApiItem } from '../_shared/actions/api.ts'
+import { draftFromText, itemsOf, sayWith, testItem, type ApiItem } from '../_shared/actions/api.ts'
 
 /**
  * Impostazioni › Azioni (members with access to the client). The configuration itself is saved by the app in
@@ -27,6 +27,10 @@ import { itemsOf, testItem, type ApiItem } from '../_shared/actions/api.ts'
  *  - webhook_retry  (service role, job wa_webhook_retries)     → tries again the failed deliveries whose time has come
  *  - api_test       { client_id, item, sample, secret?, confirm_write?, question? } → calls a draft API action with
  *                                                                  sample data: answer, fields, what the assistant would say
+ *  - api_says       { client_id, item: { name, when, mode }, fields: { label: value }, question? } → the example answer
+ *                                                                  of Prova, again at every tick (no call to the system)
+ *  - api_draft      { client_id, text, goal }                  → "Incolla e ci pensiamo noi": a draft of the guided form
+ *                                                                  (keys are removed before the model reads the text)
  *  - set_secret     { client_id, action_id, name, value }      → stores an encrypted credential (API keys of the actions)
  *  - delete_secret  { client_id, action_id, name }
  * Deploy: supabase functions deploy actions
@@ -138,6 +142,19 @@ Deno.serve(async (req) => {
         const item = { ...raw, id: /^[a-z0-9]{4,20}$/.test(String(raw.id)) ? raw.id : 'draft' } as ApiItem
         const sample = b.sample && typeof b.sample === 'object' ? b.sample : {}
         return json(await testItem(sb, client, row, item, sample, { secret: typeof b.secret === 'string' ? b.secret.slice(0, 4000) : undefined, confirmWrite: b.confirm_write === true, question: typeof b.question === 'string' ? b.question.slice(0, 300) : undefined }))
+      }
+      case 'api_says': {
+        const it = b.item && typeof b.item === 'object' ? b.item : {}
+        const fields = Object.fromEntries(Object.entries(b.fields && typeof b.fields === 'object' ? b.fields : {}).slice(0, 30)
+          .map(([k, v]) => [String(k).slice(0, 60), String(v ?? '').slice(0, 300)]).filter(([, v]) => v))
+        const says = await sayWith(client, { name: String(it.name || '').slice(0, 80), when: String(it.when || '').slice(0, 500), mode: it.mode === 'write' ? 'write' : 'read' }, fields, typeof b.question === 'string' ? b.question : undefined)
+        return json({ says })
+      }
+      case 'api_draft': {
+        const text = String(b.text || '').trim()
+        if (text.length < 10) return err('Incolla un esempio di chiamata o un pezzo di documentazione')
+        try { return json(await draftFromText(client, text, String(b.goal || ''))) }
+        catch (e) { console.error('api draft', (e as Error).message); return json({ ok: false, code: 'model' }) }
       }
       case 'set_secret':
       case 'delete_secret': {

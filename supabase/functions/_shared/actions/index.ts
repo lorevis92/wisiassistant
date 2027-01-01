@@ -52,7 +52,8 @@ export type PendingSpec = {
   customer_contact?: string | null
   language: string
 }
-export type ToolOutcome = { result: Record<string, unknown>; blocks?: Block[]; pending?: PendingSpec }
+/** detail: the real reason, for the owner only (Prova › Perché ha risposto così); never sent to the model */
+export type ToolOutcome = { result: Record<string, unknown>; blocks?: Block[]; pending?: PendingSpec; detail?: string }
 export type ExecOutcome =
   | { ok: true; text: string; blocks?: Block[]; result?: Record<string, unknown>; notify?: OwnerNotice; after?: After }
   | { ok: false; code: string; text: string; blocks?: Block[]; error: string; notify?: OwnerNotice }
@@ -133,7 +134,7 @@ export type Prepared = {
   prompt: string
   call: (c: ToolCall) => Promise<string>
   ctx: ActionCtx
-  trace: { name: string; args: any; ok: boolean; reason?: string; ms: number }[]
+  trace: { name: string; label?: string; args: any; ok: boolean; reason?: string; detail?: string; ms: number }[]
   /** a request was already waiting for confirmation when this turn started */
   pending: boolean
 }
@@ -153,6 +154,8 @@ export async function prepareActions(sb: any, client: any, conv: any, opts: { ch
   const pendingNote = pending ? `\nRICHIESTA IN ATTESA DI CONFERMA in questa conversazione: ${pending.summary?.title || pending.operation}${(pending.summary?.lines || []).length ? ` (${pending.summary.lines.join('; ')})` : ''}. L'utente può confermarla ${buttons ? 'con il pulsante Conferma della scheda (che resta visibile sotto la tua risposta) o ' : ''}scrivendo «sì», oppure annullarla con «no»; se chiede qualcosa di diverso, prepara una nuova richiesta con lo strumento giusto (sostituisce quella in attesa).` : ''
   const tz = String(rows.find((r) => r.kind === 'booking')?.config?.timezone || client.timezone || 'Europe/Rome')
   const trace: Prepared['trace'] = []
+  // the owner reads the action's own name in Prova, not api_<id>
+  const labelOf = (name: string) => { for (const r of rows) for (const i of (r.config?.items || [])) if (`api_${i?.id}` === name) return String(i.name || '').slice(0, 80); return undefined }
 
   const call = async (c: ToolCall): Promise<string> => {
     const t0 = performance.now()
@@ -170,7 +173,7 @@ export async function prepareActions(sb: any, client: any, conv: any, opts: { ch
       out = { result: { ok: false, reason: 'system_error', note: 'Problema tecnico temporaneo: segui la regola 6 delle azioni.' } }
     }
     if (out.blocks?.length) ctx.blocks.push(...cleanBlocks(out.blocks))
-    trace.push({ name: c.name, args: redact(c.args), ok: out.result?.ok !== false, reason: out.result?.ok === false ? String(out.result.reason || '') : undefined, ms: Math.round(performance.now() - t0) })
+    trace.push({ name: c.name, label: labelOf(c.name), args: redact(c.args), ok: out.result?.ok !== false, reason: out.result?.ok === false ? String(out.result.reason || '') : undefined, detail: out.detail ? String(out.detail).slice(0, 400) : undefined, ms: Math.round(performance.now() - t0) })
     return JSON.stringify(out.result)
   }
 

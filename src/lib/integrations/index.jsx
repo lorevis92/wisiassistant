@@ -20,6 +20,7 @@ import { Art, Win, Phone, Bubble, Side, H, Lines, Field, Btn, Row, Menu, Code, C
  *                           v: values to show (snippet, addresses, tokens), mode: 'app' | 'public'
  *     check                 { intro, input?, codes: { code: text | (info) => text }, ok: (info) => text } or { open: true }
  *     troubles []           [{ q, a, only? }] problemi frequenti
+ *   video      optional: the tutorial's address (default /guide/<key>.mp4 in public/; not shown until the file is there)
  *     handoff               what the client can send back from the public page: { intro, fields: [{ key, label, placeholder, pattern }] }
  */
 
@@ -682,7 +683,7 @@ export function hookError(r) {
 // ------------------------------------------------------------------ API personalizzata
 
 const api = {
-  key: 'api', group: 'azioni', name: 'API personalizzata', tint: '#0F766E', shareable: true, shareWhat: 'il sistema',
+  key: 'api', group: 'azioni', name: 'API personalizzata', tint: '#0F766E', shareable: true, shareWhat: 'il sistema', video: '/guide/api-personalizzata.mp4',
   tagline: 'L’assistente usa un tuo sistema mentre risponde: stato di un ordine, disponibilità, ticket.',
   status: (s) => (s.actions?.api?.enabled && (s.actions.api.config?.items || []).some((i) => i.enabled !== false) ? 'connected' : 'todo'),
   guide: {
@@ -696,13 +697,11 @@ const api = {
     ],
     steps: (v, mode) => [
       mode === 'app'
-        ? { id: 'template', title: 'Scegli da dove partire', body: 'Un modello compila già quasi tutto: cambi solo l’indirizzo e i nomi dei campi del tuo sistema. Il percorso guidato si apre qui sotto, nelle Impostazioni.', slot: 'templates' }
+        ? { id: 'template', title: 'Scegli da dove partire', body: 'Il modo più veloce è incollare un esempio di chiamata o un pezzo di documentazione: compiliamo noi. Se vuoi vedere come funziona prima, prova l’esempio pronto. La procedura si apre qui sotto, nelle Impostazioni, e ti mostra un passo alla volta.', slot: 'templates' }
         : { id: 'collect', title: 'Cosa serve a chi configura l’assistente', body: <>L’indirizzo da chiamare e il metodo (GET per leggere, POST per creare qualcosa), come si accede (token, chiave in un’intestazione…), i nomi dei dati da mandare (es. <code className="ig-code">order_id</code>, <code className="ig-code">email</code>) e un esempio della risposta. Mandaci indirizzo e documentazione con il modulo in fondo; la chiave d’accesso consegnala a voce o inseriscila tu nell’app, non per email.</> },
-      { id: 'when', title: 'Dai un nome e spiega quando usarla', body: <>Scrivilo come lo diresti a un collaboratore: «quando un cliente chiede a che punto è il suo ordine». L’assistente la usa solo in quei casi. Poi scegli il tipo: {b('Solo lettura')} se legge e basta, {b('Modifica qualcosa')} se crea o cambia dati (in questo caso il cliente conferma sempre prima).</> },
-      { id: 'address', title: 'Indirizzo e accesso', body: <>Incolla l’indirizzo del sistema. Le parti che cambiano a ogni richiesta vanno tra doppie graffe, con lo stesso nome del dato da chiedere: <code className="ig-code">{'https://negozio.it/api/orders/{{numero_ordine}}'}</code>. Se serve una chiave, incollala nel campo apposito: la salviamo cifrata e dopo non la vede più nessuno, nemmeno tu o l’assistente.</> },
+      { id: 'what', title: 'Cosa deve fare', body: <>Dai un nome e scrivi quando usarla, come lo diresti a un collaboratore: «quando un cliente chiede a che punto è il suo ordine». Poi scegli se {b('legge e risponde')} o {b('crea o modifica qualcosa')}: in questo caso il cliente conferma sempre prima.</> },
       {
-        id: 'ask', title: 'Dati da chiedere al cliente, senza esporre quelli degli altri',
-        body: <>Elenca i dati che l’assistente deve chiedere. Per proteggere i dati personali chiedine sempre due che solo il cliente conosce insieme, per esempio {b('numero d’ordine ed email')}, e fai controllare al tuo sistema che corrispondano: mai solo uno dei due, altrimenti chiunque potrebbe provare numeri a caso e leggere gli ordini degli altri. Non chiedere più del necessario.</>,
+        id: 'connect', title: 'Collega', body: <>Incolla l’indirizzo del sistema e premi {b('Collega')}. Le parti che cambiano per ogni cliente sono posti vuoti tra doppie graffe, come <code className="ig-code">{'{{numero_ordine}}'}</code>: l’assistente li riempie con quello che scrive il cliente. Per ognuno scrivi cosa chiedere e un valore vero di esempio. Se il sistema chiede una chiave, il campo compare lì, con la spiegazione di dove trovarla. Per proteggere i dati personali fai chiedere due dati insieme, per esempio {b('numero d’ordine ed email')}.</>,
         art: (
           <Art label="La chat: l’assistente chiede numero d’ordine ed email prima di leggere l’ordine">
             <Phone title="Assistente" sub="online">
@@ -714,8 +713,8 @@ const api = {
           </Art>
         ),
       },
-      { id: 'test', title: 'Prova con dati di esempio e scegli cosa può dire', body: <>Premi {b('Prova')}: vedi la risposta vera del sistema e scegli le parti che l’assistente può usare (es. stato, data di spedizione, tracking). Tutto il resto non lo vede. Sotto compare cosa risponderebbe a un cliente.</> },
-      { id: 'on', title: 'Attivala e provala in chat', body: <>Premi {b('Salva e attiva')}, poi apri la scheda {b('Prova')} e fai la domanda come un cliente. Nella Prova le letture sono vere e le azioni che modificano qualcosa sono simulate.</> },
+      { id: 'see', title: 'Cosa può vedere il cliente', body: <>Quando il collegamento riesce vedi le informazioni ricevute: spunta quelle che l’assistente può dire (stato, data di spedizione, tracking). Quelle più utili sono già spuntate, quelle personali mai. Il resto resta riservato. Accanto vedi come risponderebbe l’assistente; poi premi {b('Salva e attiva')}.</> },
+      { id: 'on', title: 'Provala in chat', body: <>Apri la scheda {b('Prova')} e fai la domanda come un cliente. Nella Prova le letture sono vere e le azioni che modificano qualcosa sono simulate. Se qualcosa non va, il motivo è in «Perché ha risposto così» e nel registro.</> },
     ],
     check: {
       intro: 'Chiamiamo le azioni attive di sola lettura con i dati di esempio che hai salvato, e controlliamo che rispondano.',
@@ -730,7 +729,8 @@ const api = {
       { q: 'La prova risponde 401 o 403', a: 'La chiave d’accesso manca, è sbagliata o non ha i permessi. Controlla il tipo di accesso (token, chiave in un’intestazione…) e incolla di nuovo la chiave.' },
       { q: 'La prova risponde 404', a: 'L’indirizzo non è giusto, oppure con i dati di esempio non c’è niente. Controlla le parti tra doppie graffe e prova con un caso che sai esistere.' },
       { q: 'L’assistente non usa l’azione', a: 'Riscrivi «quando usarla» con le parole dei clienti («dov’è il mio pacco», «a che punto è l’ordine») e controlla che l’azione sia attiva.' },
-      { q: 'L’assistente dice cose che non sono nella risposta', a: 'Vede solo le parti che hai spuntato: se manca un’informazione, aggiungila al passaggio della prova. Se una parte non deve uscire, togli la spunta.' },
+      { q: 'L’assistente risponde che non riesce a recuperare l’informazione', a: 'Succede quando nessuna informazione è spuntata o quando la risposta non contiene quelle spuntate. Apri l’azione, premi Collega e spunta cosa può dire. Il motivo preciso è nel registro qui sotto e, nella scheda Prova, in «Perché ha risposto così».' },
+      { q: 'L’assistente dice cose che non sono nella risposta', a: 'Vede solo le informazioni spuntate: se ne manca una, spuntala. Se una non deve uscire, togli la spunta.' },
       { q: 'Il sistema è sulla nostra rete interna', a: 'Per sicurezza chiamiamo solo indirizzi https raggiungibili da internet: reti interne, localhost e indirizzi privati non sono ammessi, nemmeno tramite un reindirizzamento. Serve un indirizzo pubblico protetto da una chiave.' },
       { q: 'Cosa succede se il sistema non risponde?', a: 'Aspettiamo al massimo 10 secondi. Il cliente non vede errori tecnici: l’assistente si scusa e propone di lasciare un recapito. Il dettaglio lo trovi nel registro qui sotto.' },
     ],
@@ -747,11 +747,15 @@ const api = {
 export function apiError(r) {
   const c = String(r?.code || '')
   if (c === 'timeout') return 'nessuna risposta entro 10 secondi'
-  if (c === 'private') return 'indirizzo di una rete interna, non ammesso'
-  if (c === 'not_https') return 'serve un indirizzo https'
-  if (c === 'dns') return 'il nome non esiste'
+  if (c === 'private') return 'è un indirizzo di una rete interna, che l’assistente non può raggiungere da internet'
+  if (c === 'not_https') return 'serve un indirizzo che inizia con https://'
+  if (c === 'dns') return 'questo sito non esiste: controlla di aver scritto bene il nome dopo https://'
   if (c === 'too_big') return 'risposta troppo grande (oltre 256 KB)'
-  if (c === 'bad_url') return 'indirizzo non valido'
+  if (c === 'bad_url') {
+    // the server says what is wrong ("«negozio» non è un indirizzo completo…"): use its words
+    const why = String(r?.error || '').replace(/^bad_url:\s*/, '')
+    return why && !/^indirizzo non valido$/i.test(why) ? why.replace(/^./, (x) => x.toLowerCase()) : 'l’indirizzo non è scritto bene: controlla di averlo copiato intero'
+  }
   if (c === 'redirects') return 'troppi reindirizzamenti'
   if (c === 'sample') return 'mancano i dati di esempio'
   const m = c.match(/^http_(\d+)$/)

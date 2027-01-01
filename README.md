@@ -451,6 +451,29 @@ Due integrazioni nel gruppo Azioni, costruite sul sistema della 0036.
   - La credenziale `auth_<id>` è cifrata e non torna mai al browser. Viene tolta anche dalle risposte che la ripetono.
   - L'assistente vede solo le parti scelte dal titolare, presentate come dati e non come istruzioni.
   - Limiti: 10 s, 256 KB, 30 chiamate al minuto per assistente e 12 per conversazione ogni 10 minuti.
+  - **Creazione, un passo alla volta** (`src/pages/client/integrations/api.jsx`): 1. Cosa deve fare (nome, quando
+    usarla, legge o modifica); 2. Collega (indirizzo e "Collega": i posti vuoti `{{…}}` diventano domande per il
+    cliente con un valore di esempio, un valore già dentro l'indirizzo viene proposto come posto vuoto, il campo
+    della chiave compare solo se il sistema la chiede; un'azione che modifica mostra cosa invierebbe e chiede
+    conferma, oppure salta la prova); 3. Cosa può vedere il cliente (spunte con nome, valore ed esempio di risposta
+    aggiornato a ogni spunta, funzione `actions` mode `api_says`; "Salva e attiva"). Metodo, nomi tecnici e tipi
+    stanno in "Avanzate". Le azioni salvate si aprono nello stesso formato e, se di sola lettura, si ricollegano
+    da sole con i loro valori di esempio.
+  - Un'azione di lettura si attiva solo dopo un collegamento riuscito e con almeno un'informazione spuntata.
+    Dopo la prima prova sono già spuntate le informazioni utili (stato, tracking, date…), mai quelle personali
+    o riservate (email, telefono, indirizzo, nomi, ID, note interne, chiavi).
+  - **Incolla e ci pensiamo noi**: un esempio di chiamata o un pezzo di documentazione e cosa deve fare
+    l'assistente; mode `api_draft` compila la procedura con il modello dell'assistente. Le chiavi vengono tolte
+    nel browser prima dell'invio (e di nuovo sul server) e finiscono solo tra le credenziali cifrate.
+  - **Esempio pronto**: un'azione di lettura sui file `public/demo-api/orders/1043.json` e `1044.json` serviti
+    dall'app, segnata `demo: true`, eliminabile con un clic.
+  - In chat, se un'informazione non è disponibile o non è spuntata, l'assistente dice che non riesce a recuperarla
+    e propone di lasciare un recapito, senza parlare di ID, sistemi o risposte vuote. Il motivo vero va nel
+    registro delle chiamate e, nella scheda Prova, in "Perché ha risposto così" (`retrieval.tools[].detail`).
+- **Video delle guide**: in cima a ogni guida c'è lo spazio per un tutorial 16:9 con i comandi del browser (pausa,
+  schermo intero), senza avvio automatico. File in `public/guide/<chiave>.mp4` (API personalizzata:
+  `public/guide/api-personalizzata.mp4`; le altre: `sito`, `pagina-chat`, `telegram`, `whatsapp`, `google-calendar`,
+  `webhook`). Finché il file non c'è lo spazio non compare.
 - **Rete** (`_shared/net.ts`): solo https pubblici, sulle porte 443 o 8443. Il nome viene risolto e rifiutato se
   punta a reti private, loopback, link-local o metadata. Lo stesso controllo vale a ogni redirect, fino a 3.
 - **Errori**: il cliente riceve un messaggio generico e la proposta di lasciare un recapito. Il dettaglio va nel

@@ -4,7 +4,7 @@ import { callFunction } from '../lib/supabase'
 import { standaloneUrl, widgetSnippet } from '../lib/brand'
 import { byKey, guideValues } from '../lib/integrations'
 import { IntegrationIcon } from '../components/integrations/Art'
-import { GuideIntro, GuideSteps, GuideCheck, GuideTroubles } from '../components/integrations/Guide'
+import { GuideVideo, GuideIntro, GuideSteps, GuideCheck, GuideTroubles } from '../components/integrations/Guide'
 
 /**
  * /guida/:token — the public guide of one integration ("Manda la guida al cliente", migration 0037). No login and no
@@ -48,6 +48,7 @@ export default function PublicGuide() {
           <p className="secondary">Te l’ha preparata chi gestisce l’assistente. Non serve nessun account: segui i passaggi, e alla fine {def.guide.handoff?.fields?.length ? 'mandagli i dati dal modulo in fondo' : 'avvisalo dal modulo in fondo'}.</p>
         </div>
       </header>
+      <GuideVideo src={def.video || `/guide/${def.key}.mp4`} title={`come si collega ${def.name}`} />
       <GuideIntro guide={def.guide} />
       <GuideSteps steps={steps} progressKey={`sd-guide:t:${token}`} startOpen />
       {def.key === 'sito' && <GuideCheck check={def.guide.check} defaultInput={(c.domain || '').replace(/^https?:\/\//, '').replace(/\/$/, '')} run={(url) => callFunction('guide', { mode: 'check', token, url })} />}

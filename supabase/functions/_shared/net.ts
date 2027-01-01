@@ -97,7 +97,10 @@ export async function checkUrl(raw: string): Promise<URL> {
   if (u.username || u.password) throw new NetError('bad_url', 'L’indirizzo non può contenere nome utente e password')
   if (u.port && !['443', '8443'].includes(u.port)) throw new NetError('bad_url', `Porta ${u.port} non ammessa (solo 443 o 8443)`)
   const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase()
-  if (!host || BLOCKED_NAMES.test(host) || !host.includes('.') && !host.includes(':')) throw new NetError('private', `${host || 'indirizzo'}: rete interna`)
+  if (!host) throw new NetError('bad_url', 'Manca il nome del sito dopo https://')
+  if (BLOCKED_NAMES.test(host)) throw new NetError('private', `${host}: rete interna`)
+  // a name without a dot is almost always a typo (https://https//…, https://negozio/api): say so, not "rete interna"
+  if (!host.includes('.') && !host.includes(':')) throw new NetError('bad_url', `«${host}» non è un indirizzo completo: manca il dominio (es. .it, .com)`)
   if (v4(host) || host.includes(':')) {
     if (isPrivateIp(host)) throw new NetError('private', `${host}: indirizzo privato`)
     return u

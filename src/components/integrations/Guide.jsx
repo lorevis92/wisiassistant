@@ -26,6 +26,22 @@ export function CopyField({ label, value, long, missing }) {
   )
 }
 
+/**
+ * The tutorial at the top of a guide (public/guide/<file>.mp4, 16:9): play, pause and full screen, never on its own.
+ * Nothing shows until the file is there (a missing file fails to load and the space stays hidden).
+ */
+export function GuideVideo({ src, title }) {
+  const [ready, setReady] = useState(false)
+  if (!src) return null
+  return (
+    <section className={`card ig-video${ready ? '' : ' hidden'}`} aria-label={`Video: ${title}`} hidden={!ready}>
+      <video className="ig-video-el" src={src} controls preload="metadata" playsInline onLoadedMetadata={() => setReady(true)} onError={() => setReady(false)}>
+        <track kind="captions" />
+      </video>
+    </section>
+  )
+}
+
 export function GuideIntro({ guide }) {
   return (
     <div className="ig-intro">

@@ -88,6 +88,30 @@ function SourceDate({ date, available }) {
 const linkOf = (h) => (h.url && !String(h.url).startsWith('wisi://') ? `${h.url}${h.anchor ? `#${h.anchor}` : ''}` : null)
 
 /** alwaysOpen: no toggle, details shown at once (test chat panel) */
+// the reason of an action for the owner (the visitor reads only kind words): see _shared/actions
+const REASON = {
+  missing_data: 'mancavano dati da chiedere', invalid_data: 'dati non validi', not_found: 'non trovato con i dati dati dal cliente',
+  rejected: 'dati rifiutati', unavailable: 'informazione non disponibile', system_error: 'problema tecnico', unknown_tool: 'azione spenta o rimossa',
+}
+/** The actions the assistant used for this answer, with the real reason when one did not work. */
+function ToolsUsed({ tools }) {
+  return (
+    <div className="why-tools small">
+      <b>Azioni usate</b>
+      <ul>
+        {tools.map((t, i) => (
+          <li key={i}>
+            <span className={`badge ${t.ok ? 'green' : 'yellow'}`}>{t.ok ? 'Riuscita' : 'Non riuscita'}</span>{' '}
+            {t.label || (t.name === 'leave_contact' ? 'Lascia un contatto' : t.name)}
+            {!t.ok && t.reason && <span className="secondary"> · {REASON[t.reason] || t.reason}</span>}
+            {t.detail && <div className="secondary why-tool-detail">Motivo: {t.detail}</div>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export default function RetrievalDetails({ retrieval, sources, clientTimings, alwaysOpen = false }) {
   const [openState, setOpen] = useState(false)
   const open = alwaysOpen || openState
@@ -115,6 +139,7 @@ export default function RetrievalDetails({ retrieval, sources, clientTimings, al
               <span>Ricerca {retrieval.mode === 'hybrid' ? 'ibrida (significato + parole chiave)' : 'solo semantica (migrazione 0009 da eseguire)'} · {Math.round((retrieval.context_chars || 0) / 100) / 10}k caratteri passati al modello</span>
             </div>
           ) : <div className="why-meta"><span>Risposta precedente all’aggiornamento: sono disponibili solo le pagine principali.</span></div>}
+          {retrieval?.tools?.length > 0 && <ToolsUsed tools={retrieval.tools} />}
           {retrieval?.timings ? <Timings timings={retrieval.timings} client={clientTimings} /> : retrieval && <div className="small secondary" style={{ marginTop: 8 }}>Tempi non disponibili: risposta precedente alla misurazione.</div>}
           {retrieval?.expanded_pages?.length > 0 && (
             <div className="small" style={{ margin: '8px 0' }}>

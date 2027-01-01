@@ -6,7 +6,7 @@ import { fmtDateTime } from '../../lib/utils'
 import { Toast, useToast, Modal } from '../../components/ui'
 import { INTEGRATIONS, GROUPS, STATUS, byKey, guideValues } from '../../lib/integrations'
 import { IntegrationIcon } from '../../components/integrations/Art'
-import { GuideIntro, GuideSteps, GuideCheck, GuideTroubles, CheckResult } from '../../components/integrations/Guide'
+import { GuideVideo, GuideIntro, GuideSteps, GuideCheck, GuideTroubles, CheckResult } from '../../components/integrations/Guide'
 import { useCalendarModel } from './integrations/calendar'
 import { useWebhookModel } from './integrations/webhook'
 import { useApiModel } from './integrations/api'
@@ -140,6 +140,7 @@ function Detail({ def, client, reload, summary }) {
       {model.blocked}
       {handoff && <HandoffNotice def={def} link={handoff} apply={model.applyHandoff} onDismiss={() => setHandoff(null)} />}
 
+      <GuideVideo src={def.video || `/guide/${def.key}.mp4`} title={`come si collega ${def.name}`} />
       <GuideIntro guide={g} />
       <GuideSteps steps={steps} slots={model.slots} connected={connected} startOpen={!connected} progressKey={`sd-guide:${client.id}:${def.key}`} />
       {!steps.length && <div className="callout small">{g.example}</div>}
