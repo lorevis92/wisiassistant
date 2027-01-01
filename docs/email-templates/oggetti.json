@@ -1,0 +1,38 @@
+[
+  {
+    "api": "confirmation",
+    "supabase": "Confirm signup",
+    "file": "conferma-registrazione.html",
+    "subject": "{{$l:=or .Data.lang \"it\"}}{{if eq $l \"en\"}}Confirm your email{{else if eq $l \"de\"}}Bestätige deine E-Mail{{else if eq $l \"fr\"}}Confirmez votre e-mail{{else if eq $l \"es\"}}Confirma tu correo{{else}}Conferma la tua email{{end}}"
+  },
+  {
+    "api": "invite",
+    "supabase": "Invite user",
+    "file": "invito.html",
+    "subject": "{{$l:=or .Data.lang \"it\"}}{{if eq $l \"en\"}}Invitation to WiSiAgent{{else if eq $l \"de\"}}Einladung zu WiSiAgent{{else if eq $l \"fr\"}}Invitation à WiSiAgent{{else if eq $l \"es\"}}Invitación a WiSiAgent{{else}}Invito a WiSiAgent{{end}}"
+  },
+  {
+    "api": "magic_link",
+    "supabase": "Magic Link",
+    "file": "link-magico.html",
+    "subject": "{{$l:=or .Data.lang \"it\"}}{{if eq $l \"en\"}}Your sign-in link{{else if eq $l \"de\"}}Dein Anmeldelink{{else if eq $l \"fr\"}}Votre lien de connexion{{else if eq $l \"es\"}}Tu enlace de acceso{{else}}Il tuo link di accesso{{end}}"
+  },
+  {
+    "api": "recovery",
+    "supabase": "Reset Password",
+    "file": "reset-password.html",
+    "subject": "{{$l:=or .Data.lang \"it\"}}{{if eq $l \"en\"}}Choose a new password{{else if eq $l \"de\"}}Neues Passwort festlegen{{else if eq $l \"fr\"}}Nouveau mot de passe{{else if eq $l \"es\"}}Elige una nueva contraseña{{else}}Scegli una nuova password{{end}}"
+  },
+  {
+    "api": "email_change",
+    "supabase": "Change Email Address",
+    "file": "cambio-email.html",
+    "subject": "{{$l:=or .Data.lang \"it\"}}{{if eq $l \"en\"}}Confirm your new email{{else if eq $l \"de\"}}Neue E-Mail bestätigen{{else if eq $l \"fr\"}}Confirmez la nouvelle adresse{{else if eq $l \"es\"}}Confirma tu nuevo correo{{else}}Conferma la nuova email{{end}}"
+  },
+  {
+    "api": "reauthentication",
+    "supabase": "Reauthentication",
+    "file": "riconferma-identita.html",
+    "subject": "{{$l:=or .Data.lang \"it\"}}{{if eq $l \"en\"}}Your verification code{{else if eq $l \"de\"}}Dein Bestätigungscode{{else if eq $l \"fr\"}}Votre code de vérification{{else if eq $l \"es\"}}Tu código de verificación{{else}}Il tuo codice di verifica{{end}}"
+  }
+]

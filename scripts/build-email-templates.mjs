@@ -40,7 +40,7 @@ const contactLine = (l) => `<br>${tm(l, 'help', { contact: `<a href="mailto:${CO
 // each template: its file, the Supabase entry, the key prefix in mail-texts.ts, and how its body is made in language l
 export const TEMPLATES = [
   {
-    file: 'conferma-registrazione.html', supabase: 'Confirm signup', key: 'signup', vars: '{{ .TokenHash }}, {{ .RedirectTo }}, {{ .Email }}',
+    file: 'conferma-registrazione.html', api: 'confirmation', supabase: 'Confirm signup', key: 'signup', vars: '{{ .TokenHash }}, {{ .RedirectTo }}, {{ .Email }}',
     parts: (l) => ({
       body: [p(tm(l, 'signup_p1', { email: b(T.email) })), p(tm(l, 'signup_p2'))],
       button: { label: tm(l, 'signup_btn'), url: link('signup', l) },
@@ -49,7 +49,7 @@ export const TEMPLATES = [
     }),
   },
   {
-    file: 'invito.html', supabase: 'Invite user', key: 'invite', vars: '{{ .TokenHash }}, {{ .RedirectTo }}',
+    file: 'invito.html', api: 'invite', supabase: 'Invite user', key: 'invite', vars: '{{ .TokenHash }}, {{ .RedirectTo }}',
     parts: (l) => ({
       body: [p(tm(l, 'invite_p1')), p(tm(l, 'invite_p2'))],
       button: { label: tm(l, 'invite_btn'), url: link('invite', l) },
@@ -58,7 +58,7 @@ export const TEMPLATES = [
     }),
   },
   {
-    file: 'link-magico.html', supabase: 'Magic Link', key: 'magic', vars: '{{ .TokenHash }}, {{ .RedirectTo }}, {{ .Token }}',
+    file: 'link-magico.html', api: 'magic_link', supabase: 'Magic Link', key: 'magic', vars: '{{ .TokenHash }}, {{ .RedirectTo }}, {{ .Token }}',
     parts: (l) => ({
       body: [p(tm(l, 'magic_p1'))],
       button: { label: tm(l, 'magic_btn'), url: link('magiclink', l) },
@@ -67,7 +67,7 @@ export const TEMPLATES = [
     }),
   },
   {
-    file: 'reset-password.html', supabase: 'Reset Password', key: 'reset', vars: '{{ .TokenHash }}, {{ .RedirectTo }}',
+    file: 'reset-password.html', api: 'recovery', supabase: 'Reset Password', key: 'reset', vars: '{{ .TokenHash }}, {{ .RedirectTo }}',
     parts: (l) => ({
       body: [p(tm(l, 'reset_p1')), p(tm(l, 'reset_p2'))],
       button: { label: tm(l, 'reset_btn'), url: link('recovery', l) },
@@ -76,7 +76,7 @@ export const TEMPLATES = [
     }),
   },
   {
-    file: 'cambio-email.html', supabase: 'Change Email Address', key: 'change', vars: '{{ .TokenHash }}, {{ .RedirectTo }}, {{ .Email }}, {{ .NewEmail }}',
+    file: 'cambio-email.html', api: 'email_change', supabase: 'Change Email Address', key: 'change', vars: '{{ .TokenHash }}, {{ .RedirectTo }}, {{ .Email }}, {{ .NewEmail }}',
     parts: (l) => ({
       body: [p(tm(l, 'change_p1', { email: b(T.email), new_email: b(T.newEmail) })), p(tm(l, 'change_p2'))],
       button: { label: tm(l, 'change_btn'), url: link('email_change', l) },
@@ -85,7 +85,7 @@ export const TEMPLATES = [
     }),
   },
   {
-    file: 'riconferma-identita.html', supabase: 'Reauthentication', key: 'reauth', vars: '{{ .Token }}',
+    file: 'riconferma-identita.html', api: 'reauthentication', supabase: 'Reauthentication', key: 'reauth', vars: '{{ .Token }}',
     parts: (l) => ({
       body: [p(tm(l, 'reauth_p1'))],
       code: T.token,
@@ -116,9 +116,44 @@ for (const t of TEMPLATES) {
   const n = subject(t).length
   if (n >= MAX_SUBJECT) throw new Error(`${t.supabase}: subject of ${n} characters, Supabase accepts fewer than ${MAX_SUBJECT}`)
 }
+// oggetti.json: what `npm run emails:push` uploads with each file (api = the name in the Management API:
+// mailer_subjects_<api>, mailer_templates_<api>_content)
+writeFileSync(new URL('oggetti.json', OUT), JSON.stringify(TEMPLATES.map((t) => ({ api: t.api, supabase: t.supabase, file: t.file, subject: subject(t) })), null, 2) + '\n')
 const rows = TEMPLATES.map((t) => `| **${t.supabase}** | \`${t.file}\` | ${tm(LEGACY_LANG, `${t.key}_subject`)} |`).join('\n')
 const subjects = TEMPLATES.map((t) => `**${t.supabase}**\n\n\`\`\`\n${subject(t)}\n\`\`\``).join('\n\n')
 writeFileSync(new URL('LEGGIMI.md', OUT), `# Modelli email di Supabase
+
+## Caricarli con un comando (consigliato)
+
+Da PowerShell o dal Prompt dei comandi, nella cartella del progetto:
+
+\`\`\`
+npm run emails:push
+\`\`\`
+
+1. Ti chiede il **token di accesso** di Supabase: crealo in https://supabase.com/dashboard/account/tokens
+   (*Generate new token*), copialo e incollalo nel terminale. Non si vede mentre lo incolli; premi Invio. Non viene
+   salvato da nessuna parte: quando il comando finisce, puoi anche revocarlo dalla stessa pagina.
+2. Controlla che gli oggetti siano sotto i ${MAX_SUBJECT} caratteri; se uno è troppo lungo non carica niente.
+3. Salva una copia dei modelli attuali in \`supabase/.email-backups/\` (cartella solo sul tuo computer, non va su GitHub).
+4. Carica corpo e oggetto dei 6 modelli con la Management API di Supabase. Cambiano **solo** i modelli e gli oggetti
+   delle email: SMTP, Site URL, Redirect URLs e le altre impostazioni di Auth restano come sono.
+5. Rilegge i modelli da Supabase e scrive, modello per modello, se oggetto e corpo sono cambiati o erano già uguali.
+
+Per tornare ai modelli di prima:
+
+\`\`\`
+npm run emails:restore
+\`\`\`
+
+rimette l'ultima copia salvata; \`npm run emails:restore -- supabase/.email-backups/<file>.json\` ne rimette una
+precisa (il nome esatto lo scrive \`emails:push\` alla fine). Il progetto è quello collegato con \`supabase link\`
+(\`supabase/.temp/project-ref\`); per un altro: \`npm run emails:push -- --project <ref>\`.
+
+Dopo aver cambiato testi o layout: \`npm run emails:build\` (rigenera i file, gli oggetti e questo LEGGIMI), poi
+\`npm run emails:push\`.
+
+## Oppure a mano
 
 Supabase → **Authentication → Email Templates**. Per ogni modello della tabella:
 
@@ -155,13 +190,14 @@ ${subjects}
   pulsante lì, così i controlli automatici delle caselle di posta, che aprono i link da soli, non lo consumano. Dopo il
   pulsante: nuova password (reset), scelta della password (invito), app (registrazione, accesso, cambio email). Se il
   link è scaduto o già usato, la pagina lo spiega e fa chiedere un nuovo link.
-- Sotto il pulsante c'è il link di riserva in forma breve (\`www.wisiagent.com/auth/confirm\`); porta allo stesso indirizzo.
+- Sotto il pulsante c'è il link di riserva in forma breve (\`www.wisiagent.com/auth/confirm\`): si apre con un clic
+  e porta allo stesso indirizzo del pulsante (copiandone il testo mancherebbe il codice, per questo dice "apri questo link").
 - I link mandati con i modelli di prima (\`…supabase.co/auth/v1/verify…\`) continuano a funzionare finché non scadono.
 - Le variabili di Supabase (\`{{ .TokenHash }}\`, \`{{ .RedirectTo }}\`, \`{{ .Email }}\`, \`{{ .NewEmail }}\`,
   \`{{ .Token }}\`, \`{{ .Data.lang }}\`) vanno lasciate come sono: Supabase le riempie a ogni invio.
 - In **Authentication → URL Configuration** il *Site URL* deve essere ${SITE} e tra i *Redirect URLs* devono esserci
   \`${SITE}/**\` e \`https://www.wisiagent.com/**\`.
 - Tutti i testi sono in \`supabase/functions/_shared/mail-texts.ts\` (gli stessi delle email dell'app). Dopo una
-  modifica: \`node scripts/build-email-templates.mjs\`, poi incolla di nuovo i file e gli oggetti.
+  modifica: \`npm run emails:build\`, poi \`npm run emails:push\`.
 `)
 console.log(TEMPLATES.map((t) => `${t.file} → ${t.supabase}`).join('\n'))

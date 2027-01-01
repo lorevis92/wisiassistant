@@ -1,5 +1,37 @@
 # Modelli email di Supabase
 
+## Caricarli con un comando (consigliato)
+
+Da PowerShell o dal Prompt dei comandi, nella cartella del progetto:
+
+```
+npm run emails:push
+```
+
+1. Ti chiede il **token di accesso** di Supabase: crealo in https://supabase.com/dashboard/account/tokens
+   (*Generate new token*), copialo e incollalo nel terminale. Non si vede mentre lo incolli; premi Invio. Non viene
+   salvato da nessuna parte: quando il comando finisce, puoi anche revocarlo dalla stessa pagina.
+2. Controlla che gli oggetti siano sotto i 250 caratteri; se uno è troppo lungo non carica niente.
+3. Salva una copia dei modelli attuali in `supabase/.email-backups/` (cartella solo sul tuo computer, non va su GitHub).
+4. Carica corpo e oggetto dei 6 modelli con la Management API di Supabase. Cambiano **solo** i modelli e gli oggetti
+   delle email: SMTP, Site URL, Redirect URLs e le altre impostazioni di Auth restano come sono.
+5. Rilegge i modelli da Supabase e scrive, modello per modello, se oggetto e corpo sono cambiati o erano già uguali.
+
+Per tornare ai modelli di prima:
+
+```
+npm run emails:restore
+```
+
+rimette l'ultima copia salvata; `npm run emails:restore -- supabase/.email-backups/<file>.json` ne rimette una
+precisa (il nome esatto lo scrive `emails:push` alla fine). Il progetto è quello collegato con `supabase link`
+(`supabase/.temp/project-ref`); per un altro: `npm run emails:push -- --project <ref>`.
+
+Dopo aver cambiato testi o layout: `npm run emails:build` (rigenera i file, gli oggetti e questo LEGGIMI), poi
+`npm run emails:push`.
+
+## Oppure a mano
+
 Supabase → **Authentication → Email Templates**. Per ogni modello della tabella:
 
 1. apri il modello in Supabase;
@@ -74,11 +106,12 @@ caratteri che Supabase accetta (Confirm signup 225, Invite user 231, Magic Link 
   pulsante lì, così i controlli automatici delle caselle di posta, che aprono i link da soli, non lo consumano. Dopo il
   pulsante: nuova password (reset), scelta della password (invito), app (registrazione, accesso, cambio email). Se il
   link è scaduto o già usato, la pagina lo spiega e fa chiedere un nuovo link.
-- Sotto il pulsante c'è il link di riserva in forma breve (`www.wisiagent.com/auth/confirm`); porta allo stesso indirizzo.
+- Sotto il pulsante c'è il link di riserva in forma breve (`www.wisiagent.com/auth/confirm`): si apre con un clic
+  e porta allo stesso indirizzo del pulsante (copiandone il testo mancherebbe il codice, per questo dice "apri questo link").
 - I link mandati con i modelli di prima (`…supabase.co/auth/v1/verify…`) continuano a funzionare finché non scadono.
 - Le variabili di Supabase (`{{ .TokenHash }}`, `{{ .RedirectTo }}`, `{{ .Email }}`, `{{ .NewEmail }}`,
   `{{ .Token }}`, `{{ .Data.lang }}`) vanno lasciate come sono: Supabase le riempie a ogni invio.
 - In **Authentication → URL Configuration** il *Site URL* deve essere https://wisiagent.com e tra i *Redirect URLs* devono esserci
   `https://wisiagent.com/**` e `https://www.wisiagent.com/**`.
 - Tutti i testi sono in `supabase/functions/_shared/mail-texts.ts` (gli stessi delle email dell'app). Dopo una
-  modifica: `node scripts/build-email-templates.mjs`, poi incolla di nuovo i file e gli oggetti.
+  modifica: `npm run emails:build`, poi `npm run emails:push`.
