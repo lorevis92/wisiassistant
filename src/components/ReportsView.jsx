@@ -7,6 +7,7 @@ import { normalizeWidget } from '../../widget/chat-ui.js'
 import { StatusBadge, Toast, useToast, Modal, EmptyState, ConfirmModal, RowMenu } from './ui'
 import { fmtDate, fmtDateTime, daysAgo, todayIso } from '../lib/utils'
 import { REPORT_EMAIL } from '../lib/features'
+import { LANGS, langName } from '../lib/lang'
 
 /**
  * Periodic AI reports. A schedule (per client) generates a draft automatically (Supabase cron → generate-report).
@@ -113,6 +114,10 @@ export default function ReportsView({ client }) {
   }
 
   const [dup, setDup] = useState(null) // reports already there for the chosen period and type
+  // language of the report to generate: '' = the default (report settings, otherwise the assistant's, otherwise the owner's)
+  const [genLang, setGenLang] = useState('')
+  const savedLang = LANGS.some((l) => l.code === client?.report_settings?.lang) ? client.report_settings.lang : LANGS.some((l) => l.code === client?.language) ? client.language : ''
+  const defaultLangText = savedLang ? langName(savedLang) : 'la lingua del titolare dell’organizzazione (assistente su automatica)'
   useEffect(() => { setDup(null) }, [kind, pick?.start, range.from, range.to, genOpen])
   /** mode: undefined → check for an existing report of the same period and type first; 'replace' → delete the existing
    *  drafts, then generate; 'anyway' → generate one more */
@@ -129,7 +134,7 @@ export default function ReportsView({ client }) {
         const drafts = (dup || []).filter((r) => r.status !== 'sent').map((r) => r.id)
         if (drafts.length) { const { error } = await supabase.from('wa_reports').delete().in('id', drafts); if (error) throw new Error(error.message) }
       }
-      await callFunction('generate-report', { client_id: client.id, period_start: p.start, period_end: p.end, kind })
+      await callFunction('generate-report', { client_id: client.id, period_start: p.start, period_end: p.end, kind, ...(genLang ? { lang: genLang } : {}) })
       setToast(mode === 'replace' ? 'Bozza sostituita con un report nuovo' : 'Report generato come bozza da approvare'); setGenOpen(false); setDup(null); load()
     } catch (e) { setToast(e.message) }
     setBusy(false)
@@ -306,6 +311,13 @@ export default function ReportsView({ client }) {
             ))}
           </div>
         )}
+        <div className="field" style={{ marginTop: 12, maxWidth: 360 }}>
+          <label className="label" htmlFor="gen-lang">Lingua del report</label>
+          <select id="gen-lang" className="select" value={genLang} onChange={(e) => setGenLang(e.target.value)}>
+            <option value="">Predefinita: {defaultLangText}</option>
+            {LANGS.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+          </select>
+        </div>
         <div className="hint" style={{ marginTop: 10 }}>
           Il report conta conversazioni, messaggi, feedback, canali, paesi e vocali del periodo, li confronta con il periodo precedente quando ci sono dati, classifica i temi e scrive introduzione, commenti e conclusioni a partire da questi numeri. Arriva come bozza: puoi modificare tutti i testi prima di approvarlo.
           {pick?.current ? ' Il periodo scelto non è ancora finito: i numeri arrivano fino a oggi.' : ''}

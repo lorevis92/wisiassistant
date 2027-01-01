@@ -3,6 +3,8 @@ import { admin, json, err, CORS, requireClientAccess, requireServiceRole } from 
 import { reportEmailEnabled, reportRecipients, sendReport } from '../_shared/report.ts'
 import { buildReportContent, periodVolume } from '../_shared/report-data.ts'
 import { duePeriod } from '../_shared/periods.ts'
+import { reportLang } from '../_shared/recipient-lang.ts'
+import type { Lang } from '../_shared/langs.ts'
 
 /**
  * Generates a report in sections (migration 0021) for a client and a period, as a draft to approve.
@@ -14,6 +16,9 @@ import { duePeriod } from '../_shared/periods.ts'
  *               (report_frequency: monthly | quarterly | semiannual | annual, plus the older weekly | biweekly) a draft,
  *               sent at once only when report_auto_send = true (approval logic unchanged).
  * The figures are counted from the period's data; the model writes the narrative and names the themes (report-data.ts).
+ * Language: manual { lang } when chosen in the panel, otherwise report_settings.lang, otherwise the assistant's
+ * language (the owner's when the assistant is on "auto"): recipient-lang.ts reportLang. Saved as content.lang, so a
+ * report keeps its language; reports made before have none and stay in Italian.
  */
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
@@ -35,7 +40,7 @@ Deno.serve(async (req) => {
       const { data: exists } = await sb.from('wa_reports').select('id').eq('client_id', c.id).eq('period_start', period.start).eq('period_end', period.end).limit(1)
       if (exists?.length) return
       try {
-        const report = await buildReport(sb, c, period.start, period.end, period.kind)
+        const report = await buildReport(sb, c, period.start, period.end, period.kind, await reportLang(sb, c))
         // automatic sending only with the email switch on (REPORT_EMAIL_ENABLED); otherwise the draft just waits in Report
         if (reportEmailEnabled() && c.report_auto_send && reportRecipients(report, c).length) await sendReport(sb, report, c)
         await sb.from('wa_clients').update({ last_report_at: new Date().toISOString() }).eq('id', c.id)
@@ -56,7 +61,7 @@ Deno.serve(async (req) => {
   if (!client) return err('Cliente non trovato', 404)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(b.period_start || '') || !/^\d{4}-\d{2}-\d{2}$/.test(b.period_end || '') || b.period_start > b.period_end) return err('Periodo non valido')
   try {
-    const report = await buildReport(sb, client, b.period_start, b.period_end, ['monthly', 'quarterly', 'semiannual', 'annual'].includes(b.kind) ? b.kind : 'custom')
+    const report = await buildReport(sb, client, b.period_start, b.period_end, ['monthly', 'quarterly', 'semiannual', 'annual'].includes(b.kind) ? b.kind : 'custom', await reportLang(sb, client, b.lang))
     return json({ ok: true, report_id: report.id })
   } catch (e) { return err((e as Error).message, 500) }
 })
@@ -76,8 +81,8 @@ function legacyDue(c: any, today: string) {
   return null
 }
 
-async function buildReport(sb: any, c: any, start: string, end: string, kind: string) {
-  const r = await buildReportContent(sb, c, start, end, kind)
+async function buildReport(sb: any, c: any, start: string, end: string, kind: string, lang: Lang) {
+  const r = await buildReportContent(sb, c, start, end, kind, lang)
   const base = { client_id: c.id, period_start: start, period_end: end, subject: r.subject, body_md: r.body_md, stats: r.stats, recipients: c.report_recipients || [], status: 'draft' }
   let ins = await sb.from('wa_reports').insert({ ...base, kind, content: r.content }).select().single()
   if (ins.error && /kind|content/.test(ins.error.message)) ins = await sb.from('wa_reports').insert(base).select().single() // 0021 not run yet

@@ -1,3 +1,6 @@
+import { tm } from '../../supabase/functions/_shared/mail-texts.ts'
+import { localeOf } from '../../supabase/functions/_shared/langs.ts'
+
 /**
  * Report text for "Copia testo": readable plain text from the report's markdown (bullets as •, links as
  * "testo (url)", tables as tab-separated rows), so it pastes well in an email or a document.
@@ -19,22 +22,24 @@ export function reportPlainText(md, { title, period } = {}) {
   return [title, period].filter(Boolean).concat(['', body]).join('\n').trim()
 }
 
-const SECTION_TITLES = { examples: 'Esempi di conversazioni', intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni', quality: 'Qualità e lacune', conclusions: 'Conclusioni e priorità' }
-
-/** Markdown of a sectioned report (same as contentToMarkdown in supabase/functions/_shared/report-data.ts). */
+/** Markdown of a sectioned report, in the report's language (same as contentToMarkdown in
+ *  supabase/functions/_shared/report-data.ts; texts in mail-texts.ts). */
 export function contentToMarkdown(content) {
+  const lang = content?.lang || 'it'
+  const T = (id) => tm(lang, `rp_sec_${id}`)
+  const pct = (v) => new Intl.NumberFormat(localeOf(lang), { maximumFractionDigits: 1 }).format(Number(v) || 0)
   const t = content?.text || {}
   const out = []
-  if (t.intro) out.push(`## ${SECTION_TITLES.intro}\n\n${t.intro}`)
-  if (t.numbers) out.push(`## ${SECTION_TITLES.numbers}\n\n${t.numbers}`)
+  if (t.intro) out.push(`## ${T('intro')}\n\n${t.intro}`)
+  if (t.numbers) out.push(`## ${T('numbers')}\n\n${t.numbers}`)
   const th = content?.themes?.categories || []
-  if (th.length || t.themes) out.push(`## ${SECTION_TITLES.themes}\n\n${t.themes || ''}\n\n${th.map((c) => `- **${c.name}** (${String(c.pct).replace('.', ',')}%): ${c.description}`).join('\n')}`.trim())
+  if (th.length || t.themes) out.push(`## ${T('themes')}\n\n${t.themes || ''}\n\n${th.map((c) => `- **${c.name}** (${pct(c.pct)}%): ${c.description}`).join('\n')}`.trim())
   const fq = faqVisible(content?.faq)
-  if (fq.length) out.push(`## Domande più frequenti\n\n${t.faq ? `${t.faq}\n\n` : ''}${fq.map((g) => `- **${g.title}**${g.category ? ` (${g.category})` : ''}: ${content.faq.low ? `${g.count} domande` : `${g.count} domande, ${String(g.pct).replace('.', ',')}%`}`).join('\n')}`)
-  if (t.quality) out.push(`## ${SECTION_TITLES.quality}\n\n${t.quality}`)
+  if (fq.length) out.push(`## ${T('faq')}\n\n${t.faq ? `${t.faq}\n\n` : ''}${fq.map((g) => `- **${g.title}**${g.category ? ` (${g.category})` : ''}: ${content.faq.low ? tm(lang, 'rp_n_questions', { n: g.count }) : `${tm(lang, 'rp_n_questions', { n: g.count })}, ${pct(g.pct)}%`}`).join('\n')}`)
+  if (t.quality) out.push(`## ${T('quality')}\n\n${t.quality}`)
   const ex = (content?.examples || []).filter((e) => e.approved && e.summary)
-  if (ex.length) out.push(`## ${SECTION_TITLES.examples}\n\n${ex.map((e) => `- ${e.theme ? `**${e.theme}**: ` : ''}${e.summary}`).join('\n')}`)
-  if (t.conclusions) out.push(`## ${SECTION_TITLES.conclusions}\n\n${t.conclusions}`)
+  if (ex.length) out.push(`## ${T('examples')}\n\n${ex.map((e) => `- ${e.theme ? `**${e.theme}**: ` : ''}${e.summary}`).join('\n')}`)
+  if (t.conclusions) out.push(`## ${T('conclusions')}\n\n${t.conclusions}`)
   return out.join('\n\n')
 }
 

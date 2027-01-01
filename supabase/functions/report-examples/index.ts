@@ -35,7 +35,7 @@ Deno.serve(async (req) => {
       const { data } = await sb.from('wa_messages').select('id,role,content,created_at,feedback').eq('conversation_id', conv.id).order('created_at').limit(40)
       return json({ messages: (data || []).filter((m: any) => ['user', 'assistant', 'human'].includes(m.role)) })
     }
-    if (b.mode === 'example') return json({ example: await buildExample(sb, report.client, conv.id, themes[conv.id] || null, false) })
+    if (b.mode === 'example') return json({ example: await buildExample(sb, report.client, conv.id, themes[conv.id] || null, false, report.content?.lang || 'it') })
     return err('mode sconosciuto')
   } catch (e) {
     console.error('report examples', e)

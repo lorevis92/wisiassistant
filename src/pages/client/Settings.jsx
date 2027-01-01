@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from 'react'
+import { LANGS as REPORT_LANGS } from '../../lib/lang'
 import { Link, UNSAFE_NavigationContext, useNavigate } from 'react-router-dom'
 import { supabase, callCrawler } from '../../lib/supabase'
 import { fmtDateTime } from '../../lib/utils'
@@ -535,6 +536,14 @@ function ReportLayout({ settings, onChange }) {
           <option value="4:3">Presentazione orizzontale 4:3 (una sezione per pagina)</option>
           <option value="portrait">Documento verticale A4 (più compatto)</option>
         </select>
+      </div>
+      <div className="field">
+        <label className="label" htmlFor="report-lang">Lingua del report</label>
+        <select id="report-lang" className="select" value={REPORT_LANGS.some((l) => l.code === settings.lang) ? settings.lang : ''} onChange={(e) => onChange({ ...settings, lang: e.target.value || null })}>
+          <option value="">Come l’assistente</option>
+          {REPORT_LANGS.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+        </select>
+        <div className="hint">Testi, titoli, grafici, date e numeri del report e del PDF. “Come l’assistente”: la lingua impostata per l’assistente; se è su automatica, quella del titolare dell’organizzazione. Si può cambiare anche quando generi un report. Quelli già generati restano nella loro lingua.</div>
       </div>
       <div className="field">
         <span className="label">Sezioni del report</span>

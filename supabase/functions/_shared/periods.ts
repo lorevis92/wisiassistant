@@ -2,6 +2,9 @@
  * Report periods on the calendar (same code as src/lib/periods.js, keep them in sync).
  * kind: monthly | quarterly | semiannual | annual | custom. Dates are ISO days (YYYY-MM-DD), end included.
  */
+import { localeOf } from './langs.ts'
+import { tm } from './mail-texts.ts'
+
 export type Kind = 'monthly' | 'quarterly' | 'semiannual' | 'annual' | 'custom'
 export const KIND_LABEL: Record<string, string> = { monthly: 'Mensile', quarterly: 'Trimestrale', semiannual: 'Semestrale', annual: 'Annuale', custom: 'Periodo personalizzato' }
 const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre']
@@ -19,22 +22,35 @@ export function periodOf(kind: Kind, ref: string) {
   return { start: iso(y, m0, 1), end: iso(y, m0 + span, 0) }
 }
 
-/** "Luglio 2026", "Trimestre luglio–settembre 2026", "Semestre gennaio–giugno 2026", "Anno 2026", "3 – 20 marzo 2026" */
-export function periodLabel(kind: string | null | undefined, start: string, end: string) {
+/** Month names of a language ("luglio", "July", "Juli", "juillet", "julio"). */
+const monthNames = (lang: string) => lang === 'it' ? MONTHS : Array.from({ length: 12 }, (_, m) => {
+  try { return new Intl.DateTimeFormat(localeOf(lang), { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, m, 15))) } catch { return MONTHS[m] }
+})
+
+/**
+ * "Luglio 2026", "Trimestre luglio–settembre 2026", "Semestre gennaio–giugno 2026", "Anno 2026", "3 – 20 marzo 2026";
+ * in the other languages the same shapes ("July 2026", "Quarter July–September 2026", "3. – 20. März 2026"…). The
+ * Italian labels are exactly those of src/lib/periods.js.
+ */
+export function periodLabel(kind: string | null | undefined, start: string, end: string, lang = 'it') {
   const a = parts(start), b = parts(end)
+  const M = monthNames(lang)
   const whole = a.d === 1 && parts(iso(b.y, b.m + 1, 0)).d === b.d
   if (whole && a.y === b.y) {
     const months = b.m - a.m + 1
-    if (months === 1) return cap(`${MONTHS[a.m]} ${a.y}`)
-    if (months === 12) return `Anno ${a.y}`
-    const range = `${MONTHS[a.m]}–${MONTHS[b.m]} ${a.y}`
-    if (months === 3 && a.m % 3 === 0) return `Trimestre ${range}`
-    if (months === 6 && a.m % 6 === 0) return `Semestre ${range}`
+    if (months === 1) return cap(`${M[a.m]} ${a.y}`)
+    if (months === 12) return tm(lang, 'rp_year', { y: a.y })
+    const range = `${M[a.m]}–${M[b.m]} ${a.y}`
+    if (months === 3 && a.m % 3 === 0) return tm(lang, 'rp_quarter', { range })
+    if (months === 6 && a.m % 6 === 0) return tm(lang, 'rp_half', { range })
     return cap(range)
   }
-  const day = (p: { y: number; m: number; d: number }, withYear: boolean) => `${p.d} ${MONTHS[p.m]}${withYear ? ` ${p.y}` : ''}`
+  const day = (p: { y: number; m: number; d: number }, withYear: boolean) => {
+    if (lang === 'it') return `${p.d} ${MONTHS[p.m]}${withYear ? ` ${p.y}` : ''}`
+    try { return new Intl.DateTimeFormat(localeOf(lang), { day: 'numeric', month: 'long', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' }).format(new Date(Date.UTC(p.y, p.m, p.d))) } catch { return `${p.d} ${M[p.m]}${withYear ? ` ${p.y}` : ''}` }
+  }
   if (kind === 'custom' || !whole) return a.y === b.y ? `${day(a, false)} – ${day(b, true)}` : `${day(a, true)} – ${day(b, true)}`
-  return `${cap(MONTHS[a.m])} ${a.y} – ${MONTHS[b.m]} ${b.y}`
+  return `${cap(M[a.m])} ${a.y} – ${M[b.m]} ${b.y}`
 }
 
 /** The period just before: same kind on the calendar, or the same number of days for a custom period. */

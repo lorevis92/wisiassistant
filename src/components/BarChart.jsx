@@ -18,8 +18,10 @@ function column(x, y, w, h) {
  * Single-series column chart (no legend: the card title names the series). Hover / focus a day for its value;
  * the same numbers are available as a table under "Dati del grafico".
  * data: [{ key, label, short, value }]; average: optional mean per slot, drawn as a dashed reference line.
+ * unit / unitOne (plural / singular), tableLabel, columnLabel: the words of the chart, Italian by default (the client
+ * portal passes its own language).
  */
-export default function BarChart({ data, height = 200, unit = 'conversazioni', ariaLabel, average }) {
+export default function BarChart({ data, height = 200, unit = 'conversazioni', unitOne, tableLabel = 'Dati del grafico', columnLabel = 'Giorno', ariaLabel, average }) {
   const wrap = useRef(null)
   const [hover, setHover] = useState(null)
   const [W, setW] = useState(640)
@@ -83,14 +85,14 @@ export default function BarChart({ data, height = 200, unit = 'conversazioni', a
       </svg>
       {tip && (
         <div className="tip" style={{ left: tipX, top: tipY - 8 }}>
-          <b>{tip.value}</b> <span className="secondary">{tip.value === 1 ? unit.replace(/i$/, 'e') : unit}</span>
+          <b>{tip.value}</b> <span className="secondary">{tip.value === 1 ? (unitOne || unit.replace(/i$/, 'e')) : unit}</span>
           <div className="muted">{tip.label}</div>
         </div>
       )}
       <details style={{ marginTop: 8 }}>
-        <summary className="small secondary" style={{ cursor: 'pointer' }}>Dati del grafico</summary>
+        <summary className="small secondary" style={{ cursor: 'pointer' }}>{tableLabel}</summary>
         <div className="table-wrap" style={{ maxHeight: 220, marginTop: 8 }}>
-          <table className="table"><thead><tr><th>Giorno</th><th style={{ textAlign: 'right' }}>{unit}</th></tr></thead>
+          <table className="table"><thead><tr><th>{columnLabel}</th><th style={{ textAlign: 'right' }}>{unit}</th></tr></thead>
             <tbody>{data.map((d) => <tr key={d.key}><td>{d.label}</td><td className="mono" style={{ textAlign: 'right' }}>{d.value}</td></tr>)}</tbody>
           </table>
         </div>

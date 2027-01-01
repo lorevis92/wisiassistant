@@ -3,7 +3,7 @@ import { sendEmail } from './common.ts'
 import { emailHtml, figuresEmailHtml, mdToEmailHtml } from './email.ts'
 import { brandV2, keyFigures, loadOrg, pdfFileName, periodLabel, reportBrand } from './report-pdf.ts'
 import { renderReport } from './report-render.ts'
-import { localeOf } from './langs.ts'
+import { localeOf, validLang } from './langs.ts'
 import { assistantLang, tm } from './mail-texts.ts'
 
 /**
@@ -30,8 +30,9 @@ export function reportRecipients(report: any, client: any): string[] {
  */
 export async function sendReport(sb: any, report: any, client: any) {
   const tz = client?.timezone || 'Europe/Rome'
-  // the email speaks the assistant's language (the report text and the PDF are written as they were generated)
-  const lang = assistantLang(client)
+  // the email speaks the report's language (content.lang, the one it was generated in); reports made before the
+  // languages keep the assistant's
+  const lang = validLang(report?.content?.lang) ? report.content.lang : assistantLang(client)
   const period = periodLabel(report, tz, localeOf(lang))
   const org = await loadOrg(sb, client)
   const v2 = report?.content?.version === 2

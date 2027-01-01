@@ -11,6 +11,9 @@ import { periodLabel, previousPeriod } from './periods.ts'
 import { activeDays, isLowData, LOW_DATA, writeTexts } from './report-text.ts'
 import { buildExample, pickExamples, scoreConversations } from './report-examples.ts'
 import { buildFaq, faqVisible, logFaqUsage } from './faq.ts'
+import { LEGACY_LANG, localeOf, type Lang } from './langs.ts'
+import { tm } from './mail-texts.ts'
+import { LANG_FOR_MODEL } from './report-text.ts'
 
 const PAGE = 1000
 async function fetchAll(make: (from: number, to: number) => any) {
@@ -61,7 +64,8 @@ export async function periodData(sb: any, clientId: string, start: string, end: 
 
 const LINK = /\[([^\]]{1,160})\]\((https?:\/\/[^\s)]+)\)/g
 // answers that send the visitor to the offices / contacts (recognised from the answer's text)
-const REFERRAL = /\b(contatt\w*|rivolg\w*|uffic\w*|sportell\w*|telefon\w*|chiam\w*|scriv\w* (a|all)|recarsi|recati|recandosi)\b/i
+// (Italian, plus the same ideas in English, German, French and Spanish, for assistants that answer in those languages)
+const REFERRAL = /\b(contatt\w*|rivolg\w*|uffic\w*|sportell\w*|telefon\w*|chiam\w*|scriv\w* (a|all)|recarsi|recati|recandosi|contact\w*|get in touch|office\w*|kontaktier\w*|wenden sie sich|büro\w*|adressez-vous|bureau\w*|téléphon\w*|diríjase|diríjete|oficina\w*|llam\w*)\b/i
 
 function timeline(convs: any[], start: string, end: string) {
   const days = Math.round((Date.parse(end) - Date.parse(start)) / 86400000) + 1
@@ -159,7 +163,7 @@ const json = (text: string) => {
 }
 
 /** Themes: the model names 3–8 categories and assigns each conversation; the shares are counted here. */
-async function classifyThemes(model: string, convs: any[], msgs: any[]) {
+async function classifyThemes(model: string, convs: any[], msgs: any[], lang: Lang = LEGACY_LANG) {
   const byConv: Record<string, string[]> = {}
   for (const m of msgs) if (m.role === 'user') (byConv[m.conversation_id] ||= []).push(String(m.content).replace(/\s+/g, ' ').slice(0, 220))
   const ids = convs.filter((c) => byConv[c.id]?.length).map((c) => c.id)
@@ -171,7 +175,7 @@ async function classifyThemes(model: string, convs: any[], msgs: any[]) {
   const r = await llm(model, [{
     role: 'user',
     content: `Classifica le conversazioni di un assistente virtuale in categorie tematiche.
-Crea da 3 a 8 categorie chiare e concrete (nome breve, massimo 5 parole; descrizione di una frase su cosa chiedono gli utenti, senza dati personali). Assegna ogni conversazione a una categoria; usa -1 solo se non rientra in nessuna.
+Crea da 3 a 8 categorie chiare e concrete (nome breve, massimo 5 parole; descrizione di una frase su cosa chiedono gli utenti, senza dati personali). Scrivi nomi e descrizioni in ${LANG_FOR_MODEL[lang]}, qualunque sia la lingua delle conversazioni. Assegna ogni conversazione a una categoria; usa -1 solo se non rientra in nessuna.
 Rispondi SOLO con JSON: {"categories":[{"name":"...","description":"..."}],"assign":[indice categoria per ogni conversazione, nello stesso ordine]}
 
 CONVERSAZIONI (${sample.length}):
@@ -190,42 +194,49 @@ ${sample.map((q, i) => `${i}. ${q}`).join('\n')}`,
   const total = classified + other
   const categories = cats.filter((c: any) => c.count > 0).sort((a: any, b: any) => b.count - a.count)
     .map((c: any) => ({ ...c, pct: Math.round((1000 * c.count) / total) / 10 }))
-  if (other) categories.push({ name: 'Altro', description: 'Conversazioni che non rientrano nei temi principali.', count: other, pct: Math.round((1000 * other) / total) / 10 })
+  if (other) categories.push({ name: tm(lang, 'rp_other'), description: tm(lang, 'rp_other_desc'), count: other, pct: Math.round((1000 * other) / total) / 10 })
   const convThemes = Object.fromEntries(Object.entries(byId).map(([id, k]) => [id, cats[k].name]))
   return { categories, classified: total, total: items.length, sampled: items.length > sample.length, convThemes }
 }
 
-export const SECTION_TITLES: Record<string, string> = {
-  intro: 'Introduzione', numbers: 'Numero di conversazioni', faq: 'Domande più frequenti', examples: 'Esempi di conversazioni', themes: 'Temi delle conversazioni', quality: 'Qualità e lacune', conclusions: 'Conclusioni e priorità',
-}
+/** Section titles in the report's language (Italian for reports made before the languages). */
+export const sectionTitle = (id: string, lang: string = LEGACY_LANG) => tm(lang, `rp_sec_${id}`)
+export const SECTION_TITLES: Record<string, string> = Object.fromEntries(['intro', 'numbers', 'faq', 'examples', 'themes', 'quality', 'conclusions'].map((id) => [id, sectionTitle(id)]))
 
-/** Plain markdown of the sections (email body, "Copia testo", older viewers). */
-function knowledgeDay(d: string, tz = 'Europe/Rome') {
-  try { return new Intl.DateTimeFormat('it-IT', { timeZone: tz, day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(d)) } catch { return String(d).slice(0, 10) }
+function knowledgeDay(d: string, tz = 'Europe/Rome', lang: string = LEGACY_LANG) {
+  try { return new Intl.DateTimeFormat(localeOf(lang), { timeZone: tz, day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(d)) } catch { return String(d).slice(0, 10) }
 }
+const pct1 = (v: unknown, lang: string) => new Intl.NumberFormat(localeOf(lang), { maximumFractionDigits: 1 }).format(Number(v) || 0)
 
+/** Plain markdown of the sections (email body, "Copia testo", older viewers), in the report's language (content.lang). */
 export function contentToMarkdown(content: any) {
+  const lang = content?.lang || LEGACY_LANG
+  const T = (id: string) => sectionTitle(id, lang)
   const t = content?.text || {}
   const out: string[] = []
-  if (t.intro) out.push(`## ${SECTION_TITLES.intro}\n\n${t.intro}`)
-  if (t.numbers) out.push(`## ${SECTION_TITLES.numbers}\n\n${t.numbers}`)
+  if (t.intro) out.push(`## ${T('intro')}\n\n${t.intro}`)
+  if (t.numbers) out.push(`## ${T('numbers')}\n\n${t.numbers}`)
   const kn = content?.knowledge
-  if (kn?.last_update) out.push(`_Ultimo aggiornamento dei contenuti del sito: ${knowledgeDay(kn.last_update, kn.tz)}${kn.pages_indexed != null ? ` (${kn.pages_indexed} pagine indicizzate)` : ''}._`)
+  if (kn?.last_update) out.push(`_${tm(lang, 'rp_md_site_update', { date: knowledgeDay(kn.last_update, kn.tz, lang) })}${kn.pages_indexed != null ? tm(lang, 'rp_md_pages', { n: kn.pages_indexed }) : ''}._`)
   const th = content?.themes?.categories || []
-  if (th.length || t.themes) out.push(`## ${SECTION_TITLES.themes}\n\n${t.themes || ''}\n\n${th.map((c: any) => `- **${c.name}** (${String(c.pct).replace('.', ',')}%): ${c.description}`).join('\n')}`.trim())
+  if (th.length || t.themes) out.push(`## ${T('themes')}\n\n${t.themes || ''}\n\n${th.map((c: any) => `- **${c.name}** (${pct1(c.pct, lang)}%): ${c.description}`).join('\n')}`.trim())
   const fq = faqVisible(content?.faq)
-  if (fq.length) out.push(`## ${SECTION_TITLES.faq}\n\n${t.faq ? `${t.faq}\n\n` : ''}${fq.map((g: any) => `- **${g.title}**${g.category ? ` (${g.category})` : ''}: ${content.faq.low ? `${g.count} domande` : `${g.count} domande, ${String(g.pct).replace('.', ',')}%`}`).join('\n')}`)
-  if (t.quality) out.push(`## ${SECTION_TITLES.quality}\n\n${t.quality}`)
+  if (fq.length) out.push(`## ${T('faq')}\n\n${t.faq ? `${t.faq}\n\n` : ''}${fq.map((g: any) => `- **${g.title}**${g.category ? ` (${g.category})` : ''}: ${content.faq.low ? tm(lang, 'rp_n_questions', { n: g.count }) : `${tm(lang, 'rp_n_questions', { n: g.count })}, ${pct1(g.pct, lang)}%`}`).join('\n')}`)
+  if (t.quality) out.push(`## ${T('quality')}\n\n${t.quality}`)
   const ex = (content?.examples || []).filter((e: any) => e.approved && e.summary)
-  if (ex.length) out.push(`## ${SECTION_TITLES.examples}\n\n${ex.map((e: any) => `- ${e.theme ? `**${e.theme}**: ` : ''}${e.summary}`).join('\n')}`)
-  if (t.conclusions) out.push(`## ${SECTION_TITLES.conclusions}\n\n${t.conclusions}`)
+  if (ex.length) out.push(`## ${T('examples')}\n\n${ex.map((e: any) => `- ${e.theme ? `**${e.theme}**: ` : ''}${e.summary}`).join('\n')}`)
+  if (t.conclusions) out.push(`## ${T('conclusions')}\n\n${t.conclusions}`)
   return out.join('\n\n')
 }
 
-/** The whole report: figures of the period and of the previous one, themes, texts. */
-export async function buildReportContent(sb: any, c: any, start: string, end: string, kind: string) {
+/**
+ * The whole report: figures of the period and of the previous one, themes, texts. lang: the report's language
+ * (recipient-lang.ts reportLang): texts, theme and question names, labels and the PDF; the conversations of the
+ * examples stay in their own language, with a translation when it differs (report-examples.ts).
+ */
+export async function buildReportContent(sb: any, c: any, start: string, end: string, kind: string, lang: Lang = LEGACY_LANG) {
   const features = await getFeatures(sb)
-  const label = periodLabel(kind, start, end)
+  const label = periodLabel(kind, start, end, lang)
   const { convs, msgs } = await periodData(sb, c.id, start, end)
   const stats = aggregate(convs, msgs, features, start, end)
   const p = previousPeriod(kind, start, end)
@@ -236,19 +247,19 @@ export async function buildReportContent(sb: any, c: any, start: string, end: st
     prevMsgs = pd.msgs
     if (pd.convs.length) {
       const ps = aggregate(pd.convs, pd.msgs, features, p.start, p.end)
-      previous = { start: p.start, end: p.end, label: periodLabel(kind, p.start, p.end), stats: { conversations: ps.conversations, messages: ps.messages, user_messages: ps.user_messages, answered_rate: ps.answered_rate, thumbs_up: ps.thumbs_up, thumbs_down: ps.thumbs_down, avg_messages: ps.avg_messages } }
+      previous = { start: p.start, end: p.end, label: periodLabel(kind, p.start, p.end, lang), stats: { conversations: ps.conversations, messages: ps.messages, user_messages: ps.user_messages, answered_rate: ps.answered_rate, thumbs_up: ps.thumbs_up, thumbs_down: ps.thumbs_down, avg_messages: ps.avg_messages } }
     }
   } catch (e) { console.warn('previous period', (e as Error).message) }
   const model = c.model || 'anthropic/claude-sonnet-5-5'
   let themes = null
   if (convs.length) {
-    try { themes = await classifyThemes(model, convs, msgs) } catch (e) { console.warn('themes', (e as Error).message) }
+    try { themes = await classifyThemes(model, convs, msgs, lang) } catch (e) { console.warn('themes', (e as Error).message) }
   }
   // frequent questions grouped by meaning, in the Themes' categories (faq.ts)
   let faq: any = null
   if (convs.length && enabledSections(c).includes('faq')) {
     try {
-      faq = await buildFaq(sb, c, msgs, { prevMsgs, categories: ((themes as any)?.categories || []).map((t: any) => t.name).filter((n: string) => n !== 'Altro'), conversations: convs.length })
+      faq = await buildFaq(sb, c, msgs, { prevMsgs, categories: ((themes as any)?.categories || []).map((t: any) => t.name).filter((n: string) => n !== tm(lang, 'rp_other')), conversations: convs.length, lang })
       // the calculation's cost goes to wa_usage_log (not to the conversations), and is not kept in the report
       await logFaqUsage(sb, c.id, faq.usage, { source: 'report', period: `${start}..${end}`, questions: faq.total_questions })
       delete faq.usage
@@ -259,12 +270,12 @@ export async function buildReportContent(sb: any, c: any, start: string, end: st
   const days = activeDays(convs)
   if (convs.length) {
     try {
-      const r = await writeTexts({ client: c, label, s: stats, prev: previous, themes, faq, msgs, days, enabled: enabledSections(c) })
+      const r = await writeTexts({ client: c, label, s: stats, prev: previous, themes, faq, msgs, days, enabled: enabledSections(c), lang })
       text = r.texts
       check = r.check
     } catch (e) { console.warn('report texts', (e as Error).message) }
   } else {
-    text.intro = `Nel periodo ${label} l’assistente non ha ricevuto conversazioni.`
+    text.intro = tm(lang, 'rp_no_conversations', { period: label })
   }
   // conversation examples: automatic proposal, anonymised, to approve one by one (report-examples.ts)
   const convThemes = (themes as any)?.convThemes || {}
@@ -273,7 +284,7 @@ export async function buildReportContent(sb: any, c: any, start: string, end: st
   if (convs.length && enabledSections(c).includes('examples')) {
     try {
       const picks = pickExamples(scoreConversations(convs, msgs, convThemes))
-      examples = (await Promise.all(picks.map((p) => buildExample(sb, c, p.id, p.theme, true).catch((e) => { console.warn('example', (e as Error).message); return null })))).filter(Boolean)
+      examples = (await Promise.all(picks.map((p) => buildExample(sb, c, p.id, p.theme, true, lang).catch((e) => { console.warn('example', (e as Error).message); return null })))).filter(Boolean)
     } catch (e) { console.warn('examples', (e as Error).message) }
   }
   // when the assistant's knowledge of the site was last refreshed (last successful crawl / automatic update)
@@ -283,12 +294,12 @@ export async function buildReportContent(sb: any, c: any, start: string, end: st
     pagesIndexed = count ?? null
   } catch { /* figure only */ }
   const knowledge = { last_update: c.last_crawl_at || null, pages_indexed: pagesIndexed, tz: c.timezone || 'Europe/Rome' }
-  const content = { version: 2, kind, period: { start, end, label }, previous, generated_at: new Date().toISOString(), stats, themes, faq, text, text_check: check, active_days: days, conv_themes: convThemes, examples, knowledge }
+  const content = { version: 2, lang, kind, period: { start, end, label }, previous, generated_at: new Date().toISOString(), stats, themes, faq, text, text_check: check, active_days: days, conv_themes: convThemes, examples, knowledge }
   // stats keeps the keys of the earlier reports (reports list, email figures)
   const flat = { ...stats, content_updated_at: knowledge.last_update }
   delete flat.timeline
   delete flat.quality
-  return { content, stats: flat, body_md: contentToMarkdown(content), subject: `${c.name} — Report assistente virtuale · ${label}` }
+  return { content, stats: flat, body_md: contentToMarkdown(content), subject: tm(lang, 'rp_subject', { name: c.name, period: label }) }
 }
 
 const ALL_SECTIONS = ['cover', 'index', 'intro', 'numbers', 'themes', 'faq', 'quality', 'examples', 'conclusions']

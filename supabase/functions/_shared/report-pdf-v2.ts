@@ -11,13 +11,14 @@
 import { PDFDocument, PDFName, PDFString, clip, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb, type PDFFont, type PDFImage, type PDFPage } from 'npm:pdf-lib@1.17.1'
 import fontkit from 'npm:@pdf-lib/fontkit@1.1.1'
 import { faqVisible } from './faq.ts'
-import { CHANNEL, brandColor, fillOnWhite, fmtDay, fontBytes, hex, inline, luminance, num, parseMarkdown, type Run } from './report-pdf.ts'
+import { brandColor, fillOnWhite, fmtDay, fontBytes, hex, inline, luminance, num as numIt, parseMarkdown, type Run } from './report-pdf.ts'
+import { localeOf } from './langs.ts'
+import { tm } from './mail-texts.ts'
 
 export const DEFAULT_SECTIONS = ['cover', 'index', 'intro', 'numbers', 'themes', 'faq', 'quality', 'examples', 'conclusions']
-export const SECTION_NAME: Record<string, string> = {
-  cover: 'Copertina', index: 'Indice', intro: 'Introduzione', numbers: 'Numero di conversazioni', themes: 'Temi delle conversazioni',
-  faq: 'Domande più frequenti', quality: 'Qualità e lacune', examples: 'Esempi di conversazioni', conclusions: 'Conclusioni e priorità',
-}
+/** Section names in a language (Italian by default: the panel and the reports made before the languages). */
+export const sectionNames = (lang = 'it'): Record<string, string> => Object.fromEntries(DEFAULT_SECTIONS.map((id) => [id, tm(lang, `rp_sec_${id}`)]))
+export const SECTION_NAME: Record<string, string> = sectionNames('it')
 const INK = '#1D1D1F', TEXT = '#424245', MUTED = '#6E6E73', LINE = '#E8E8ED', SOFT = '#F5F5F7'
 
 export type BrandV2 = {
@@ -44,15 +45,26 @@ export function sectionList(settings: any) {
   return all.filter((s: any) => s.enabled !== false).map((s: any) => s.id as string)
 }
 
-const COUNTRY = (code: string) => { try { return new Intl.DisplayNames(['it'], { type: 'region' }).of(code) || code } catch { return code } }
-const pctTxt = (v: number) => `${String(Math.round(v * 10) / 10).replace('.', ',')}%`
-const MONTHS_SHORT = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic']
 
 export async function renderSectionedPdf(report: any, client: any, brand: BrandV2, settings: any): Promise<Uint8Array> {
   const content = report.content || {}
   const st = content.stats || {}
   const text = content.text || {}
   const tz = client?.timezone || 'Europe/Rome'
+  // the report's language (content.lang); reports made before the languages have none and stay in Italian
+  const L = content.lang || 'it'
+  const loc = localeOf(L)
+  const T = (k: string, v: Record<string, unknown> = {}) => tm(L, k, v)
+  const SN = sectionNames(L)
+  // numbers and dates of the language; the narrow spaces some languages use (French) become plain spaces for the font
+  const sp = (x: string) => x.replace(/[\u202f\u00a0]/g, ' ')
+  const num = (v: unknown) => sp(numIt(v, loc))
+  const dec = (v: unknown) => sp(new Intl.NumberFormat(loc, { maximumFractionDigits: 1 }).format(Number(v) || 0))
+  const pctTxt = (v: number) => `${dec(Math.round(v * 10) / 10)}${L === 'fr' || L === 'de' ? ' ' : ''}%`
+  const day = (d: any) => sp(fmtDay(d, tz, loc))
+  const COUNTRY = (code: string) => { try { return new Intl.DisplayNames([L], { type: 'region' }).of(code) || code } catch { return code } }
+  const monthShort = (m: number) => { try { return sp(new Intl.DateTimeFormat(loc, { month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, m, 15)))).replace(/\.$/, '') } catch { return String(m + 1) } }
+  const CHANNEL: Record<string, string> = { web: T('rp_ch_web'), standalone: T('rp_ch_standalone'), telegram: 'Telegram', whatsapp: 'WhatsApp', instagram: 'Instagram', messenger: 'Messenger', email: T('rp_ch_email') }
   const landscape = settings?.layout !== 'portrait'
   const [W, H] = landscape ? (settings?.aspect === '4:3' ? [800, 600] : [960, 540]) : [595.28, 841.89]
   const S = landscape ? 1 : 0.84 // type scale
@@ -69,10 +81,10 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
   }
   const name = String(client?.name || 'Cliente')
   const period = content.period?.label || ''
-  doc.setTitle(`Report Assistente Virtuale ${name}${period ? ` · ${period}` : ''}`)
+  doc.setTitle(`${T('rp_doc_title')} ${name}${period ? ` · ${period}` : ''}`)
   doc.setAuthor(brand.manager?.name || name)
-  doc.setSubject(period ? `Report dell’assistente virtuale, ${period}` : 'Report dell’assistente virtuale')
-  doc.setCreator('WiSiAgent'); doc.setProducer('WiSiAgent'); doc.setLanguage('it-IT')
+  doc.setSubject(period ? `${T('rp_doc_subject')}, ${period}` : T('rp_doc_subject'))
+  doc.setCreator('WiSiAgent'); doc.setProducer('WiSiAgent'); doc.setLanguage(loc)
   doc.setCreationDate(new Date(report.created_at || Date.now()))
 
   const accentHex = brandColor(brand.color)
@@ -138,7 +150,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
   const titleSize = (landscape ? 24 : 17) * (landscape ? 1 : 1)
   function drawSectionTitle(title: string, cont: boolean) {
     page.drawRectangle({ x: MX, y: y - titleSize + 2, width: 4, height: titleSize - 2, color: accent })
-    page.drawText(clean(cont ? `${title} (continua)` : title), { x: MX + 14, y: y - titleSize + 3, size: titleSize, font: F.bold, color: hex(INK) })
+    page.drawText(clean(cont ? T('rp_continued', { title }) : title), { x: MX + 14, y: y - titleSize + 3, size: titleSize, font: F.bold, color: hex(INK) })
     if (landscape && period) {
       const p = clean(period)
       page.drawText(p, { x: W - MX - F.regular.widthOfTextAtSize(p, 10), y: y - titleSize + 6, size: 10, font: F.regular, color: hex(MUTED) })
@@ -285,7 +297,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
     const step = w / b.length, cw = Math.max(1.5, Math.min(26, step - Math.max(1.5, step * 0.22)))
     page.drawLine({ start: { x, y: base }, end: { x: x + w, y: base }, thickness: 0.6, color: hex(LINE) })
     page.drawLine({ start: { x, y: base + ch }, end: { x: x + w, y: base + ch }, thickness: 0.4, color: hex(LINE), dashArray: [2, 3] })
-    page.drawText(num(max), { x, y: base + ch + 3, size: 8 * S, font: F.regular, color: hex(MUTED) })
+    page.drawText(clean(num(max)), { x, y: base + ch + 3, size: 8 * S, font: F.regular, color: hex(MUTED) })
     const every = Math.ceil(b.length / (landscape ? 12 : 8))
     b.forEach((v, i) => {
       const bh = (v.count / max) * ch
@@ -293,7 +305,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
       if (bh > 0) page.drawRectangle({ x: cx, y: base, width: cw, height: Math.max(1, bh), color: accent })
       if (i % every === 0 || i === b.length - 1) {
         const k = v.key
-        const lab = tl.unit === 'month' ? `${MONTHS_SHORT[Number(k.slice(5, 7)) - 1]}${b.length > 12 || i === 0 ? ` ${k.slice(2, 4)}` : ''}` : `${Number(k.slice(8, 10))}/${Number(k.slice(5, 7))}`
+        const lab = clean(tl.unit === 'month' ? `${monthShort(Number(k.slice(5, 7)) - 1)}${b.length > 12 || i === 0 ? ` ${k.slice(2, 4)}` : ''}` : `${Number(k.slice(8, 10))}${L === 'de' ? '.' : '/'}${Number(k.slice(5, 7))}${L === 'de' ? '.' : ''}`)
         page.drawText(lab, { x: cx + cw / 2 - width(lab, 7.5 * S, F.regular) / 2, y: base - 11, size: 7.5 * S, font: F.regular, color: hex(MUTED) })
       }
     })
@@ -319,13 +331,13 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
     return out.length ? out : [[]]
   }
   function example(ex: any, n: number) {
-    const CHN: Record<string, string> = { web: 'widget del sito', standalone: 'pagina dedicata', telegram: 'Telegram', whatsapp: 'WhatsApp', instagram: 'Instagram', messenger: 'Messenger', email: 'email' }
-    const meta = [`Esempio ${n}`, ex.theme, CHN[ex.channel] || ex.channel, ex.created_at ? fmtDay(ex.created_at, tz) : ''].filter(Boolean).join(' · ')
+    const meta = [T('rp_ex_n', { n }), ex.theme, CHANNEL[ex.channel] || ex.channel, ex.created_at ? day(ex.created_at) : ''].filter(Boolean).join(' · ')
     page.drawText(clean(meta), { x: MX, y: y - 10, size: 10, font: F.bold, color: accentText })
     y -= 22
     if (ex.summary) { markdown(ex.summary); y -= 2 }
     const NOTE_H = 22
     const size = 10.5 * S, lh = size * 1.42, pad = 8, gap = 7
+    const tsize = 9 * S, tlh = tsize * 1.4
     const bw = (W - 2 * MX) * (landscape ? 0.64 : 0.78)
     const msgs = (ex.messages || []).map((m: any, i: number) => ({ ...m, i }))
     const measure = (m: any, cap: number) => {
@@ -335,10 +347,17 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
       if (open >= 0 && !/\]\([^)]*\)/.test(cut.slice(open))) cut = cut.slice(0, open)
       const t = m.text.length > cap ? `${cut.replace(/\s+\S*$/, '').trimEnd()} […]` : m.text
       const lines = bubbleLines(t, size, bw - 2 * pad)
-      return { lines, h: lines.length * lh + 2 * pad - 3 + (m.role === 'human' || m.feedback === 1 ? 12 : 0) }
+      // the translation (conversation in another language than the report's), marked as such, under the original
+      let tlines: Piece[][] = []
+      if (m.translation) {
+        const tr = String(m.translation)
+        const tt = tr.length > cap ? `${tr.slice(0, cap).replace(/\s+\S*$/, '').trimEnd()} […]` : tr
+        tlines = wrap([{ text: `${T('rp_translation')}: `, style: 'bold' }, ...inline(tt.replace(/\s*\n+\s*/g, ' ')).map((r) => ({ ...r, style: r.style === 'bold' ? 'bold' as const : 'italic' as const }))], tsize, bw - 2 * pad)
+      }
+      return { lines, tlines, h: lines.length * lh + (tlines.length ? tlines.length * tlh + 9 : 0) + 2 * pad - 3 + (m.role === 'human' || m.feedback === 1 ? 12 : 0) }
     }
     // the assistant's opening message, as the visitor saw it when opening the chat: first bubble, never counted
-    const opening = { role: 'assistant', text: String(client?.widget?.welcome || 'Ciao! Come posso aiutarti?').slice(0, 300), i: -1 }
+    const opening = { role: 'assistant', text: String(client?.widget?.welcome || T('rp_welcome_default')).slice(0, 300), i: -1 }
     const openingPart = measure(opening, 300)
     const avail = y - BOTTOM - NOTE_H - openingPart.h - gap
     // exchanges: a visitor message and the answers that follow it
@@ -381,7 +400,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
     const omitted = (from: number, to: number) => {
       const count = ex2.slice(from, to).reduce((t, g) => t + g.length, 0)
       if (!count) return
-      const t = clean(`[…] ${count === 1 ? '1 messaggio omesso' : `${count} messaggi omessi`}`)
+      const t = clean(`[…] ${count === 1 ? T('rp_ex_omitted_1') : T('rp_ex_omitted', { n: count })}`)
       page.drawText(t, { x: W / 2 - F.italic.widthOfTextAtSize(t, 9) / 2, y: y - 12, size: 9, font: F.italic, color: hex(MUTED) })
       y -= 20
     }
@@ -393,7 +412,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
       prevK = k
     }
     if (prevK < ex2.length - 1) omitted(prevK + 1, ex2.length)
-    const note = 'I dati personali sono sostituiti da segnaposto tra parentesi quadre, per esempio [nome].'
+    const note = `${T('rp_ex_note')}${msgs.some((m: any) => m.translation) ? ` ${T('rp_ex_translated')}` : ''}`
     page.drawText(clean(note), { x: MX, y: BOTTOM - 2, size: 8, font: F.regular, color: hex(MUTED) })
 
     function drawBubble(m: any, part: any) {
@@ -401,7 +420,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
         const x = user ? W - MX - bw : MX
         const inner = part.h - (m.role === 'human' || m.feedback === 1 ? 12 : 0)
         const top = y
-        if (m.role === 'human') { page.drawText('Operatore', { x, y: y - 9, size: 8.5, font: F.bold, color: hex(MUTED) }); y -= 12 }
+        if (m.role === 'human') { page.drawText(clean(T('rp_operator')), { x, y: y - 9, size: 8.5, font: F.bold, color: hex(MUTED) }); y -= 12 }
         roundRect(x, y, bw, inner, 9, user ? { color: accent, opacity: 0.1, borderColor: accent, borderWidth: 0.6, borderOpacity: 0.45 } : { color: hex(SOFT), borderColor: hex(LINE), borderWidth: 0.6 })
         let ly = y - pad
         for (const line of part.lines) {
@@ -413,8 +432,18 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
           }
           ly -= lh
         }
+        if (part.tlines?.length) {
+          ly -= 3
+          page.drawLine({ start: { x: x + pad, y: ly + 1 }, end: { x: x + bw - pad, y: ly + 1 }, thickness: 0.4, color: hex(LINE) })
+          ly -= 5
+          for (const line of part.tlines) {
+            let cx = x + pad
+            for (const p of line) { page.drawText(p.text, { x: cx, y: ly - tsize + 1, size: tsize, font: p.font, color: hex(MUTED) }); cx += p.w }
+            ly -= tlh
+          }
+        }
         y -= inner
-        if (m.feedback === 1) { page.drawText('Feedback positivo dell’utente', { x: x + 2, y: y - 10, size: 8, font: F.regular, color: hex(MUTED) }); y -= 12 }
+        if (m.feedback === 1) { page.drawText(clean(T('rp_ex_feedback')), { x: x + 2, y: y - 10, size: 8, font: F.regular, color: hex(MUTED) }); y -= 12 }
         y -= gap
         void top
     }
@@ -422,7 +451,7 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
 
   // ---------------------------------------------------------------- cover
   const sections = sectionList(settings)
-  const generated = fmtDay(report.created_at || new Date(), tz)
+  const generated = day(report.created_at || new Date())
   if (sections.includes('cover')) {
     addPage()
     if (coverImg) {
@@ -460,15 +489,15 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
     const maxW = (landscape ? W * 0.62 : W) - cx - MX
     let ty = landscape ? H * 0.62 : H * 0.5
     const big = (landscape ? 34 : 28)
-    for (const l of wrap([{ text: 'Report Assistente Virtuale', style: 'bold' }], big, maxW)) { y = ty; drawLines([l], cx, big, big * 1.15, hex(INK)); ty -= big * 1.15 }
+    for (const l of wrap([{ text: T('rp_doc_title'), style: 'bold' }], big, maxW)) { y = ty; drawLines([l], cx, big, big * 1.15, hex(INK)); ty -= big * 1.15 }
     for (const l of wrap([{ text: name, style: 'bold' }], big, maxW)) { y = ty; drawLines([l], cx, big, big * 1.15, accentText); ty -= big * 1.15 }
     ty -= 16
     page.drawRectangle({ x: cx, y: ty, width: 56, height: 3, color: accent })
     ty -= 30
     if (period) { page.drawText(clean(period), { x: cx, y: ty, size: 17 * (landscape ? 1 : 0.95), font: F.bold, color: hex(INK) }); ty -= 24 }
-    page.drawText(clean(`Generato il ${generated}`), { x: cx, y: ty, size: 10.5, font: F.regular, color: hex(MUTED) }); ty -= 17
-    if (content.knowledge?.last_update) { page.drawText(clean(`Contenuti del sito aggiornati il ${fmtDay(content.knowledge.last_update, tz)}`), { x: cx, y: ty, size: 10.5, font: F.regular, color: hex(MUTED) }); ty -= 17 }
-    if (brand.manager?.name) page.drawText(clean(`A cura di ${brand.manager.name}`), { x: cx, y: ty, size: 10.5, font: F.regular, color: hex(MUTED) })
+    page.drawText(clean(T('rp_generated', { date: generated })), { x: cx, y: ty, size: 10.5, font: F.regular, color: hex(MUTED) }); ty -= 17
+    if (content.knowledge?.last_update) { page.drawText(clean(T('rp_site_updated', { date: day(content.knowledge.last_update) })), { x: cx, y: ty, size: 10.5, font: F.regular, color: hex(MUTED) }); ty -= 17 }
+    if (brand.manager?.name) page.drawText(clean(T('rp_by', { name: brand.manager.name })), { x: cx, y: ty, size: 10.5, font: F.regular, color: hex(MUTED) })
     footerFrom.value = 1
   } else footerFrom.value = 0
 
@@ -477,8 +506,8 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
   if (sections.includes('index')) {
     addPage()
     indexPage = page
-    section = 'Indice'
-    drawSectionTitle('Indice', false)
+    section = SN.index
+    drawSectionTitle(SN.index, false)
     fresh = true
   }
 
@@ -487,40 +516,40 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
   const dPct = (cur?: number | null, old?: number | null) => {
     if (!prev || cur == null || old == null || !old) return undefined
     const v = Math.round(((cur - old) / old) * 1000) / 10
-    return `${v > 0 ? '+' : ''}${String(v).replace('.', ',')}% sul periodo precedente`
+    return T('rp_vs_prev_pct', { v: `${v > 0 ? '+' : ''}${dec(v)}` })
   }
   const dPts = (cur?: number | null, old?: number | null) => {
     if (!prev || cur == null || old == null) return undefined
     const v = cur - old
-    return `${v > 0 ? '+' : ''}${v} punti sul periodo precedente`
+    return T('rp_vs_prev_pts', { v: `${v > 0 ? '+' : ''}${num(v)}` })
   }
 
   for (const id of sections) {
-    if (id === 'intro' && text.intro) { startSection(id, SECTION_NAME.intro); markdown(text.intro) }
+    if (id === 'intro' && text.intro) { startSection(id, SN.intro); markdown(text.intro) }
 
     if (id === 'numbers' && st.conversations !== undefined) {
-      startSection(id, SECTION_NAME.numbers)
+      startSection(id, SN.numbers)
       const ps = prev?.stats || {}
       const items: any[] = [
-        { label: 'Conversazioni', value: num(st.conversations), delta: dPct(st.conversations, ps.conversations) },
-        { label: 'Messaggi', value: num(st.messages), delta: dPct(st.messages, ps.messages) },
+        { label: T('rp_t_conversations'), value: num(st.conversations), delta: dPct(st.conversations, ps.conversations) },
+        { label: T('rp_t_messages'), value: num(st.messages), delta: dPct(st.messages, ps.messages) },
       ]
-      if (st.avg_messages != null) items.push({ label: 'Messaggi per conversazione', value: String(st.avg_messages).replace('.', ','), note: 'in media' })
-      if (st.answered_rate != null) items.push({ label: 'Domande con risposta', value: `${st.answered_rate}%`, delta: dPts(st.answered_rate, ps.answered_rate) || (st.no_answer ? `${num(st.no_answer)} senza risposta` : undefined) })
-      items.push({ label: 'Feedback positivi', value: num(st.thumbs_up), delta: dPct(st.thumbs_up, ps.thumbs_up) })
-      items.push({ label: 'Feedback negativi', value: num(st.thumbs_down), delta: dPct(st.thumbs_down, ps.thumbs_down) })
-      if (st.voice_messages) items.push({ label: 'Messaggi vocali', value: num(st.voice_messages), note: `${String(st.voice_minutes ?? 0).replace('.', ',')} minuti trascritti` })
-      if (st.escalations !== undefined) items.push({ label: 'Passate a un operatore', value: num(st.escalations) })
-      if (st.leads !== undefined) items.push({ label: 'Contatti raccolti', value: num(st.leads) })
+      if (st.avg_messages != null) items.push({ label: T('rp_t_avg'), value: dec(st.avg_messages), note: T('rp_t_avg_note') })
+      if (st.answered_rate != null) items.push({ label: T('rp_t_answered'), value: pctTxt(st.answered_rate), delta: dPts(st.answered_rate, ps.answered_rate) || (st.no_answer ? T('rp_t_no_answer', { n: num(st.no_answer) }) : undefined) })
+      items.push({ label: T('rp_t_up'), value: num(st.thumbs_up), delta: dPct(st.thumbs_up, ps.thumbs_up) })
+      items.push({ label: T('rp_t_down'), value: num(st.thumbs_down), delta: dPct(st.thumbs_down, ps.thumbs_down) })
+      if (st.voice_messages) items.push({ label: T('rp_t_voice'), value: num(st.voice_messages), note: T('rp_t_voice_note', { n: dec(st.voice_minutes ?? 0) }) })
+      if (st.escalations !== undefined) items.push({ label: T('rp_t_escalations'), value: num(st.escalations) })
+      if (st.leads !== undefined) items.push({ label: T('rp_t_leads'), value: num(st.leads) })
       tiles(items, landscape ? 4 : 3)
-      if (prev) note(`Periodo precedente di confronto: ${prev.label}.`)
+      if (prev) note(T('rp_prev_note', { period: prev.label }))
       if (text.numbers) { y -= 6; markdown(text.numbers) }
 
       // charts: over time + channels side by side (landscape), one under the other (A4)
       const channels = Object.entries(st.by_channel || {}).map(([k, v]) => ({ label: CHANNEL[k] || k, value: Number(v) || 0 })).sort((a, b) => b.value - a.value)
       const chRows = channels.map((c) => ({ ...c, text: `${num(c.value)} (${pctTxt((100 * c.value) / Math.max(1, st.conversations))})` }))
       const tl = st.timeline?.buckets?.length > 1 ? st.timeline : null
-      const unitTitle = tl ? `Conversazioni per ${tl.unit === 'day' ? 'giorno' : tl.unit === 'week' ? 'settimana' : 'mese'}` : ''
+      const unitTitle = tl ? T(tl.unit === 'day' ? 'rp_per_day' : tl.unit === 'week' ? 'rp_per_week' : 'rp_per_month') : ''
       if (landscape) {
         const h = Math.max(tl ? 190 : 0, chRows.length ? hbarsHeight(chRows.length, true) : 0)
         if (tl || chRows.length) {
@@ -528,12 +557,12 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
           const top = y
           const gap = 36, leftW = chRows.length ? (W - 2 * MX - gap) * 0.58 : W - 2 * MX
           if (tl) columns(MX, top, leftW, 190, tl, unitTitle)
-          if (chRows.length) hbars(tl ? MX + leftW + gap : MX, top, tl ? W - 2 * MX - leftW - gap : (W - 2 * MX) * 0.6, chRows, 'Canali')
+          if (chRows.length) hbars(tl ? MX + leftW + gap : MX, top, tl ? W - 2 * MX - leftW - gap : (W - 2 * MX) * 0.6, chRows, T('rp_channels'))
           y = top - h - 10
         }
       } else {
         if (tl) { ensure(170); y -= 10; columns(MX, y, W - 2 * MX, 160, tl, unitTitle); y -= 170 }
-        if (chRows.length) { ensure(hbarsHeight(chRows.length, true)); y -= 6; y -= hbars(MX, y, W - 2 * MX, chRows, 'Canali') }
+        if (chRows.length) { ensure(hbarsHeight(chRows.length, true)); y -= 6; y -= hbars(MX, y, W - 2 * MX, chRows, T('rp_channels')) }
       }
       // countries
       if (st.countries?.length) {
@@ -541,13 +570,13 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
         const h = hbarsHeight(rows.length, true) + 30
         if (landscape) { if (y - h < BOTTOM) { addPage(); drawSectionTitle(section, true) } } else ensure(h)
         y -= 8
-        y -= hbars(MX, y, landscape ? (W - 2 * MX) * 0.6 : W - 2 * MX, rows, 'Provenienza geografica')
-        note(`Paese rilevato dalla connessione o dal prefisso del numero WhatsApp.${st.countries_unknown ? ` ${num(st.countries_unknown)} conversazioni senza paese rilevato non sono incluse.` : ''}${st.countries.length > 10 ? ' Sono mostrati i primi 10 paesi.' : ''}`)
+        y -= hbars(MX, y, landscape ? (W - 2 * MX) * 0.6 : W - 2 * MX, rows, T('rp_countries'))
+        note(`${T('rp_countries_note')}${st.countries_unknown ? ` ${T('rp_countries_unknown', { n: num(st.countries_unknown) })}` : ''}${st.countries.length > 10 ? ` ${T('rp_countries_top')}` : ''}`)
       }
     }
 
     if (id === 'themes' && content.themes?.categories?.length) {
-      startSection(id, SECTION_NAME.themes)
+      startSection(id, SN.themes)
       const cats = content.themes.categories
       if (text.themes) { markdown(text.themes); y -= 4 }
       const rows = cats.map((c: any) => ({ label: c.name, value: c.pct, text: pctTxt(c.pct) }))
@@ -572,14 +601,14 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
         y -= 6
         for (const c of cats) { drawLines(wrap([{ text: `${c.name}: `, style: 'bold' }, { text: c.description, style: 'regular' }], BODY * 0.92, W - 2 * MX), MX, BODY * 0.92, BODY * 1.35); y -= 3 }
       }
-      note(`Classificazione automatica delle conversazioni in temi${content.themes.sampled ? `, su un campione di ${num(content.themes.classified)} conversazioni su ${num(content.themes.total)}` : `, su ${num(content.themes.classified)} conversazioni`}. Le percentuali sono calcolate sulle conversazioni classificate.`)
+      note(content.themes.sampled ? T('rp_themes_note_sample', { n: num(content.themes.classified), total: num(content.themes.total) }) : T('rp_themes_note', { n: num(content.themes.classified) }))
     }
 
     if (id === 'faq' && faqVisible(content.faq).length) {
       // frequent questions by category: title + one example, a sober bar with the share, discreet labels
       const fq = content.faq
       const list = faqVisible(fq).slice(0, landscape ? 8 : 12) // one page in the presentation format
-      startSection(id, SECTION_NAME.faq)
+      startSection(id, SN.faq)
       if (text.faq) { markdown(text.faq); y -= 4 }
       const order: string[] = []
       for (const g of list) { const c = g.category || ''; if (!order.includes(c)) order.push(c) }
@@ -608,9 +637,9 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
           const mid = top - S2 + 1
           if (!fq.low) {
             page.drawRectangle({ x: barX, y: mid - 1, width: Math.max(2, (g.pct / max) * barW), height: 8, color: accent })
-            page.drawText(clean(`${String(g.pct).replace('.', ',')}% · ${num(g.count)}`), { x: barX + Math.max(2, (g.pct / max) * barW) + 6, y: mid, size: 8.5 * S, font: F.bold, color: hex(INK) })
-          } else page.drawText(clean(`${num(g.count)} domande`), { x: barX, y: mid, size: 8.5 * S, font: F.bold, color: hex(INK) })
-          const tags = [g.flags?.unanswered && 'spesso senza risposta', g.flags?.referral && 'spesso rimandata agli uffici', g.trend === 'up' && 'in aumento', g.trend === 'down' && 'in calo'].filter(Boolean) as string[]
+            page.drawText(clean(`${pctTxt(g.pct)} · ${num(g.count)}`), { x: barX + Math.max(2, (g.pct / max) * barW) + 6, y: mid, size: 8.5 * S, font: F.bold, color: hex(INK) })
+          } else page.drawText(clean(T('rp_n_questions', { n: num(g.count) })), { x: barX, y: mid, size: 8.5 * S, font: F.bold, color: hex(INK) })
+          const tags = [g.flags?.unanswered && T('rp_tag_unanswered'), g.flags?.referral && T('rp_tag_referral'), g.trend === 'up' && T('rp_tag_up'), g.trend === 'down' && T('rp_tag_down')].filter(Boolean).map((t) => clean(t as string)) as string[]
           let tx = tagX
           for (const t of tags) {
             const w = F.regular.widthOfTextAtSize(t, 7.5 * S) + 10
@@ -625,18 +654,18 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
         y -= 8
       }
       const ex = fq.excluded || {}
-      note(`Domande dei visitatori raggruppate per significato${fq.low ? '' : `; percentuali sulle ${num(fq.considered)} domande considerate`}. Esclusi${ex.small_talk ? ` ${num(ex.small_talk)} saluti, ringraziamenti o prove` : ' saluti e ringraziamenti'}${ex.off_topic ? ` e ${num(ex.off_topic)} domande non legate al servizio` : ''}. Gli esempi sono anonimizzati.${fq.sampled ? ' Calcolo su un campione delle domande del periodo.' : ''}${fq.compare && list.some((g: any) => g.trend) ? ' “In aumento” e “in calo” indicano solo variazioni significative rispetto al periodo precedente.' : ''}`)
+      note(`${T('rp_faq_base')}${fq.low ? '' : T('rp_faq_pct', { n: num(fq.considered) })}. ${ex.small_talk ? T('rp_faq_excl_talk', { n: num(ex.small_talk) }) : T('rp_faq_excl')}${ex.off_topic ? T('rp_faq_excl_off', { n: num(ex.off_topic) }) : ''}. ${T('rp_faq_anon')}${fq.sampled ? ` ${T('rp_faq_sampled')}` : ''}${fq.compare && list.some((g: any) => g.trend) ? ` ${T('rp_faq_trend')}` : ''}`)
     }
 
     if (id === 'quality' && (st.quality || text.quality)) {
-      startSection(id, SECTION_NAME.quality)
+      startSection(id, SN.quality)
       const q = st.quality
       if (q) {
         const items: any[] = [
-          { label: 'Risposte con link a una fonte', value: `${q.with_source_rate}%`, note: `${num(q.with_source)} su ${num(q.answers)} risposte` },
+          { label: T('rp_q_sources'), value: pctTxt(q.with_source_rate), note: T('rp_q_sources_note', { n: num(q.with_source), total: num(q.answers) }) },
         ]
-        if (st.answered_rate != null) items.push({ label: 'Domande senza risposta', value: num(st.no_answer), note: `${100 - st.answered_rate}% delle domande` })
-        items.push({ label: 'Risposte che rimandano agli uffici', value: `${q.referral_rate}%`, note: `${num(q.referrals)} risposte` })
+        if (st.answered_rate != null) items.push({ label: T('rp_q_unanswered'), value: num(st.no_answer), note: T('rp_q_unanswered_note', { pct: 100 - st.answered_rate }) })
+        items.push({ label: T('rp_q_referrals'), value: pctTxt(q.referral_rate), note: T('rp_q_referrals_note', { n: num(q.referrals) }) })
         tiles(items, 3)
       }
       if (text.quality) markdown(text.quality)
@@ -645,9 +674,9 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
         const h = hbarsHeight(rows.length, true)
         if (landscape) { if (y - h < BOTTOM) { addPage(); drawSectionTitle(section, true) } } else ensure(h)
         y -= 8
-        y -= hbars(MX, y, landscape ? (W - 2 * MX) * 0.75 : W - 2 * MX, rows, 'Pagine più citate nelle risposte')
+        y -= hbars(MX, y, landscape ? (W - 2 * MX) * 0.75 : W - 2 * MX, rows, T('rp_q_pages'))
       }
-      if (q) note('Fonti: link alle pagine del sito presenti nelle risposte. I rimandi agli uffici sono riconosciuti dal testo della risposta (es. “contattare”, “rivolgersi”, “ufficio”).')
+      if (q) note(T('rp_q_note'))
     }
 
     if (id === 'examples') {
@@ -655,14 +684,14 @@ export async function renderSectionedPdf(report: any, client: any, brand: BrandV
       const list = (content.examples || []).filter((e: any) => e?.approved && e.messages?.length)
       list.forEach((ex: any, n: number) => {
         fresh = true // every example on its own page
-        if (n === 0) startSection(id, SECTION_NAME.examples)
-        else { section = SECTION_NAME.examples; addPage(); drawSectionTitle(SECTION_NAME.examples, false) }
+        if (n === 0) startSection(id, SN.examples)
+        else { section = SN.examples; addPage(); drawSectionTitle(SN.examples, false) }
         example(ex, n + 1)
       })
       fresh = !landscape && list.length > 0
     }
 
-    if (id === 'conclusions' && text.conclusions) { startSection(id, SECTION_NAME.conclusions); markdown(text.conclusions) }
+    if (id === 'conclusions' && text.conclusions) { startSection(id, SN.conclusions); markdown(text.conclusions) }
   }
 
   // ---------------------------------------------------------------- index (now that page numbers are known)

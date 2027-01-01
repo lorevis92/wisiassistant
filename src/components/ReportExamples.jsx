@@ -27,6 +27,11 @@ function Bubbles({ messages, max = 40 }) {
           background: m.role === 'user' ? 'color-mix(in srgb, var(--ink) 7%, var(--surface))' : 'var(--surfaceAlt)', border: '1px solid var(--border)' }}>
           {m.role === 'human' && <div className="small secondary" style={{ fontWeight: 600 }}>Operatore</div>}
           <Marked text={m.text ?? m.content} />
+          {m.translation && (
+            <div className="small secondary" style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--border)', fontStyle: 'italic' }}>
+              <span style={{ fontWeight: 600, fontStyle: 'normal' }}>Traduzione: </span><Marked text={m.translation} />
+            </div>
+          )}
           {m.feedback === 1 && <div className="small secondary">Feedback positivo</div>}
           {m.feedback === -1 && <div className="small" style={{ color: 'var(--danger)' }}>Feedback negativo</div>}
         </div>
@@ -54,7 +59,10 @@ export default function ReportExamples({ report, onChange, setToast, disabled, w
   const setReplacements = async (i, reps) => {
     try {
       const orig = await loadOriginal(examples[i].conversation_id)
-      const messages = orig.slice(0, 24).map((m) => ({ role: m.role, text: applyReplacements(m.content, reps).slice(0, 1500), feedback: m.feedback ?? null }))
+      // the translations (conversation in another language than the report's) stay, with the replacements applied too
+      const before = examples[i].messages || []
+      const messages = orig.slice(0, 24).map((m, k) => ({ role: m.role, text: applyReplacements(m.content, reps).slice(0, 1500), feedback: m.feedback ?? null,
+        ...(before[k]?.translation ? { translation: applyReplacements(before[k].translation, reps).slice(0, 1500) } : {}) }))
       patch(i, { replacements: reps, messages, summary: applyReplacements(examples[i].summary || '', reps) })
     } catch (e) { setToast(`Sostituzione non applicata: ${e.message}`) }
   }

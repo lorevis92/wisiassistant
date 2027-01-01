@@ -751,8 +751,14 @@ Tutte le email escono nella lingua di chi le riceve: italiano, inglese, tedesco,
   destinatario, altrimenti quella dell'assistente.
 - **Prenotazioni al cliente finale:** la lingua della conversazione (anche spagnolo). **Risposte via email a un
   visitatore:** la lingua dell'assistente, altrimenti quella della conversazione.
-- **Report:** l'email è nella lingua dell'assistente; testo e PDF restano come sono generati (in italiano).
-- **Un solo posto per i testi:** `supabase/functions/_shared/mail-texts.ts`; le lingue sono in `langs.ts` (una riga
+- **Report:** testo, titoli, temi, domande frequenti, grafici, date e numeri, PDF ed email nella lingua del report
+  (`content.lang`). Di default quella dell'assistente (se è su "automatica", quella del titolare dell'organizzazione);
+  si sceglie un'altra lingua in Impostazioni → Report → Lingua del report e quando si genera. Le conversazioni di
+  esempio restano nella lingua originale; se è diversa, sotto ogni messaggio c'è la traduzione, indicata come tale. I
+  report generati prima non hanno lingua e restano in italiano.
+- **Portale cliente:** nella lingua dell'assistente (o del titolare, se l'assistente è su "automatica"); testi in
+  `supabase/functions/_shared/portal-texts.ts`.
+- **Un solo posto per i testi:** `supabase/functions/_shared/mail-texts.ts` (email e report); le lingue sono in `langs.ts` (una riga
   per aggiungerne una, poi il suo blocco di testi).
 
 ## Nome e dominio

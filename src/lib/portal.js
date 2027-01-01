@@ -1,10 +1,16 @@
 import { supabase, FUNCTIONS_URL, SUPABASE_ANON_KEY } from './supabase'
+import { tp, portalLang } from '../../supabase/functions/_shared/portal-texts.ts'
 
 /**
  * Client portal (portal Edge Function, migration 0026). The portal page never reads the database: every request goes
  * through the function with the portal session token (or, for the WiSiAgent preview, the WiSiAgent session).
  */
 const KEY = (slug) => `sardesk-portal:${slug}`
+
+// the portal's language (the assistant's, told by the function): for the messages written here, and sent with every
+// request so the function words its errors in it even before it knows the portal (expired session, wrong link)
+let LANG = 'it'
+export const setPortalLang = (l) => { LANG = portalLang(l) }
 
 export class PortalAuthError extends Error {}
 
@@ -14,23 +20,23 @@ async function post(body, member = false) {
   return fetch(`${FUNCTIONS_URL}/portal`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${auth}` },
-    body: JSON.stringify(body),
-  }).catch(() => { throw new Error('Connessione non riuscita: controlla la rete e riprova.') })
+    body: JSON.stringify({ lang: LANG, ...body }),
+  }).catch(() => { throw new Error(tp(LANG, 'net_error')) })
 }
 async function asJson(res) {
   const text = await res.text()
   let j
   try { j = JSON.parse(text) } catch { j = {} }
-  if (res.status === 401) throw new PortalAuthError(j.error || 'Accesso richiesto')
+  if (res.status === 401) throw new PortalAuthError(j.error || tp(LANG, 'auth_required'))
   if (!res.ok) {
-    // the function's own messages are already plain Italian (technical failures are worded there): shown as they are.
+    // the function's own messages are already plain words in the portal's language: shown as they are.
     // Without one (function unreachable, gateway error) a plain sentence, never a status code.
     if (!j.error) {
       console.warn('portal', res.status, text.slice(0, 200))
-      throw new Error('Non sono riuscito a caricare i dati. Riprova tra qualche minuto.')
+      throw new Error(tp(LANG, 'load_later'))
     }
     // login blocked after wrong attempts: the page stops the form and shows the support contact
-    throw Object.assign(new Error(j.error || 'Operazione non riuscita. Riprova tra qualche minuto.'), { locked: !!j.locked, support: j.support || '' })
+    throw Object.assign(new Error(j.error || tp(LANG, 'op_failed')), { locked: !!j.locked, support: j.support || '' })
   }
   return j
 }

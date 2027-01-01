@@ -10,10 +10,14 @@
  *    the visitor's messages), a short narrative summary written on the anonymised text with the report text rules
  *    (sentences about the report / platform removed), approved = false
  * An example reaches the PDF only once an administrator approved it (report-pdf-v2.ts renders approved ones only).
+ * Language: the summary is written in the report's language; the messages stay in the conversation's own language
+ * and, when that differs from the report's, each one gets a translation (messages[].translation, shown under it as a
+ * translation). example.language = the conversation's language.
  */
 import { llm } from './common.ts'
 import { applyReplacements, detectPersonal, mergeReplacements, PLACEHOLDER, type Replacement } from './anonymize.ts'
-import { removeSentences, sentenceProblems } from './report-text.ts'
+import { LANG_FOR_MODEL, removeSentences, sentenceProblems } from './report-text.ts'
+import { LEGACY_LANG } from './langs.ts'
 
 export const AUTO_EXAMPLES = 3
 const LINK = /\[[^\]]{1,160}\]\(https?:\/\/[^\s)]+\)/
@@ -68,7 +72,7 @@ const ROLE = (r: string) => (r === 'user' ? 'Utente' : r === 'human' ? 'Operator
 const ALL_ON = { previous: true, themes: true, countries: true, voice: true, feedback: true, low: false, examples: [] }
 
 /** One example, ready for the approval: anonymised messages, replacements, summary. */
-export async function buildExample(sb: any, client: any, conversationId: string, theme: string | null, auto: boolean) {
+export async function buildExample(sb: any, client: any, conversationId: string, theme: string | null, auto: boolean, lang: string = LEGACY_LANG) {
   const { data: conv } = await sb.from('wa_conversations').select('id,client_id,channel,created_at,visitor_label,lead_name,lead_email,lead_phone').eq('id', conversationId).maybeSingle()
   if (!conv || conv.client_id !== client.id) throw new Error('Conversazione non trovata')
   const { data: rows } = await sb.from('wa_messages').select('id,role,content,created_at,feedback').eq('conversation_id', conversationId).order('created_at').limit(40)
@@ -77,13 +81,15 @@ export async function buildExample(sb: any, client: any, conversationId: string,
   let reps: Replacement[] = detectPersonal(userTexts, { names: [conv.lead_name, conv.visitor_label], emails: [conv.lead_email], phones: [conv.lead_phone] })
   const anon = () => messages.map((m: any) => `${ROLE(m.role)}: ${applyReplacements(String(m.content), reps).slice(0, 1200)}`).join('\n')
   let summary = ''
+  let language: string | null = null
   try {
     const r = await llm(client.model || 'anthropic/claude-sonnet-5-5', [{
       role: 'user',
       content: `Conversazione tra un utente e l'assistente virtuale di "${client.name}" (alcuni dati personali sono già sostituiti da segnaposto tra parentesi quadre).
 1. Elenca in "personal" gli ALTRI dati personali dell'utente ancora presenti nei messaggi dell'Utente (nomi e cognomi di persone, email, telefoni, indirizzi di casa, codici fiscali, numeri di pratica/protocollo/documento personali), copiati esattamente come compaiono. Non includere nomi di uffici, enti, aziende, luoghi pubblici, né i recapiti ufficiali dell'ente.
-2. Scrivi in "summary" un breve riassunto narrativo di 2-3 frasi per il cliente: cosa chiedeva l'utente, quali informazioni ha ricevuto e, se c'è, da quale pagina. Tono neutro e fattuale, senza enfasi; nessun dato personale; non nominare report, documenti, piattaforme o tecnologie.
-Rispondi SOLO con JSON: {"personal":[{"text":"...","type":"name|email|phone|address|tax_code|document|protocol|other"}],"summary":"..."}
+2. Scrivi in "summary" un breve riassunto narrativo di 2-3 frasi per il cliente, in ${LANG_FOR_MODEL[lang] || LANG_FOR_MODEL.it}: cosa chiedeva l'utente, quali informazioni ha ricevuto e, se c'è, da quale pagina. Tono neutro e fattuale, senza enfasi; nessun dato personale; non nominare report, documenti, piattaforme o tecnologie.
+3. In "language" il codice ISO 639-1 (due lettere minuscole) della lingua in cui è scritta la conversazione.
+Rispondi SOLO con JSON: {"personal":[{"text":"...","type":"name|email|phone|address|tax_code|document|protocol|other"}],"summary":"...","language":"it"}
 
 CONVERSAZIONE:
 ${anon()}`,
@@ -97,10 +103,33 @@ ${anon()}`,
     summary = applyReplacements(String(j.summary || '').trim(), reps)
     const bad = summary.split(/(?<=[.!?])\s+/).filter((s) => sentenceProblems(s, ALL_ON).length)
     summary = removeSentences(summary, bad)
+    language = /^[a-z]{2}$/.test(String(j.language || '')) ? String(j.language) : null
   } catch (e) { console.warn('example summary', (e as Error).message) }
-  const out = messages.slice(0, 24).map((m: any) => ({ role: m.role, text: applyReplacements(String(m.content), reps).slice(0, 1500), feedback: m.feedback ?? null }))
+  const out: any[] = messages.slice(0, 24).map((m: any) => ({ role: m.role, text: applyReplacements(String(m.content), reps).slice(0, 1500), feedback: m.feedback ?? null }))
+  // a conversation in another language keeps its words; a translation goes under each message
+  if (language && language !== lang) {
+    try {
+      const tr = await translateMessages(client, out.map((m) => m.text), lang)
+      out.forEach((m, i) => { if (tr[i]) m.translation = applyReplacements(tr[i], reps).slice(0, 1500) })
+    } catch (e) { console.warn('example translation', (e as Error).message) }
+  }
   return {
     id: crypto.randomUUID(), conversation_id: conv.id, channel: conv.channel, created_at: conv.created_at, theme,
-    summary, messages: out, replacements: reps, approved: false, auto,
+    summary, messages: out, replacements: reps, approved: false, auto, language,
   }
+}
+
+/** The (already anonymised) messages translated into `lang`, one by one, placeholders and links kept as they are. */
+async function translateMessages(client: any, texts: string[], lang: string): Promise<string[]> {
+  const r = await llm(client.model || 'anthropic/claude-sonnet-5-5', [{
+    role: 'user',
+    content: `Traduci in ${LANG_FOR_MODEL[lang] || LANG_FOR_MODEL.it} ciascuno di questi messaggi di una conversazione, in modo naturale e fedele. Lascia invariati i segnaposto tra parentesi quadre (es. [nome]), i link Markdown [testo](url) (traduci solo il testo tra parentesi quadre del link, non l'indirizzo), i nomi propri di uffici e servizi, numeri e date.
+Rispondi SOLO con JSON: {"translations":["...", "..."]} con lo stesso numero di elementi e nello stesso ordine.
+
+MESSAGGI:
+${JSON.stringify(texts)}`,
+  }], { temperature: 0.1, max_tokens: 4000 })
+  const j = parse(r.text)
+  const list = Array.isArray(j.translations) ? j.translations : []
+  return texts.map((_, i) => (typeof list[i] === 'string' ? list[i].trim() : ''))
 }

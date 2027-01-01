@@ -15,6 +15,11 @@
  */
 import { llm } from './common.ts'
 import { faqVisible } from './faq.ts'
+import { LEGACY_LANG, type Lang } from './langs.ts'
+import { tm } from './mail-texts.ts'
+
+/** The report's language as named in the (Italian) instructions to the model. */
+export const LANG_FOR_MODEL: Record<string, string> = { it: 'italiano', en: 'inglese (britannico)', de: 'tedesco', fr: 'francese', es: 'spagnolo' }
 
 export const LOW_DATA = { conversations: 20, days: 7 }
 export type Texts = { intro: string; numbers: string; themes: string; faq: string; quality: string; conclusions: string }
@@ -38,6 +43,11 @@ const ALWAYS: [RegExp, string][] = [
   [/\b(piattaforma|wisiagent|sardesk|dashboard|pannello di controllo|fornitore)\b/i, 'parla della piattaforma o del fornitore'],
   [/\b(dovremmo|potremmo|faremo|ci impegn\w+|nostr[oaie])\b/i, 'parla di cosa dovrebbe fare il fornitore'],
   [/\b(addestr\w*|algoritm\w*|prompt|modello linguistico|intelligenza artificiale)\b/i, 'parla della tecnologia'],
+  // the same rules for reports written in English, German, French or Spanish
+  [/\b(this|the) (document|section)\b|\b(bericht|dokument|rapport|informe)\b|\b(ce|le) document\b|\b(este|el) documento\b|\b(cette|la) section\b|\b(diese[rm]?|dieser) abschnitt\b|\besta sección\b/i, 'parla del report o del documento'],
+  [/\b(platform|provider|plattform|anbieter|plateforme|fournisseur|plataforma|proveedor)\b/i, 'parla della piattaforma o del fornitore'],
+  [/\b(we should|we could|we will|our|ours|wir sollten|wir könnten|wir werden|unser\w*|nous devrions|nous pourrions|notre|nos|deberíamos|podríamos|nuestr[oa]s?)\b/i, 'parla di cosa dovrebbe fare il fornitore'],
+  [/\b(algorithm\w*|language model|artificial intelligence|künstliche intelligenz|sprachmodell|algorithme\w*|intelligence artificielle|modèle de langage|algoritmo\w*|inteligencia artificial|modelo de lenguaje)\b/i, 'parla della tecnologia'],
   [/\b(inserire|aggiungere|includere|introdurre|prevedere|integrare)\b[^.]{0,60}\b(confronto|classificazion\w*|grafic\w*|indicator\w*|metric\w*|statistic\w*|kpi|analisi)\b/i, 'chiede di aggiungere analisi'],
   [/\b(raccolta|raccogliere|incentivare|stimolare|aumentare|sollecitare|incoraggiare|promuovere|chiedere)\b[^.]{0,50}\b(feedback|valutazion\w*|giudizi)\b/i, 'consiglia di raccogliere feedback'],
   [/\b(feedback|valutazion\w*)\b[^.]{0,50}\b(raccolt\w*|incentiv\w*|stimol\w*|sollecit\w*|incoragg\w*)/i, 'consiglia di raccogliere feedback'],
@@ -113,6 +123,7 @@ type Inputs = {
   faq?: any // frequent questions (faq.ts), shown only when faqVisible() is not empty
   enabled: string[] // sections enabled for the client
   days: number
+  lang?: Lang // the report's language (Italian when missing)
 }
 
 /** The sections that exist in this report and the data each one has. Only these may be referred to. */
@@ -211,7 +222,8 @@ DIVIETI ASSOLUTI:
 - Non commentare la quantità dei dati o la lunghezza del periodo${low ? ' (la frase sul campione limitato la aggiunge il sistema)' : ''}.
 - Usa solo i numeri dei DATI, senza inventarne né arrotondarli diversamente. Non affermare benefici non calcolabili dai DATI.
 - Non riportare dati personali (nomi, email, telefoni, indirizzi, codici), anche se compaiono nelle domande.
-Tono neutro e fattuale, senza enfasi commerciale. Italiano chiaro, frasi brevi, niente titoli.${low ? '\nIl periodo ha pochi dati: testi BREVI.' : ''}
+Tono neutro e fattuale, senza enfasi commerciale. Frasi brevi e chiare, niente titoli.
+LINGUA: scrivi tutti i testi in ${LANG_FOR_MODEL[i.lang || LEGACY_LANG]}, in modo naturale (non una traduzione letterale), anche se le domande degli utenti sono in un'altra lingua; le domande citate tra virgolette restano come le hanno scritte gli utenti.${low ? '\nIl periodo ha pochi dati: testi BREVI.' : ''}
 
 Rispondi SOLO con JSON con queste chiavi (Markdown semplice; stringa vuota se non c'è nulla di vero da dire):
 {${keys.map((k) => `"${k}": "${spec[k]}"`).join(',\n ')}}
@@ -266,7 +278,11 @@ ${issues.map((x) => `- "${x.sentence}" (${x.why})`).join('\n')}`
   const removed = issues.map((x) => ({ section: x.section, sentence: x.sentence, why: x.why }))
   for (const k of keys) texts[k] = removeSentences(texts[k], removed.filter((x) => x.section === k).map((x) => x.sentence))
   if (low && keys.includes('conclusions')) {
-    const note = `Il periodo comprende ${i.s.conversations === 1 ? 'una sola conversazione' : `${i.s.conversations} conversazioni`} in ${i.days === 1 ? 'un solo giorno' : `${i.days} giorni`} di attività: il campione è limitato e non se ne traggono indicazioni di tendenza.`
+    const L = i.lang || LEGACY_LANG
+    const note = tm(L, 'rp_low_note', {
+      conv: i.s.conversations === 1 ? tm(L, 'rp_one_conv') : tm(L, 'rp_n_conv', { n: i.s.conversations }),
+      days: i.days === 1 ? tm(L, 'rp_one_day') : tm(L, 'rp_n_days', { n: i.days }),
+    })
     texts.conclusions = [texts.conclusions, note].filter(Boolean).join('\n\n')
   }
   return { texts, check: { low, regenerated, removed } }

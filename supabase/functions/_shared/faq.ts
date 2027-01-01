@@ -19,6 +19,11 @@
  */
 import { embed, llm } from './common.ts'
 import { applyReplacements, detectPersonal } from './anonymize.ts'
+import { LEGACY_LANG } from './langs.ts'
+import { tm } from './mail-texts.ts'
+
+/** The Italian instructions name the language the titles must be written in. */
+const LANG_NAME: Record<string, string> = { it: 'italiano', en: 'inglese (britannico)', de: 'tedesco', fr: 'francese', es: 'spagnolo' }
 
 /** small and cheap, fixed: the titles are short and the client's (maybe large) model would cost more for nothing */
 export const FAQ_MODEL = Deno.env.get('FAQ_MODEL') || 'anthropic/claude-haiku-5-5'
@@ -110,13 +115,15 @@ function cluster(qs: any[], vec: Map<string, number[]>, t = FAQ_SIMILARITY) {
 const parse = (text: string) => { const m = /\{[\s\S]*\}/.exec(String(text || '')); if (!m) throw new Error('risposta non in JSON'); return JSON.parse(m[0]) }
 
 /** Short title, category and kind of the largest groups (one model call). */
-async function nameGroups(client: any, groups: { id: string; size: number; samples: string[] }[], categories: string[]) {
+async function nameGroups(client: any, groups: { id: string; size: number; samples: string[] }[], categories: string[], lang: string = LEGACY_LANG) {
+  const other = tm(lang, 'rp_other')
   const r = await llm(FAQ_MODEL, [{
     role: 'user',
     content: `Domande degli utenti all'assistente virtuale di "${client.name}", già raggruppate per significato. Per ogni gruppo:
 - "title": titolo breve e chiaro di cosa chiedono (2-5 parole, es. "Orari di apertura", "Costi di allaccio"), senza dati personali; se due gruppi chiedono la stessa cosa dai lo STESSO titolo
-- "category": ${categories.length ? `una di queste categorie, esattamente come scritta: ${categories.map((c) => `"${c}"`).join(', ')}; "Altro" se nessuna va bene` : 'una categoria tematica breve (2-4 parole); usa poche categorie in tutto (al massimo 8)'}
+- "category": ${categories.length ? `una di queste categorie, esattamente come scritta: ${categories.map((c) => `"${c}"`).join(', ')}; "${other}" se nessuna va bene` : 'una categoria tematica breve (2-4 parole); usa poche categorie in tutto (al massimo 8)'}
 - "kind": "question" se è una domanda o richiesta reale sul servizio di ${client.name}; "small_talk" per saluti, ringraziamenti, prove, messaggi senza contenuto; "off_topic" per domande che non riguardano ${client.name} (meteo, curiosità, argomenti estranei)
+Scrivi titoli${categories.length ? '' : ' e categorie'} in ${LANG_NAME[lang] || LANG_NAME.it}, qualunque sia la lingua delle domande.
 Rispondi SOLO con JSON: {"groups":[{"id":"...","title":"...","category":"...","kind":"question"}]}
 
 GRUPPI:
@@ -134,7 +141,8 @@ export type FaqResult = Awaited<ReturnType<typeof buildFaq>>
  * msgs: the period's messages (id, conversation_id, role, content, no_answer, created_at);
  * prevMsgs: the previous period's, for the trend (optional); categories: the report's theme names (optional).
  */
-export async function buildFaq(sb: any, client: any, msgs: any[], opts: { prevMsgs?: any[] | null; categories?: string[]; conversations?: number; withItems?: boolean } = {}) {
+export async function buildFaq(sb: any, client: any, msgs: any[], opts: { prevMsgs?: any[] | null; categories?: string[]; conversations?: number; withItems?: boolean; lang?: string } = {}) {
+  const lang = opts.lang || LEGACY_LANG // language of the titles and categories (the report's or the portal's)
   const all = questionsOf(msgs)
   const smallTalk = all.filter((q) => SMALL_TALK.test(q.text) || q.text.replace(/[^\p{L}\p{N}]/gu, '').length < 3)
   let qs = all.filter((q) => !smallTalk.includes(q))
@@ -149,7 +157,7 @@ export async function buildFaq(sb: any, client: any, msgs: any[], opts: { prevMs
   const named = raw.slice(0, NAMED_GROUPS).map((g, i) => ({ id: `g${i}`, size: g.members.length, samples: [...new Set(g.members.map((m: any) => anon(m.text).slice(0, 160)))].slice(0, 3), g }))
   let names: Record<string, any> = {}
   try {
-    const r = await nameGroups(client, named, opts.categories || [])
+    const r = await nameGroups(client, named, opts.categories || [], lang)
     names = r.names; usage.tokens_in += r.tokens_in; usage.tokens_out += r.tokens_out
   } catch (e) { console.warn('faq names', (e as Error).message) }
   // merge the groups the model named the same way; drop small talk / off topic
@@ -158,7 +166,7 @@ export async function buildFaq(sb: any, client: any, msgs: any[], opts: { prevMs
   // ids of the questions left out (greetings, thanks, off topic): the portal's lists leave them out too
   const excludedIds: string[] = smallTalk.map((q) => q.id)
   for (const n of named) {
-    const nm = names[n.id] || { title: n.samples.sort((a, b) => a.length - b.length)[0] || 'Domanda', category: null, kind: 'question' }
+    const nm = names[n.id] || { title: n.samples.sort((a, b) => a.length - b.length)[0] || tm(lang, 'rp_question'), category: null, kind: 'question' }
     if (nm.kind === 'off_topic') { offTopic += n.size; excludedIds.push(...n.g.members.map((m: any) => m.id)); continue }
     if (nm.kind === 'small_talk') { talk += n.size; excludedIds.push(...n.g.members.map((m: any) => m.id)); continue }
     const key = nm.title.toLowerCase()
@@ -174,7 +182,7 @@ export async function buildFaq(sb: any, client: any, msgs: any[], opts: { prevMs
     const examples = [ex[Math.floor(ex.length / 2)], ex[0]].filter(Boolean).filter((v, k, a) => a.indexOf(v) === k).slice(0, 2).map(anon)
     const sum = g.c.reduce((s, c) => s.map((x, k) => x + c[k]))
     return {
-      id: `q${i}`, title: g.title, category: g.category && !/^altro$/i.test(g.category) ? g.category : g.category ? 'Altro' : null,
+      id: `q${i}`, title: g.title, category: g.category && !/^(altro|other|sonstiges|autre|otros)$/i.test(g.category) ? g.category : g.category ? tm(lang, 'rp_other') : null,
       count: g.members.length, pct: considered ? Math.round((1000 * g.members.length) / considered) / 10 : 0,
       examples, unanswered, referrals,
       flags: { unanswered: unanswered >= 2 && unanswered / g.members.length >= 0.3, referral: referrals >= 2 && referrals / g.members.length >= 0.3 },
