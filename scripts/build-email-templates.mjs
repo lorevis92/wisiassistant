@@ -1,8 +1,12 @@
 // Generates docs/email-templates/*.html and LEGGIMI.md (Supabase → Authentication → Email Templates) from the same
 // layout the Edge Functions use (supabase/functions/_shared/email.ts) and the same texts (mail-texts.ts), so every
 // WiSiAgent email looks the same. Each template holds the whole email once per language; Supabase sends only the one
-// of the reader: {{ if eq .Data.lang "en" }}…{{ else }}Italian{{ end }}. .Data is the account's user_metadata, where the
-// app saves the language (sign-up, profile, invitations); accounts without one get Italian.
+// of the reader: {{$l:=or .Data.lang "it"}}{{if eq $l "en"}}…{{else}}Italian{{end}}. .Data is the account's
+// user_metadata, where the app saves the language (sign-up, profile, invitations); accounts without one get Italian.
+//
+// Links: never {{ .ConfirmationURL }} (it points to <project>.supabase.co). Each button opens
+// https://www.wisiagent.com/auth/confirm?token_hash=…&type=…&lang=…&next=… (src/pages/AuthConfirm.jsx): the token is
+// used only when the person presses the button there, so the mailbox scanners that open links do not consume it.
 // Run: node scripts/build-email-templates.mjs   (Node 22.18+ / 24: reads the .ts file directly)
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { emailHtml, p } from '../supabase/functions/_shared/email.ts'
@@ -14,7 +18,6 @@ mkdirSync(OUT, { recursive: true })
 
 // Supabase Go-template variables, never escaped: they must reach Supabase as written
 const T = {
-  url: '{{ .ConfirmationURL }}',
   email: '{{ .Email }}',
   newEmail: '{{ .NewEmail }}',
   token: '{{ .Token }}',
@@ -22,6 +25,11 @@ const T = {
 const b = (s) => `<b style="color:#1D1D1F">${s}</b>`
 // logo and links always on the brand domain, whatever Site URL Supabase has (an old domain would only redirect)
 const SITE = 'https://wisiagent.com'
+// the confirmation page: on www, the host that answers without a redirect
+const CONFIRM = 'https://www.wisiagent.com/auth/confirm'
+// type = what the link is for (the page turns signup / magiclink into the "email" check of Supabase); lang = the
+// language of this copy of the email, for the page; next = where the app asked to land (checked by the page)
+const link = (type, l) => `${CONFIRM}?token_hash={{ .TokenHash }}&type=${type}&lang=${l}&next={{ .RedirectTo }}`
 const CONTACT = 'mail@wisiagent.com'
 // the image is read from the host that answers directly (wisiagent.com redirects to www): some mail clients do not
 // follow a redirect for images
@@ -32,46 +40,46 @@ const contactLine = (l) => `<br>${tm(l, 'help', { contact: `<a href="mailto:${CO
 // each template: its file, the Supabase entry, the key prefix in mail-texts.ts, and how its body is made in language l
 export const TEMPLATES = [
   {
-    file: 'conferma-registrazione.html', supabase: 'Confirm signup', key: 'signup', vars: '{{ .ConfirmationURL }}, {{ .Email }}',
+    file: 'conferma-registrazione.html', supabase: 'Confirm signup', key: 'signup', vars: '{{ .TokenHash }}, {{ .RedirectTo }}, {{ .Email }}',
     parts: (l) => ({
       body: [p(tm(l, 'signup_p1', { email: b(T.email) })), p(tm(l, 'signup_p2'))],
-      button: { label: tm(l, 'signup_btn'), url: T.url },
+      button: { label: tm(l, 'signup_btn'), url: link('signup', l) },
       note: tm(l, 'link_once'),
       footer: `${tm(l, 'signup_footer')} ${tm(l, 'ignore')}`,
     }),
   },
   {
-    file: 'invito.html', supabase: 'Invite user', key: 'invite', vars: '{{ .ConfirmationURL }}',
+    file: 'invito.html', supabase: 'Invite user', key: 'invite', vars: '{{ .TokenHash }}, {{ .RedirectTo }}',
     parts: (l) => ({
       body: [p(tm(l, 'invite_p1')), p(tm(l, 'invite_p2'))],
-      button: { label: tm(l, 'invite_btn'), url: T.url },
+      button: { label: tm(l, 'invite_btn'), url: link('invite', l) },
       note: tm(l, 'link_once'),
       footer: tm(l, 'invite_footer'),
     }),
   },
   {
-    file: 'link-magico.html', supabase: 'Magic Link', key: 'magic', vars: '{{ .ConfirmationURL }}, {{ .Token }}',
+    file: 'link-magico.html', supabase: 'Magic Link', key: 'magic', vars: '{{ .TokenHash }}, {{ .RedirectTo }}, {{ .Token }}',
     parts: (l) => ({
       body: [p(tm(l, 'magic_p1'))],
-      button: { label: tm(l, 'magic_btn'), url: T.url },
+      button: { label: tm(l, 'magic_btn'), url: link('magiclink', l) },
       note: tm(l, 'magic_note', { code: b(T.token) }),
       footer: `${tm(l, 'magic_footer')} ${tm(l, 'ignore')}`,
     }),
   },
   {
-    file: 'reset-password.html', supabase: 'Reset Password', key: 'reset', vars: '{{ .ConfirmationURL }}',
+    file: 'reset-password.html', supabase: 'Reset Password', key: 'reset', vars: '{{ .TokenHash }}, {{ .RedirectTo }}',
     parts: (l) => ({
       body: [p(tm(l, 'reset_p1')), p(tm(l, 'reset_p2'))],
-      button: { label: tm(l, 'reset_btn'), url: T.url },
+      button: { label: tm(l, 'reset_btn'), url: link('recovery', l) },
       note: tm(l, 'link_once'),
       footer: tm(l, 'reset_footer'),
     }),
   },
   {
-    file: 'cambio-email.html', supabase: 'Change Email Address', key: 'change', vars: '{{ .ConfirmationURL }}, {{ .Email }}, {{ .NewEmail }}',
+    file: 'cambio-email.html', supabase: 'Change Email Address', key: 'change', vars: '{{ .TokenHash }}, {{ .RedirectTo }}, {{ .Email }}, {{ .NewEmail }}',
     parts: (l) => ({
       body: [p(tm(l, 'change_p1', { email: b(T.email), new_email: b(T.newEmail) })), p(tm(l, 'change_p2'))],
-      button: { label: tm(l, 'change_btn'), url: T.url },
+      button: { label: tm(l, 'change_btn'), url: link('email_change', l) },
       note: tm(l, 'link_once'),
       footer: tm(l, 'change_footer'),
     }),
@@ -87,9 +95,11 @@ export const TEMPLATES = [
   },
 ]
 
-// {{ if eq .Data.lang "en" }}…{{ else if … }}…{{ else }}<Italian>{{ end }}: Italian last, for accounts without a language
+// {{$l:=or .Data.lang "it"}}{{if eq $l "en"}}…{{else if …}}…{{else}}<Italian>{{end}}: the short form, so that the
+// subjects stay under the 250 characters Supabase accepts; Italian last, for accounts without a language ("or" gives
+// "it" when lang is missing, so "eq" never compares with nothing)
 const others = LANGS.map((x) => x.code).filter((c) => c !== LEGACY_LANG)
-const byLang = (make) => `${others.map((c, i) => `{{ ${i ? 'else if' : 'if'} eq .Data.lang "${c}" }}${make(c)}`).join('')}{{ else }}${make(LEGACY_LANG)}{{ end }}`
+const byLang = (make) => `{{$l:=or .Data.lang "${LEGACY_LANG}"}}${others.map((c, i) => `{{${i ? 'else if' : 'if'} eq $l "${c}"}}${make(c)}`).join('')}{{else}}${make(LEGACY_LANG)}{{end}}`
 
 const email = (t, l) => emailHtml({
   lang: l, platformLogo: LOGO,
@@ -101,6 +111,11 @@ for (const t of TEMPLATES) writeFileSync(new URL(t.file, OUT), byLang((l) => ema
 
 // LEGGIMI.md: which template goes where in Supabase, with its subject
 const subject = (t) => byLang((l) => tm(l, `${t.key}_subject`))
+const MAX_SUBJECT = 250
+for (const t of TEMPLATES) {
+  const n = subject(t).length
+  if (n >= MAX_SUBJECT) throw new Error(`${t.supabase}: subject of ${n} characters, Supabase accepts fewer than ${MAX_SUBJECT}`)
+}
 const rows = TEMPLATES.map((t) => `| **${t.supabase}** | \`${t.file}\` | ${tm(LEGACY_LANG, `${t.key}_subject`)} |`).join('\n')
 const subjects = TEMPLATES.map((t) => `**${t.supabase}**\n\n\`\`\`\n${subject(t)}\n\`\`\``).join('\n\n')
 writeFileSync(new URL('LEGGIMI.md', OUT), `# Modelli email di Supabase
@@ -119,15 +134,15 @@ ${rows}
 ## Lingue
 
 Ogni file contiene l'email intera in ${LANGS.length} lingue (${LANGS.map((x) => x.code).join(', ')}). Supabase ne manda **una sola**,
-quella dell'account di chi la riceve: \`{{ if eq .Data.lang "en" }}…{{ else }}italiano{{ end }}\`. \`.Data\` sono i
+quella dell'account di chi la riceve: \`{{$l:=or .Data.lang "it"}}{{if eq $l "en"}}…{{else}}italiano{{end}}\`. \`.Data\` sono i
 dati dell'account (user_metadata): l'app vi salva \`lang\` alla registrazione (lingua del browser, inglese se non è
 tra le cinque), dal profilo e negli inviti (la lingua scelta da chi invita). Gli account creati prima, senza lingua,
 ricevono l'italiano.
 
 ## Oggetti da incollare
 
-Anche l'oggetto sceglie la lingua. Incolla la riga intera nel campo *Subject*; se Supabase non la accettasse, usa la
-versione italiana della tabella.
+Anche l'oggetto sceglie la lingua. Incolla la riga intera nel campo *Subject*: ognuna è sotto i ${MAX_SUBJECT}
+caratteri che Supabase accetta (${TEMPLATES.map((t) => `${t.supabase} ${subject(t).length}`).join(', ')}).
 
 ${subjects}
 
@@ -135,10 +150,17 @@ ${subjects}
 
 - Il logo si carica da \`${LOGO}\` (risponde subito, senza redirect); i link puntano a ${SITE}; il contatto in
   fondo è ${CONTACT}.
-- Le variabili di Supabase (\`{{ .ConfirmationURL }}\`, \`{{ .Email }}\`, \`{{ .NewEmail }}\`, \`{{ .Token }}\`,
-  \`{{ .Data.lang }}\`) vanno lasciate come sono: Supabase le riempie a ogni invio.
-- In **Authentication → URL Configuration** il *Site URL* deve essere ${SITE} e tra i *Redirect URLs* deve esserci
-  \`${SITE}/**\`: i link di conferma portano lì.
+- I pulsanti non usano più \`{{ .ConfirmationURL }}\` (portava a \`<progetto>.supabase.co\`): aprono
+  \`${CONFIRM}\`, una pagina dell'app nella lingua dell'email. Il link si usa solo quando la persona preme il
+  pulsante lì, così i controlli automatici delle caselle di posta, che aprono i link da soli, non lo consumano. Dopo il
+  pulsante: nuova password (reset), scelta della password (invito), app (registrazione, accesso, cambio email). Se il
+  link è scaduto o già usato, la pagina lo spiega e fa chiedere un nuovo link.
+- Sotto il pulsante c'è il link di riserva in forma breve (\`www.wisiagent.com/auth/confirm\`); porta allo stesso indirizzo.
+- I link mandati con i modelli di prima (\`…supabase.co/auth/v1/verify…\`) continuano a funzionare finché non scadono.
+- Le variabili di Supabase (\`{{ .TokenHash }}\`, \`{{ .RedirectTo }}\`, \`{{ .Email }}\`, \`{{ .NewEmail }}\`,
+  \`{{ .Token }}\`, \`{{ .Data.lang }}\`) vanno lasciate come sono: Supabase le riempie a ogni invio.
+- In **Authentication → URL Configuration** il *Site URL* deve essere ${SITE} e tra i *Redirect URLs* devono esserci
+  \`${SITE}/**\` e \`https://www.wisiagent.com/**\`.
 - Tutti i testi sono in \`supabase/functions/_shared/mail-texts.ts\` (gli stessi delle email dell'app). Dopo una
   modifica: \`node scripts/build-email-templates.mjs\`, poi incolla di nuovo i file e gli oggetti.
 `)

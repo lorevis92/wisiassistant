@@ -4,10 +4,15 @@
 
 Template HTML per le email di autenticazione di Supabase, nello stesso stile e con gli stessi testi delle email
 inviate dalle funzioni (invito al team, report, avvisi, prenotazioni): tabelle e stili in linea, pulsante rosso, il
-link ripetuto come testo. Logo da `https://www.wisiagent.com/brand/wisiagent-email.png`, contatto mail@wisiagent.com.
+link di riserva in forma breve sotto il pulsante. Logo da `https://www.wisiagent.com/brand/wisiagent-email.png`,
+contatto mail@wisiagent.com.
+
+I link portano a `https://www.wisiagent.com/auth/confirm` (non più a `<progetto>.supabase.co`), con il metodo
+`token_hash` di Supabase: la pagina si apre nella lingua dell'email e usa il link solo quando la persona preme il
+pulsante, così i controlli automatici della posta non lo consumano. I link mandati prima continuano a funzionare.
 
 Ogni file contiene l'email in italiano, inglese, tedesco, francese e spagnolo; Supabase manda solo quella della
-lingua dell'account (`{{ .Data.lang }}`, salvata dall'app), l'italiano a chi non ne ha una.
+lingua dell'account (`{{$l:=or .Data.lang "it"}}{{if eq $l "en"}}…`, salvata dall'app), l'italiano a chi non ne ha una.
 
 Note:
 - **Progetto condiviso.** I template di Supabase valgono per tutto il progetto, quindi anche per le altre app che

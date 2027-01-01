@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase, OPENED_FROM_RECOVERY } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { BRAND } from '../lib/brand'
@@ -7,19 +7,21 @@ import AuthFrame from './AuthFrame'
 import { useCooldown } from './Signup'
 
 /**
- * "Password dimenticata?": /reset sends the recovery email (Supabase Auth); the email link comes back here
- * (redirectTo = <origin>/reset) already signed in, and the person chooses a new password.
+ * "Password dimenticata?": /reset sends the recovery email (Supabase Auth); the email's button opens /auth/confirm,
+ * which checks the link when the person presses it and comes here signed in (state.recovery); links of the older
+ * template come back here directly (redirectTo = <origin>/reset). Then the person chooses a new password.
  */
 export default function ResetPassword() {
   const [params] = useSearchParams()
   const { session, loading } = useAuth()
   const nav = useNavigate()
+  const loc = useLocation()
   const [email, setEmail] = useState(params.get('email') || '')
   const [sent, setSent] = useState(false)
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState(null)
-  const [recovery, setRecovery] = useState(OPENED_FROM_RECOVERY)
+  const [recovery, setRecovery] = useState(OPENED_FROM_RECOVERY || loc.state?.recovery === true)
   const cooldown = useCooldown(60)
   useEffect(() => { document.title = `Password dimenticata · ${BRAND}` }, [])
   useEffect(() => {

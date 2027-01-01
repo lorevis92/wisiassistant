@@ -1,4 +1,4 @@
-{{ if eq .Data.lang "en" }}<!doctype html>
+{{$l:=or .Data.lang "it"}}{{if eq $l "en"}}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -35,7 +35,7 @@ You received this email because a verification was requested on your WiSiAgent a
 </td></tr>
 </table>
 </body>
-</html>{{ else if eq .Data.lang "de" }}<!doctype html>
+</html>{{else if eq $l "de"}}<!doctype html>
 <html lang="de">
 <head>
 <meta charset="utf-8">
@@ -72,7 +72,7 @@ Du erhältst diese E-Mail, weil für dein WiSiAgent-Konto eine Bestätigung ange
 </td></tr>
 </table>
 </body>
-</html>{{ else if eq .Data.lang "fr" }}<!doctype html>
+</html>{{else if eq $l "fr"}}<!doctype html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
@@ -109,7 +109,7 @@ Vous recevez cet e-mail parce qu’une vérification a été demandée sur votre
 </td></tr>
 </table>
 </body>
-</html>{{ else if eq .Data.lang "es" }}<!doctype html>
+</html>{{else if eq $l "es"}}<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -146,7 +146,7 @@ Has recibido este correo porque se ha pedido una verificación en tu cuenta de W
 </td></tr>
 </table>
 </body>
-</html>{{ else }}<!doctype html>
+</html>{{else}}<!doctype html>
 <html lang="it">
 <head>
 <meta charset="utf-8">
@@ -183,4 +183,4 @@ Hai ricevuto questa email perché è stata chiesta una verifica sul tuo account 
 </td></tr>
 </table>
 </body>
-</html>{{ end }}
+</html>{{end}}

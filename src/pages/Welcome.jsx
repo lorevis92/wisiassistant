@@ -6,8 +6,9 @@ import { BRAND } from '../lib/brand'
 import AuthFrame from './AuthFrame'
 
 /**
- * Landing page of the Supabase invitation email (redirectTo = <APP_URL>/welcome). Following that link verifies the
- * email and signs the person in; here they choose a password. Joining the organization is automatic
+ * Landing page of the Supabase invitation email: its button opens /auth/confirm (AuthConfirm.jsx), which checks the
+ * link when the person presses it and comes here signed in (older links: redirectTo = <APP_URL>/welcome). Here they
+ * choose a password. Joining the organization is automatic
  * (wa_claim_invites runs at sign-in in AuthProvider).
  */
 export default function Welcome() {

@@ -740,6 +740,11 @@ Tutte le email escono nella lingua di chi le riceve: italiano, inglese, tedesco,
   non ce l'hanno e restano in italiano. Pronta per il sito e l'app (`src/lib/lang.js`), che non sono ancora tradotti.
 - **Email dell'account** (conferma, invito, link di accesso, cambio email, nuova password, codice): modelli di Supabase
   con tutte le lingue, ne parte una sola (`docs/email-templates/LEGGIMI.md`).
+- **Link delle email dell'account:** portano a `https://www.wisiagent.com/auth/confirm` (`src/pages/AuthConfirm.jsx`,
+  metodo `token_hash` di Supabase). Il link si usa solo quando la persona preme il pulsante della pagina, così i
+  controlli automatici delle caselle di posta non lo consumano; poi nuova password, scelta della password
+  dell'invito o app. Link scaduto o già usato: la pagina lo spiega e fa chiedere un nuovo link. I link del modello
+  precedente (`…supabase.co/auth/v1/verify`) funzionano ancora.
 - **Inviti:** chi non ha un account riceve la lingua scelta da chi invita (proposta la sua); chi ce l'ha, la propria.
 - **Lista d'attesa:** la lingua del browser al momento dell'iscrizione (`wa_waitlist.lang`, migrazione 0041).
 - **Avvisi** (operatore richiesto, notifiche delle prenotazioni e delle azioni): la lingua dell'account di ogni

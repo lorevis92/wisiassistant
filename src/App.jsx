@@ -17,6 +17,7 @@ const AccountSettings = lazy(() => import('./pages/AccountSettings'))
 const Invites = lazy(() => import('./pages/Invites'))
 const Welcome = lazy(() => import('./pages/Welcome'))
 const ResetPassword = lazy(() => import('./pages/ResetPassword'))
+const AuthConfirm = lazy(() => import('./pages/AuthConfirm'))
 const Standalone = lazy(() => import('./pages/Standalone'))
 const Landing = lazy(() => import('./pages/Landing'))
 const LegalPending = lazy(() => import('./pages/Landing').then((m) => ({ default: m.LegalPending })))
@@ -80,6 +81,8 @@ export default function App() {
       <Route path="/welcome" element={<Welcome />} />
       {/* "Password dimenticata?": request the email, and landing of its link to choose a new password */}
       <Route path="/reset" element={<ResetPassword />} />
+      {/* buttons of the account emails (token_hash): checked only when the person presses the button */}
+      <Route path="/auth/confirm" element={<AuthConfirm />} />
 
       <Route path="/login" element={<Login />} />
       {/* home after sign-in: the organizations of this account */}

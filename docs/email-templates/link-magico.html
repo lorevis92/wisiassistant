@@ -1,4 +1,4 @@
-{{ if eq .Data.lang "en" }}<!doctype html>
+{{$l:=or .Data.lang "it"}}{{if eq $l "en"}}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -22,9 +22,9 @@
 <p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Here’s your link to sign in to your account, no password needed.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
 <td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
-<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Sign in</a>
-</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">If the button doesn’t work, copy and paste this address into your browser:<br>
-<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&lang=en&next={{ .RedirectTo }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Sign in</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">If the button doesn’t work, open this link:<br>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&lang=en&next={{ .RedirectTo }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">www.wisiagent.com/auth/confirm</a></p>
 
 
 <p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">You can also use this code: <b style="color:#1D1D1F">{{ .Token }}</b>. The link and the code only work once, for a short time.</p>
@@ -39,7 +39,7 @@ You received this email because someone asked to sign in to WiSiAgent with this 
 </td></tr>
 </table>
 </body>
-</html>{{ else if eq .Data.lang "de" }}<!doctype html>
+</html>{{else if eq $l "de"}}<!doctype html>
 <html lang="de">
 <head>
 <meta charset="utf-8">
@@ -63,9 +63,9 @@ You received this email because someone asked to sign in to WiSiAgent with this 
 <p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Hier ist dein Link, um dich ohne Passwort bei deinem Konto anzumelden.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
 <td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
-<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Anmelden</a>
-</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Falls die Schaltfläche nicht funktioniert, kopiere diese Adresse in deinen Browser:<br>
-<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&lang=de&next={{ .RedirectTo }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Anmelden</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Falls die Schaltfläche nicht funktioniert, öffne diesen Link:<br>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&lang=de&next={{ .RedirectTo }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">www.wisiagent.com/auth/confirm</a></p>
 
 
 <p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Alternativ kannst du diesen Code verwenden: <b style="color:#1D1D1F">{{ .Token }}</b>. Link und Code gelten nur kurz und nur einmal.</p>
@@ -80,7 +80,7 @@ Du erhältst diese E-Mail, weil mit dieser Adresse eine Anmeldung bei WiSiAgent 
 </td></tr>
 </table>
 </body>
-</html>{{ else if eq .Data.lang "fr" }}<!doctype html>
+</html>{{else if eq $l "fr"}}<!doctype html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
@@ -104,9 +104,9 @@ Du erhältst diese E-Mail, weil mit dieser Adresse eine Anmeldung bei WiSiAgent 
 <p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Voici votre lien pour accéder à votre compte, sans mot de passe.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
 <td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
-<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Se connecter</a>
-</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur :<br>
-<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&lang=fr&next={{ .RedirectTo }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Se connecter</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Si le bouton ne fonctionne pas, ouvrez ce lien :<br>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&lang=fr&next={{ .RedirectTo }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">www.wisiagent.com/auth/confirm</a></p>
 
 
 <p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Vous pouvez aussi utiliser ce code : <b style="color:#1D1D1F">{{ .Token }}</b>. Le lien et le code ne sont valables que peu de temps et une seule fois.</p>
@@ -121,7 +121,7 @@ Vous recevez cet e-mail parce qu’une connexion à WiSiAgent a été demandée 
 </td></tr>
 </table>
 </body>
-</html>{{ else if eq .Data.lang "es" }}<!doctype html>
+</html>{{else if eq $l "es"}}<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -145,9 +145,9 @@ Vous recevez cet e-mail parce qu’une connexion à WiSiAgent a été demandée 
 <p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Aquí tienes el enlace para entrar en tu cuenta, sin contraseña.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
 <td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
-<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Entrar</a>
-</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Si el botón no funciona, copia y pega esta dirección en tu navegador:<br>
-<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&lang=es&next={{ .RedirectTo }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Entrar</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Si el botón no funciona, abre este enlace:<br>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&lang=es&next={{ .RedirectTo }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">www.wisiagent.com/auth/confirm</a></p>
 
 
 <p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">También puedes usar este código: <b style="color:#1D1D1F">{{ .Token }}</b>. El enlace y el código valen poco tiempo y una sola vez.</p>
@@ -162,7 +162,7 @@ Has recibido este correo porque se ha pedido entrar en WiSiAgent con esta direcc
 </td></tr>
 </table>
 </body>
-</html>{{ else }}<!doctype html>
+</html>{{else}}<!doctype html>
 <html lang="it">
 <head>
 <meta charset="utf-8">
@@ -186,9 +186,9 @@ Has recibido este correo porque se ha pedido entrar en WiSiAgent con esta direcc
 <p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Ecco il link per entrare nel tuo account, senza password.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
 <td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
-<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Accedi</a>
-</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Se il pulsante non funziona, copia e incolla questo indirizzo nel browser:<br>
-<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&lang=it&next={{ .RedirectTo }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Accedi</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Se il pulsante non funziona, apri questo link:<br>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=magiclink&lang=it&next={{ .RedirectTo }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">www.wisiagent.com/auth/confirm</a></p>
 
 
 <p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">In alternativa usa questo codice: <b style="color:#1D1D1F">{{ .Token }}</b>. Link e codice valgono per poco tempo e una sola volta.</p>
@@ -203,4 +203,4 @@ Hai ricevuto questa email perché è stato chiesto un accesso a WiSiAgent con qu
 </td></tr>
 </table>
 </body>
-</html>{{ end }}
+</html>{{end}}

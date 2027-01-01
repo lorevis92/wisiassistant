@@ -82,9 +82,20 @@ export function button(label: string, url: string) {
 }
 
 /** The link repeated as text, for clients that block buttons. */
+/** The address as people read it: host and first part of the path, without the tokens ("www.wisiagent.com/auth/confirm",
+ *  "wisiagent.com/invite/…"). The link itself keeps the whole address. */
+export function shortLink(url: string) {
+  const m = /^https?:\/\/([^/?#]+)(\/[^?#]*)?/i.exec(url)
+  if (!m) return url
+  const parts = (m[2] || '').split('/').filter(Boolean)
+  const head = parts.slice(0, parts[0] === 'auth' ? 2 : 1).join('/')
+  const more = parts.length > (parts[0] === 'auth' ? 2 : 1)
+  return `${m[1]}${head ? `/${head}` : ''}${more ? '/…' : ''}`
+}
+
 export function linkFallback(url: string, lang = 'it') {
   return `<p style="margin:0 0 16px;font-family:${FONT};font-size:13px;line-height:1.55;color:${C.muted}">${tm(lang, 'button_fallback')}<br>
-<a href="${url}" target="_blank" style="color:${C.link};text-decoration:underline;word-break:break-all">${url}</a></p>`
+<a href="${url}" target="_blank" style="color:${C.link};text-decoration:underline;word-break:break-all">${shortLink(url)}</a></p>`
 }
 
 export function emailHtml(e: EmailParts) {

@@ -1,4 +1,4 @@
-{{ if eq .Data.lang "en" }}<!doctype html>
+{{$l:=or .Data.lang "it"}}{{if eq $l "en"}}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -23,9 +23,9 @@
 <p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Open the invitation to confirm your email and choose a password: you’ll join the team automatically.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
 <td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
-<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Accept the invitation</a>
-</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">If the button doesn’t work, copy and paste this address into your browser:<br>
-<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=invite&lang=en&next={{ .RedirectTo }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Accept the invitation</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">If the button doesn’t work, open this link:<br>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=invite&lang=en&next={{ .RedirectTo }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">www.wisiagent.com/auth/confirm</a></p>
 
 
 <p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">The link works for a limited time and only once.</p>
@@ -40,7 +40,7 @@ You received this email because someone invited you to WiSiAgent. If you weren�
 </td></tr>
 </table>
 </body>
-</html>{{ else if eq .Data.lang "de" }}<!doctype html>
+</html>{{else if eq $l "de"}}<!doctype html>
 <html lang="de">
 <head>
 <meta charset="utf-8">
@@ -65,9 +65,9 @@ You received this email because someone invited you to WiSiAgent. If you weren�
 <p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Öffne die Einladung, bestätige deine E-Mail und wähle ein Passwort: Dann bist du automatisch im Team.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
 <td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
-<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Einladung annehmen</a>
-</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Falls die Schaltfläche nicht funktioniert, kopiere diese Adresse in deinen Browser:<br>
-<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=invite&lang=de&next={{ .RedirectTo }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Einladung annehmen</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Falls die Schaltfläche nicht funktioniert, öffne diesen Link:<br>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=invite&lang=de&next={{ .RedirectTo }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">www.wisiagent.com/auth/confirm</a></p>
 
 
 <p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Der Link ist nur kurze Zeit gültig und funktioniert nur einmal.</p>
@@ -82,7 +82,7 @@ Du erhältst diese E-Mail, weil dich jemand zu WiSiAgent eingeladen hat. Falls d
 </td></tr>
 </table>
 </body>
-</html>{{ else if eq .Data.lang "fr" }}<!doctype html>
+</html>{{else if eq $l "fr"}}<!doctype html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
@@ -107,9 +107,9 @@ Du erhältst diese E-Mail, weil dich jemand zu WiSiAgent eingeladen hat. Falls d
 <p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Ouvrez l’invitation pour confirmer votre e-mail et choisir un mot de passe : vous rejoindrez l’équipe automatiquement.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
 <td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
-<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Accepter l’invitation</a>
-</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur :<br>
-<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=invite&lang=fr&next={{ .RedirectTo }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Accepter l’invitation</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Si le bouton ne fonctionne pas, ouvrez ce lien :<br>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=invite&lang=fr&next={{ .RedirectTo }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">www.wisiagent.com/auth/confirm</a></p>
 
 
 <p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Le lien est valable peu de temps et ne fonctionne qu’une seule fois.</p>
@@ -124,7 +124,7 @@ Vous recevez cet e-mail parce que quelqu’un vous a invité sur WiSiAgent. Si v
 </td></tr>
 </table>
 </body>
-</html>{{ else if eq .Data.lang "es" }}<!doctype html>
+</html>{{else if eq $l "es"}}<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -149,9 +149,9 @@ Vous recevez cet e-mail parce que quelqu’un vous a invité sur WiSiAgent. Si v
 <p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Abre la invitación para confirmar tu correo y elegir una contraseña: entrarás en el equipo automáticamente.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
 <td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
-<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Aceptar la invitación</a>
-</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Si el botón no funciona, copia y pega esta dirección en tu navegador:<br>
-<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=invite&lang=es&next={{ .RedirectTo }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Aceptar la invitación</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Si el botón no funciona, abre este enlace:<br>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=invite&lang=es&next={{ .RedirectTo }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">www.wisiagent.com/auth/confirm</a></p>
 
 
 <p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">El enlace es válido por poco tiempo y solo se puede usar una vez.</p>
@@ -166,7 +166,7 @@ Has recibido este correo porque alguien te ha invitado a WiSiAgent. Si no lo esp
 </td></tr>
 </table>
 </body>
-</html>{{ else }}<!doctype html>
+</html>{{else}}<!doctype html>
 <html lang="it">
 <head>
 <meta charset="utf-8">
@@ -191,9 +191,9 @@ Has recibido este correo porque alguien te ha invitado a WiSiAgent. Si no lo esp
 <p style="margin:0 0 14px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#424245">Apri l’invito per confermare l’email e scegliere la password: entri nel team in automatico.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px"><tr>
 <td align="center" bgcolor="#E8352A" style="border-radius:980px;background-color:#E8352A">
-<a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Accetta l’invito</a>
-</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Se il pulsante non funziona, copia e incolla questo indirizzo nel browser:<br>
-<a href="{{ .ConfirmationURL }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">{{ .ConfirmationURL }}</a></p>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=invite&lang=it&next={{ .RedirectTo }}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:980px">Accetta l’invito</a>
+</td></tr></table><p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Se il pulsante non funziona, apri questo link:<br>
+<a href="https://www.wisiagent.com/auth/confirm?token_hash={{ .TokenHash }}&type=invite&lang=it&next={{ .RedirectTo }}" target="_blank" style="color:#C4261C;text-decoration:underline;word-break:break-all">www.wisiagent.com/auth/confirm</a></p>
 
 
 <p style="margin:0 0 16px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:#6E6E73">Il link vale per un tempo limitato e si può usare una sola volta.</p>
@@ -208,4 +208,4 @@ Hai ricevuto questa email perché qualcuno ti ha invitato su WiSiAgent. Se non t
 </td></tr>
 </table>
 </body>
-</html>{{ end }}
+</html>{{end}}
