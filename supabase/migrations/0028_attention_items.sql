@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0028: "DA VEDERE" CON UN SOLO SIGNIFICATO, sulla home e nella Panoramica del cliente.
+-- WiSiAgent — 0028: "DA VEDERE" CON UN SOLO SIGNIFICATO, sulla home e nella Panoramica del cliente.
 -- Idempotente. Solo funzioni nuove, in sola lettura; nessuna tabella, dato, policy o funzione esistente cambia.
 -- Richiede 0025 (pagine aggiunte dall'aggiornamento automatico), 0026 (suggerimenti dal portale) e 0027 (wa_is_referral).
 --

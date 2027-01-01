@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0015: RICRAWL INCREMENTALE PER SITI GRANDI. Idempotente, non cancella né modifica dati esistenti.
+-- WiSiAgent — 0015: RICRAWL INCREMENTALE PER SITI GRANDI. Idempotente, non cancella né modifica dati esistenti.
 -- DB condiviso: tocca solo oggetti con prefisso wa_. Nessuna modifica a permessi esistenti, cron o impostazioni globali.
 --
 --  - wa_crawl_job_state: lo stato di avanzamento di un crawl (coda degli URL, posizione, contatori) salvato dopo ogni

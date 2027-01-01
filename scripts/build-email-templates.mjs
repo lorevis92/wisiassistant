@@ -15,8 +15,14 @@ const T = {
   token: '{{ .Token }}',
 }
 const b = (s) => `<b style="color:#1D1D1F">${s}</b>`
-// the logo comes from the app's own address as Supabase knows it (Authentication → URL Configuration → Site URL)
-const LOGO = '{{ .SiteURL }}/brand/wisiagent-email.png'
+// logo and links always on the brand domain, whatever Site URL Supabase has (an old domain would only redirect)
+const SITE = 'https://wisiagent.com'
+const CONTACT = 'mail@wisiagent.com'
+// the image is read from the host that answers directly (wisiagent.com redirects to www): some mail clients do not
+// follow a redirect for images
+const LOGO = 'https://www.wisiagent.com/brand/wisiagent-email.png'
+const LINK = 'color:#6E6E73;text-decoration:underline'
+const CONTACT_LINE = `<br>Serve aiuto? Scrivi a <a href="mailto:${CONTACT}" style="${LINK}">${CONTACT}</a> &middot; <a href="${SITE}" style="${LINK}">wisiagent.com</a>`
 const IGNORE = 'Se non sei stato tu, puoi ignorare questa email: il tuo account non cambia.'
 
 export const TEMPLATES = [
@@ -118,5 +124,26 @@ export const TEMPLATES = [
   },
 ]
 
-for (const t of TEMPLATES) writeFileSync(new URL(t.file, OUT), emailHtml({ platformLogo: LOGO, ...t.parts }))
+for (const t of TEMPLATES) writeFileSync(new URL(t.file, OUT), emailHtml({ platformLogo: LOGO, ...t.parts, footer: t.parts.footer + CONTACT_LINE }))
+
+// LEGGIMI.md: which template goes where in Supabase, with its subject
+const rows = TEMPLATES.map((t) => `| **${t.supabase}** | ${t.subject} | \`${t.file}\` |`).join('\n')
+writeFileSync(new URL('LEGGIMI.md', OUT), `# Modelli email di Supabase
+
+Supabase → **Authentication → Email Templates**. Per ogni riga apri il modello, incolla l'oggetto nel campo
+*Subject* e tutto il contenuto del file nel campo *Message body* (modalità *Source*), poi **Save**.
+
+| Modello in Supabase | Oggetto da usare | File da incollare |
+|---|---|---|
+${rows}
+
+- Il logo si carica da \`${LOGO}\` (risponde subito, senza redirect); i link puntano a ${SITE}; il contatto
+  in fondo è ${CONTACT}.
+- Le variabili di Supabase (\`{{ .ConfirmationURL }}\`, \`{{ .Email }}\`, \`{{ .NewEmail }}\`, \`{{ .Token }}\`) vanno
+  lasciate come sono: Supabase le riempie a ogni invio.
+- In **Authentication → URL Configuration** il *Site URL* deve essere ${SITE} e tra i *Redirect URLs* deve esserci
+  \`${SITE}/**\`: i link di conferma portano lì.
+- File generati da \`node scripts/build-email-templates.mjs\` (stesso layout delle email delle funzioni): dopo una
+  modifica rigenerali e incollali di nuovo.
+`)
 console.log(TEMPLATES.map((t) => `${t.file} → ${t.supabase}: "${t.subject}"`).join('\n'))

@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0022: DOMANDE PIÙ FREQUENTI raggruppate per significato (report e home del cliente).
+-- WiSiAgent — 0022: DOMANDE PIÙ FREQUENTI raggruppate per significato (report e home del cliente).
 -- Idempotente, aggiunge solo due tabelle di servizio; nessun dato esistente modificato.
 --
 --  - wa_question_vectors: embedding di ogni domanda degli utenti, calcolato una volta sola (text-embedding-3-small) e

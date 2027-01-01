@@ -5,12 +5,12 @@ import { PLANS } from './src/lib/plans.js'
 
 /**
  * Public address of the site for the tags that need an absolute URL (canonical, Open Graph, structured data):
- * VITE_PUBLIC_APP_URL, otherwise the production domain Vercel gives the build (VERCEL_PROJECT_PRODUCTION_URL),
- * otherwise the brand domain. Changing domain is a matter of variables, not of code.
+ * VITE_PUBLIC_APP_URL, otherwise the brand domain https://wisiagent.com. Vercel's own production URL is not used:
+ * it may be an old domain that now only redirects. Changing domain is a matter of variables, not of code.
  */
 function siteUrl(mode) {
   const env = { ...process.env, ...loadEnv(mode, process.cwd(), '') }
-  const v = env.VITE_PUBLIC_APP_URL || (env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : 'https://wisiagent.com')
+  const v = env.VITE_PUBLIC_APP_URL || 'https://wisiagent.com'
   return String(v).trim().replace(/\/+$/, '')
 }
 

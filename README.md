@@ -1,7 +1,7 @@
 # WiSiAgent
 
 Piattaforma per costruire assistenti AI che rispondono ai clienti e prendono prenotazioni. Un prodotto
-dell'ecosistema [WiSiVERSE](https://wisiverse.com) — wisiagent.com, ciao@wisiagent.com.
+dell'ecosistema [WiSiVERSE](https://wisiverse.com) — wisiagent.com, mail@wisiagent.com.
 I nomi tecnici restano quelli della prima versione: prefisso `wa_` di tabelle/funzioni/bucket, nome del repository e variabili
 (il prodotto si chiamava WiSiAgent: vedi "Nome e dominio" più sotto per gli identificativi interni rimasti).
 Un admin (tu) gestisce N clienti; ogni cliente ha la propria knowledge base (sito crawlato + documenti + FAQ),
@@ -736,14 +736,17 @@ Crawler locale: `cd crawler && pip install -r requirements.txt && playwright ins
 Nome, ecosistema, contatto e indirizzo pubblico sono in un solo posto per parte:
 
 - **App web** (`src/lib/brand.js`): `VITE_PUBLIC_APP_URL` (snippet del widget, link alla chat; `vite.config.js` lo usa
-  anche per canonical, Open Graph e dati strutturati; senza, l'URL di produzione di Vercel) e `VITE_CONTACT_EMAIL`.
-- **Edge Functions** (`supabase/functions/_shared/brand.ts`): `PUBLIC_APP_URL` (link e logo nelle email) e
-  `REPORT_FROM_EMAIL` (mittente di tutte le email via Resend).
-- **Modelli email di Supabase Auth** (`docs/email-templates`): il logo segue il *Site URL* di Supabase.
+  anche per canonical, Open Graph e dati strutturati; default `https://wisiagent.com`, in locale il dominio corrente) e
+  `VITE_CONTACT_EMAIL` (default `mail@wisiagent.com`).
+- **Edge Functions** (`supabase/functions/_shared/brand.ts`): `PUBLIC_APP_URL` (link e logo nelle email, default
+  `https://wisiagent.com`) e `REPORT_FROM_EMAIL` (mittente di tutte le email via Resend, default
+  `WiSiAgent <noreply@wisiagent.com>`).
+- **Modelli email di Supabase Auth** (`docs/email-templates`, vedi `LEGGIMI.md`): logo e link su `https://wisiagent.com`.
 
 Cambiare dominio non tocca il codice: si cambiano queste variabili. Widget già installati (`<dominio>/widget.js`),
 link a chat (`/c/…`), portali (`/p/…`), guide (`/guida/…`) e inviti (`/invite/…`) restano validi dopo un redirect
-che conservi il percorso; webhook di Telegram e Meta puntano a Supabase, non al dominio dell'app.
+che conservi il percorso; webhook di Telegram e Meta puntano a Supabase, non al dominio dell'app. Il dominio attivo è
+wisiagent.com; sardesk.app fa solo da redirect permanente, così i widget e i link vecchi continuano a funzionare.
 
 Identificativi interni che conservano il vecchio nome, per non rompere niente: chiavi del browser `sardesk-theme`,
 `sardesk-org`, `sardesk-portal:*`, `sardesk-portal-report-seen:*`, `sardesk-portal-draft:*`,

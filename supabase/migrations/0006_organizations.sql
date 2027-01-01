@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0006: ORGANIZZAZIONI, RUOLI, INVITI E CONTROLLI DI ACCESSO
+-- WiSiAgent — 0006: ORGANIZZAZIONI, RUOLI, INVITI E CONTROLLI DI ACCESSO
 --
 -- Cosa fa (idempotente: si può eseguire più volte, non cancella dati):
 --   1. nuove tabelle: wa_organizations, wa_org_members (owner / admin / collaborator), wa_client_assignments,
@@ -9,8 +9,8 @@
 --      wa_can_access_client, wa_can_access_conversation, wa_can_access_storage_path
 --   4. RLS riscritta su TUTTE le tabelle wa_ e sui bucket wa-documents / wa-avatars
 --   5. funzioni per team e inviti (le uniche vie per cambiare membri, ruoli, assegnazioni, inviti)
---   6. migrazione dati: organizzazione "Sardesk", amministratori attuali (wa_admins) → owner + admin,
---      tutti i clienti esistenti → organizzazione Sardesk
+--   6. migrazione dati: organizzazione "WiSiAgent", amministratori attuali (wa_admins) → owner + admin,
+--      tutti i clienti esistenti → organizzazione WiSiAgent
 --
 -- DB condiviso: tocca solo oggetti con prefisso wa_ (e le policy wa_ sui bucket wa-).
 -- Ritorno indietro: supabase/migrations/0006_organizations_rollback.sql
@@ -474,7 +474,7 @@ end $$;
 do $$
 declare v_org uuid; v_owner uuid;
 begin
-  insert into public.wa_organizations (slug, name, plan) values ('sardesk', 'Sardesk', 'internal') on conflict (slug) do nothing;
+  insert into public.wa_organizations (slug, name, plan) values ('sardesk', 'WiSiAgent', 'internal') on conflict (slug) do nothing;
   select id into v_org from public.wa_organizations where slug = 'sardesk';
 
   -- tutti gli attuali amministratori diventano admin dell'organizzazione…
@@ -493,7 +493,7 @@ begin
     end if;
   end if;
 
-  -- tutti i clienti senza organizzazione → Sardesk
+  -- tutti i clienti senza organizzazione → WiSiAgent
   update public.wa_clients set org_id = v_org where org_id is null;
 end $$;
 
@@ -508,7 +508,7 @@ begin
   select count(*), count(*) filter (where role = 'owner') into n_members, n_owner from public.wa_org_members where org_id = v_org;
   select count(*) into n_clients from public.wa_clients where org_id = v_org;
   select count(*) into n_orphans from public.wa_admins a where not exists (select 1 from public.wa_org_members m where m.user_id = a.user_id);
-  raise notice 'Sardesk: organizzazione pronta. Membri: % (owner: %), clienti: %, amministratori senza organizzazione: %', n_members, n_owner, n_clients, n_orphans;
+  raise notice 'WiSiAgent: organizzazione pronta. Membri: % (owner: %), clienti: %, amministratori senza organizzazione: %', n_members, n_owner, n_clients, n_orphans;
 end $$;
 
 notify pgrst, 'reload schema';

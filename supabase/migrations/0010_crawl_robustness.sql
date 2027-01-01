@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0010: CRAWL PIÙ ROBUSTO. Idempotente, non cancella dati.
+-- WiSiAgent — 0010: CRAWL PIÙ ROBUSTO. Idempotente, non cancella dati.
 --
 --  - wa_pages.last_error / last_failed_at: l'ultimo tentativo fallito di una pagina già indicizzata. Il contenuto e i
 --    frammenti restano attivi; la pagina mostra "Ultimo tentativo fallito" con il motivo. Si azzera al successo.

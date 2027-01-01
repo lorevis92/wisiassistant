@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0027: COSE DA VEDERE nella Panoramica del cliente e nella home "Le tue organizzazioni".
+-- WiSiAgent — 0027: COSE DA VEDERE nella Panoramica del cliente e nella home "Le tue organizzazioni".
 -- Idempotente. Solo funzioni nuove, in sola lettura; nessuna tabella, dato, policy o funzione esistente cambia.
 --
 --  - wa_is_referral(text): la risposta rimanda agli uffici? Stessa regola delle domande frequenti (_shared/faq.ts,

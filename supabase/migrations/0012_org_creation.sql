@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0012: "+ NUOVA ORGANIZZAZIONE" DALLA HOME. Idempotente, non tocca tabelle, policy né dati.
+-- WiSiAgent — 0012: "+ NUOVA ORGANIZZAZIONE" DALLA HOME. Idempotente, non tocca tabelle, policy né dati.
 --
 -- Aggiunge due funzioni che mettono in un posto solo le regole già decise su chi può creare un'organizzazione:
 --   - amministratore della piattaforma (riga in wa_admins, gestita solo da SQL Editor): sempre;

@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0036: AZIONI. L'assistente fa operazioni concrete durante la conversazione (tool calling del modello).
+-- WiSiAgent — 0036: AZIONI. L'assistente fa operazioni concrete durante la conversazione (tool calling del modello).
 -- Idempotente e compatibile: solo tabelle nuove con prefisso wa_action / wa_bookings e UNA colonna nuova, facoltativa,
 -- in wa_messages (blocks). Nessuna tabella o colonna esistente viene cancellata o rinominata; gli assistenti senza
 -- azioni attive si comportano esattamente come prima.

@@ -567,16 +567,14 @@ export function chunkMarkdown(text: string, opts: { maxChars?: number; title?: s
 
 /**
  * Whether emails can be sent (Resend). `reason` explains, in Italian, what is missing: shown by the panel instead of a
- * generic error. Without REPORT_FROM_EMAIL Resend's test sender only delivers to the Resend account's own address.
+ * generic error. Without REPORT_FROM_EMAIL the brand sender is used (noreply@wisiagent.com, verified on Resend).
  */
 export function emailStatus() {
   const key = !!Deno.env.get('RESEND_API_KEY')
-  const from = !!Deno.env.get('REPORT_FROM_EMAIL')
+  const from = true // REPORT_FROM_EMAIL or the brand sender: there is always one
   const reason = !key
     ? 'L’invio delle email non è ancora configurato: manca la chiave del servizio email (segreto RESEND_API_KEY su Supabase). Puoi intanto scaricare il PDF e inviarlo tu.'
-    : !from
-      ? 'Manca il mittente (segreto REPORT_FROM_EMAIL, con un dominio verificato su Resend): senza, Resend consegna solo all’indirizzo del proprio account.'
-      : null
+    : null
   return { configured: key, from_configured: from, reason }
 }
 

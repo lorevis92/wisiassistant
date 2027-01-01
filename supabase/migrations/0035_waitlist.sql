@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0035: LISTA D'ATTESA. Idempotente, non cancella dati.
+-- WiSiAgent — 0035: LISTA D'ATTESA. Idempotente, non cancella dati.
 --
 --  1. wa_waitlist: le richieste lasciate dalla landing mentre l'iscrizione libera è spenta (wa_settings.public_signup).
 --     Una riga per email: una nuova richiesta con la stessa email aggiorna quella esistente (requests + 1).
@@ -93,7 +93,7 @@ declare
   v_existed boolean;
   v_exp timestamptz := now() + make_interval(days => greatest(1, least(coalesce(p_days, 30), 60)));
 begin
-  if not public.wa_is_admin() then raise exception 'Solo per gli amministratori di Sardesk' using errcode = '42501'; end if;
+  if not public.wa_is_admin() then raise exception 'Solo per gli amministratori di WiSiAgent' using errcode = '42501'; end if;
   select * into v_row from public.wa_waitlist where id = p_id;
   if not found then raise exception 'Richiesta non trovata' using errcode = 'P0002'; end if;
   v_existed := exists (select 1 from auth.users u where lower(u.email) = lower(v_row.email) and u.email_confirmed_at is not null);

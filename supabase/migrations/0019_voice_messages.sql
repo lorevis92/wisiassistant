@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0019: MESSAGGI VOCALI (la voce diventa testo; l'assistente risponde per iscritto).
+-- WiSiAgent — 0019: MESSAGGI VOCALI (la voce diventa testo; l'assistente risponde per iscritto).
 -- Idempotente, aggiunge solo colonne e una funzione; nessun dato esistente modificato.
 --
 --  - wa_messages.input_type: 'voice' per i messaggi dell'utente arrivati come vocale (null = scritto)

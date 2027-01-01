@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0016: CREAZIONE CLIENTE DALL'APP. Idempotente, non tocca dati. Stessi permessi di prima.
+-- WiSiAgent — 0016: CREAZIONE CLIENTE DALL'APP. Idempotente, non tocca dati. Stessi permessi di prima.
 --
 -- L'app crea un cliente con insert … returning (supabase.from('wa_clients').insert(…).select()). La policy di lettura
 -- usava solo wa_can_access_client(id), che cerca il cliente nella tabella: dentro lo stesso comando la riga appena

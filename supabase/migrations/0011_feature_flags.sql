@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0011: INTERRUTTORI DI PIATTAFORMA PER INBOX E LEAD. Idempotente, non tocca tabelle né dati esistenti.
+-- WiSiAgent — 0011: INTERRUTTORI DI PIATTAFORMA PER INBOX E LEAD. Idempotente, non tocca tabelle né dati esistenti.
 --
 --  inbox_enabled  → scheda Inbox, passaggio a operatore, escalation (email e Inbox), risposte degli operatori
 --  leads_enabled  → scheda Lead, modulo di raccolta contatti nel widget e nella pagina chat

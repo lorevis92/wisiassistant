@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0013: PIANI IN DEFINIZIONE, NESSUN LIMITE. NOMI DEI MEMBRI. Idempotente, non cancella dati.
+-- WiSiAgent — 0013: PIANI IN DEFINIZIONE, NESSUN LIMITE. NOMI DEI MEMBRI. Idempotente, non cancella dati.
 --
 --  1. Nessun limite di piano: il database non blocca più nuovi clienti (limits.clients) né nuovi inviti
 --     (limits.members). I campi wa_organizations.plan e .limits restano, inutilizzati: serviranno quando i piani

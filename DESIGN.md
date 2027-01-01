@@ -226,7 +226,7 @@ it on a busy photo.
 
 Every public page ends with "Parte dell'ecosistema WiSiVERSE" linking to https://wisiverse.com (`SiteFooter` in
 `src/pages/Landing.jsx`, the app footer in `src/components/Layout.jsx`), plus Privacy, Termini and the contact
-ciao@wisiagent.com (`CONTACT_EMAIL`).
+mail@wisiagent.com (`CONTACT_EMAIL`).
 
 ## Do's and Don'ts
 

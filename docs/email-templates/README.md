@@ -3,8 +3,8 @@
 Template HTML per le email di autenticazione di Supabase, nello stesso stile delle email inviate dalle nostre
 funzioni (invito al team, report, escalation, prenotazioni): stile WiSiAgent chiaro, leggibile in ogni client di
 posta (tabelle e stili in linea, niente font esterni), pulsante rosso ben visibile e sempre il link anche come testo
-per chi non vede il pulsante. L'unica immagine è il logo, preso da `{{ .SiteURL }}/brand/wisiagent-email.png`: segue
-da solo il *Site URL* impostato in Supabase (Authentication → URL Configuration).
+per chi non vede il pulsante. L'unica immagine è il logo, preso da `https://www.wisiagent.com/brand/wisiagent-email.png`; in fondo
+c'è il contatto mail@wisiagent.com. La tabella rapida (modello, oggetto, file) è in `LEGGIMI.md`.
 
 ## Dove incollarli
 

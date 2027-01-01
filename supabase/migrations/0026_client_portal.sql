@@ -1,11 +1,11 @@
 -- =====================================================================================================================
--- Sardesk — 0026: PORTALE CLIENTE white label, in sola lettura (uno per assistente).
+-- WiSiAgent — 0026: PORTALE CLIENTE white label, in sola lettura (uno per assistente).
 -- Idempotente. Aggiunge solo tabelle nuove con prefisso wa_portal_; nessuna tabella o dato esistente viene modificato,
 -- nessuna funzione o permesso esistente cambia.
 --
 --  - wa_portals: configurazione del portale (link, accesso, personalizzazione, privacy). Contiene l'hash della
 --    password: RLS attiva SENZA policy = nessun accesso dal browser; la legge e la scrive solo la Edge Function
---    `portal` (service role), che per gli utenti Sardesk controlla prima wa_can_access_client.
+--    `portal` (service role), che per gli utenti WiSiAgent controlla prima wa_can_access_client.
 --  - wa_portal_sessions: sessioni del portale (solo l'hash del token, con scadenza). Solo service role.
 --  - wa_portal_login_attempts: tentativi di accesso falliti, per bloccare i tentativi ripetuti. Solo service role.
 --  - wa_portal_reports: report pubblicati nel portale ("Pubblica nel portale cliente"). Membri con accesso al cliente.

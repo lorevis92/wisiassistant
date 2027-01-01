@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0021: REPORT IN STILE PRESENTAZIONE (fase 1).
+-- WiSiAgent — 0021: REPORT IN STILE PRESENTAZIONE (fase 1).
 -- Idempotente, aggiunge solo colonne e una policy di storage; i report esistenti restano leggibili come prima.
 --
 --  - wa_reports.kind: monthly | quarterly | semiannual | annual | custom (null = report precedenti)

@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0008: CONTROLLI SULL'EMAIL (registrazione e inviti). Richiede 0006 e 0007. Idempotente, non tocca dati.
+-- WiSiAgent — 0008: CONTROLLI SULL'EMAIL (registrazione e inviti). Richiede 0006 e 0007. Idempotente, non tocca dati.
 --
 --  - wa_email_has_account(email): true/false, solo per il service role (Edge Function check-email, con limiti per IP
 --    e globali). Conta gli account con email confermata: un account mai confermato può ripetere la registrazione

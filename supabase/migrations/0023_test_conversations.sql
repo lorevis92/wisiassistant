@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0023: CONVERSAZIONI DI PROVA separate dai dati reali.
+-- WiSiAgent — 0023: CONVERSAZIONI DI PROVA separate dai dati reali.
 -- Idempotente; aggiunge una colonna, ricrea la vista delle statistiche (stesse colonne + due nuove in fondo) e un job
 -- pg_cron senza segreti. Nessun dato esistente modificato: prima di questa migrazione la scheda Prova non salvava
 -- conversazioni, quindi tutte quelle già presenti restano reali (is_test = false).

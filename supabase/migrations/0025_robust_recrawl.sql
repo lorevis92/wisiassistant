@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0025: RICRAWL PERIODICO ROBUSTO.
+-- WiSiAgent — 0025: RICRAWL PERIODICO ROBUSTO.
 -- Idempotente; aggiunge una tabella e alcune colonne, cambia solo il valore predefinito della frequenza per i clienti
 -- NUOVI (quelli esistenti restano come sono). Nessun dato esistente modificato.
 --

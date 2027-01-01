@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — RITORNO INDIETRO da 0006_organizations.sql
+-- WiSiAgent — RITORNO INDIETRO da 0006_organizations.sql
 --
 -- Rimette i controlli di accesso di prima: entra solo chi è in wa_admins e vede tutti i clienti.
 -- NON cancella dati: organizzazioni, membri, inviti e la colonna wa_clients.org_id restano (servono se riesegui la 0006).

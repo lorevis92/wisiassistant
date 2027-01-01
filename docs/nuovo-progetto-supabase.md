@@ -83,7 +83,7 @@ I file usati:
    **Auto Confirm User**.
 2. SQL Editor: apri `supabase/setup/03_first_admin.sql`.
    - Scrivi la tua email al posto di `TUA_EMAIL` (riga `← la tua email`).
-   - Se vuoi, cambia il nome dell'organizzazione (default "Sardesk", il nome storico: rinominala per esempio in "WiSiAgent").
+   - Se vuoi, cambia il nome dell'organizzazione (default "WiSiAgent").
    - **Run**. Deve comparire `Fatto: … è amministratore della piattaforma e owner di "…"`.
 3. Da qui in poi tutto si fa dall'app:
    - le altre organizzazioni si creano dalla home con *+ Nuova organizzazione*;
@@ -111,8 +111,8 @@ Imposta i segreti con `supabase secrets set NOME=valore …`, oppure da Dashboar
 | `XAI_API_KEY` | se usi Grok | Modelli xAI |
 | `GROQ_API_KEY` | se usi Groq | Modelli Groq |
 | `RESEND_API_KEY` | consigliato | Email di inviti, report ed escalation |
-| `REPORT_FROM_EMAIL` | consigliato | Mittente, es. `WiSiAgent <ciao@wisiagent.com>` |
-| `PUBLIC_APP_URL` | consigliato | Indirizzo dell'app nei link delle email, es. `https://wisiagent.com` |
+| `REPORT_FROM_EMAIL` | facoltativo | Mittente; senza, `WiSiAgent <noreply@wisiagent.com>` (dominio verificato su Resend) |
+| `PUBLIC_APP_URL` | facoltativo | Indirizzo dell'app nei link delle email; senza, `https://wisiagent.com` |
 | `TELEGRAM_WEBHOOK_SECRET` | se usi Telegram | Verifica delle chiamate di Telegram |
 | `META_VERIFY_TOKEN` | se usi WhatsApp/Messenger | Verifica del webhook Meta |
 

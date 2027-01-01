@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0037: LINK ALLE GUIDE DELLE INTEGRAZIONI ("Manda la guida al cliente").
+-- WiSiAgent — 0037: LINK ALLE GUIDE DELLE INTEGRAZIONI ("Manda la guida al cliente").
 -- Idempotente e compatibile: una sola tabella nuova. Nessuna tabella o colonna esistente cambia.
 --
 --  - wa_guide_links: un link pubblico (/guida/<token>) con la sola guida di un'integrazione di un assistente, per quando

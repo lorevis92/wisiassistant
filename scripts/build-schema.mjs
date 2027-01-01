@@ -41,7 +41,7 @@ const header = `-- =============================================================
 -- NON contiene: i job pg_cron con segreti (setup/02_cron.sql) e il primo amministratore (setup/03_first_admin.sql).
 --
 -- Uso: SQL Editor del nuovo progetto → incolla tutto → Run. Idempotente: si può rieseguire.
--- Nota: crea anche l'organizzazione "Sardesk" (nome interno storico, rinominabile; vuota, senza membri): 03_first_admin.sql ti rende owner.
+-- Nota: crea anche l'organizzazione "WiSiAgent" (slug interno storico 'sardesk', nome rinominabile; vuota, senza membri): 03_first_admin.sql ti rende owner.
 -- =====================================================================================================================
 
 `

@@ -8,7 +8,7 @@
 -- NON contiene: i job pg_cron con segreti (setup/02_cron.sql) e il primo amministratore (setup/03_first_admin.sql).
 --
 -- Uso: SQL Editor del nuovo progetto → incolla tutto → Run. Idempotente: si può rieseguire.
--- Nota: crea anche l'organizzazione "Sardesk" (nome interno storico, rinominabile; vuota, senza membri): 03_first_admin.sql ti rende owner.
+-- Nota: crea anche l'organizzazione "WiSiAgent" (slug interno storico 'sardesk', nome rinominabile; vuota, senza membri): 03_first_admin.sql ti rende owner.
 -- =====================================================================================================================
 
 -- =====================================================================================================================
@@ -794,7 +794,7 @@ end $$;
 -- >>> 0006_organizations.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0006: ORGANIZZAZIONI, RUOLI, INVITI E CONTROLLI DI ACCESSO
+-- WiSiAgent — 0006: ORGANIZZAZIONI, RUOLI, INVITI E CONTROLLI DI ACCESSO
 --
 -- Cosa fa (idempotente: si può eseguire più volte, non cancella dati):
 --   1. nuove tabelle: wa_organizations, wa_org_members (owner / admin / collaborator), wa_client_assignments,
@@ -804,8 +804,8 @@ end $$;
 --      wa_can_access_client, wa_can_access_conversation, wa_can_access_storage_path
 --   4. RLS riscritta su TUTTE le tabelle wa_ e sui bucket wa-documents / wa-avatars
 --   5. funzioni per team e inviti (le uniche vie per cambiare membri, ruoli, assegnazioni, inviti)
---   6. migrazione dati: organizzazione "Sardesk", amministratori attuali (wa_admins) → owner + admin,
---      tutti i clienti esistenti → organizzazione Sardesk
+--   6. migrazione dati: organizzazione "WiSiAgent", amministratori attuali (wa_admins) → owner + admin,
+--      tutti i clienti esistenti → organizzazione WiSiAgent
 --
 -- DB condiviso: tocca solo oggetti con prefisso wa_ (e le policy wa_ sui bucket wa-).
 -- Ritorno indietro: supabase/migrations/0006_organizations_rollback.sql
@@ -1269,7 +1269,7 @@ end $$;
 do $$
 declare v_org uuid; v_owner uuid;
 begin
-  insert into public.wa_organizations (slug, name, plan) values ('sardesk', 'Sardesk', 'internal') on conflict (slug) do nothing;
+  insert into public.wa_organizations (slug, name, plan) values ('sardesk', 'WiSiAgent', 'internal') on conflict (slug) do nothing;
   select id into v_org from public.wa_organizations where slug = 'sardesk';
 
   -- tutti gli attuali amministratori diventano admin dell'organizzazione…
@@ -1288,7 +1288,7 @@ begin
     end if;
   end if;
 
-  -- tutti i clienti senza organizzazione → Sardesk
+  -- tutti i clienti senza organizzazione → WiSiAgent
   update public.wa_clients set org_id = v_org where org_id is null;
 end $$;
 
@@ -1303,14 +1303,14 @@ begin
   select count(*), count(*) filter (where role = 'owner') into n_members, n_owner from public.wa_org_members where org_id = v_org;
   select count(*) into n_clients from public.wa_clients where org_id = v_org;
   select count(*) into n_orphans from public.wa_admins a where not exists (select 1 from public.wa_org_members m where m.user_id = a.user_id);
-  raise notice 'Sardesk: organizzazione pronta. Membri: % (owner: %), clienti: %, amministratori senza organizzazione: %', n_members, n_owner, n_clients, n_orphans;
+  raise notice 'WiSiAgent: organizzazione pronta. Membri: % (owner: %), clienti: %, amministratori senza organizzazione: %', n_members, n_owner, n_clients, n_orphans;
 end $$;
 
 -- =====================================================================================================================
 -- >>> 0007_invite_flow.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0007: NUOVO FLUSSO INVITI E ISCRIZIONE (richiede 0006; idempotente, non cancella dati)
+-- WiSiAgent — 0007: NUOVO FLUSSO INVITI E ISCRIZIONE (richiede 0006; idempotente, non cancella dati)
 --
 --  - wa_invites: target_existed (all'invio esisteva già un account confermato con quell'email?), declined_at, stato
 --    dell'email (email_sent_at, email_channel, email_error)
@@ -1566,7 +1566,7 @@ update public.wa_invites set target_existed = true where target_existed is null;
 -- >>> 0008_email_checks.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0008: CONTROLLI SULL'EMAIL (registrazione e inviti). Richiede 0006 e 0007. Idempotente, non tocca dati.
+-- WiSiAgent — 0008: CONTROLLI SULL'EMAIL (registrazione e inviti). Richiede 0006 e 0007. Idempotente, non tocca dati.
 --
 --  - wa_email_has_account(email): true/false, solo per il service role (Edge Function check-email, con limiti per IP
 --    e globali). Conta gli account con email confermata: un account mai confermato può ripetere la registrazione
@@ -1605,7 +1605,7 @@ grant execute on function public.wa_invite_preview(uuid, text) to authenticated,
 -- >>> 0009_retrieval.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0009: RECUPERO DEI CONTENUTI (ricerca ibrida), "Perché ha risposto così", domande di prova.
+-- WiSiAgent — 0009: RECUPERO DEI CONTENUTI (ricerca ibrida), "Perché ha risposto così", domande di prova.
 -- Richiede 0006. Idempotente, non cancella dati.
 --
 --  - wa_chunks.fts: indice per parole chiave (titolo pagina + sezione + testo), configurazione 'simple' (multilingua)
@@ -1713,7 +1713,7 @@ create policy wa_client_access on public.wa_eval_questions for all to authentica
 -- >>> 0010_crawl_robustness.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0010: CRAWL PIÙ ROBUSTO. Idempotente, non cancella dati.
+-- WiSiAgent — 0010: CRAWL PIÙ ROBUSTO. Idempotente, non cancella dati.
 --
 --  - wa_pages.last_error / last_failed_at: l'ultimo tentativo fallito di una pagina già indicizzata. Il contenuto e i
 --    frammenti restano attivi; la pagina mostra "Ultimo tentativo fallito" con il motivo. Si azzera al successo.
@@ -1742,7 +1742,7 @@ update public.wa_pages
 -- >>> 0011_feature_flags.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0011: INTERRUTTORI DI PIATTAFORMA PER INBOX E LEAD. Idempotente, non tocca tabelle né dati esistenti.
+-- WiSiAgent — 0011: INTERRUTTORI DI PIATTAFORMA PER INBOX E LEAD. Idempotente, non tocca tabelle né dati esistenti.
 --
 --  inbox_enabled  → scheda Inbox, passaggio a operatore, escalation (email e Inbox), risposte degli operatori
 --  leads_enabled  → scheda Lead, modulo di raccolta contatti nel widget e nella pagina chat
@@ -1766,7 +1766,7 @@ insert into public.wa_settings (key, value) values ('leads_enabled', 'false'::js
 -- >>> 0012_org_creation.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0012: "+ NUOVA ORGANIZZAZIONE" DALLA HOME. Idempotente, non tocca tabelle, policy né dati.
+-- WiSiAgent — 0012: "+ NUOVA ORGANIZZAZIONE" DALLA HOME. Idempotente, non tocca tabelle, policy né dati.
 --
 -- Aggiunge due funzioni che mettono in un posto solo le regole già decise su chi può creare un'organizzazione:
 --   - amministratore della piattaforma (riga in wa_admins, gestita solo da SQL Editor): sempre;
@@ -1825,7 +1825,7 @@ grant execute on function public.wa_create_org(text) to authenticated, service_r
 -- >>> 0013_no_plan_limits.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0013: PIANI IN DEFINIZIONE, NESSUN LIMITE. NOMI DEI MEMBRI. Idempotente, non cancella dati.
+-- WiSiAgent — 0013: PIANI IN DEFINIZIONE, NESSUN LIMITE. NOMI DEI MEMBRI. Idempotente, non cancella dati.
 --
 --  1. Nessun limite di piano: il database non blocca più nuovi clienti (limits.clients) né nuovi inviti
 --     (limits.members). I campi wa_organizations.plan e .limits restano, inutilizzati: serviranno quando i piani
@@ -1962,7 +1962,7 @@ end $$;
 -- >>> 0014_member_exit.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0014: USCITA DI UN UTENTE. Idempotente. Tocca solo oggetti wa_ (auth.users viene solo letto/referenziato).
+-- WiSiAgent — 0014: USCITA DI UN UTENTE. Idempotente. Tocca solo oggetti wa_ (auth.users viene solo letto/referenziato).
 --
 --  1. Collegamenti ad auth.users verificati e, se mancano o sono sbagliati, ricreati: eliminando un utente da
 --     Authentication spariscono le sue appartenenze (wa_org_members), le assegnazioni ai clienti
@@ -2176,7 +2176,7 @@ revoke all on function public.wa_org_members_after_delete() from public, anon, a
 -- >>> 0015_incremental_recrawl.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0015: RICRAWL INCREMENTALE PER SITI GRANDI. Idempotente, non cancella né modifica dati esistenti.
+-- WiSiAgent — 0015: RICRAWL INCREMENTALE PER SITI GRANDI. Idempotente, non cancella né modifica dati esistenti.
 -- DB condiviso: tocca solo oggetti con prefisso wa_. Nessuna modifica a permessi esistenti, cron o impostazioni globali.
 --
 --  - wa_crawl_job_state: lo stato di avanzamento di un crawl (coda degli URL, posizione, contatori) salvato dopo ogni
@@ -2208,7 +2208,7 @@ create index if not exists wa_crawl_jobs_active_idx on public.wa_crawl_jobs(stat
 -- >>> 0016_client_insert_returning.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0016: CREAZIONE CLIENTE DALL'APP. Idempotente, non tocca dati. Stessi permessi di prima.
+-- WiSiAgent — 0016: CREAZIONE CLIENTE DALL'APP. Idempotente, non tocca dati. Stessi permessi di prima.
 --
 -- L'app crea un cliente con insert … returning (supabase.from('wa_clients').insert(…).select()). La policy di lettura
 -- usava solo wa_can_access_client(id), che cerca il cliente nella tabella: dentro lo stesso comando la riga appena
@@ -2225,7 +2225,7 @@ create policy wa_clients_select on public.wa_clients for select to authenticated
 -- >>> 0017_map_rules.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0017: ESCLUSIONI AUTOMATICHE DEL MAPPING, ATTIVABILI PER CLIENTE. Idempotente, non tocca dati né permessi.
+-- WiSiAgent — 0017: ESCLUSIONI AUTOMATICHE DEL MAPPING, ATTIVABILI PER CLIENTE. Idempotente, non tocca dati né permessi.
 --
 -- Il crawler esclude già durante il mapping (e nel crawl / re-crawl) le pagine di servizio e senza contenuto, divise in
 -- regole: shop_account, theme_demo, archives, payment_outcome, helpdesk, technical (crawler/main.py → AUTO_RULES).
@@ -2241,7 +2241,7 @@ comment on column public.wa_clients.auto_exclude_off is
 -- >>> 0018_time_awareness.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0018: L'ASSISTENTE CONOSCE IL TEMPO.
+-- WiSiAgent — 0018: L'ASSISTENTE CONOSCE IL TEMPO.
 -- Richiede 0009. Idempotente, aggiunge solo colonne (nessun dato esistente modificato) e ricrea la funzione di ricerca.
 --
 --  - wa_clients.timezone: fuso orario del cliente (default Europe/Rome), per la data e l'ora di oggi nel prompt
@@ -2323,7 +2323,7 @@ grant execute on function public.wa_hybrid_search(uuid, vector, text, int, float
 -- >>> 0019_voice_messages.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0019: MESSAGGI VOCALI (la voce diventa testo; l'assistente risponde per iscritto).
+-- WiSiAgent — 0019: MESSAGGI VOCALI (la voce diventa testo; l'assistente risponde per iscritto).
 -- Idempotente, aggiunge solo colonne e una funzione; nessun dato esistente modificato.
 --
 --  - wa_messages.input_type: 'voice' per i messaggi dell'utente arrivati come vocale (null = scritto)
@@ -2367,21 +2367,21 @@ grant execute on function public.wa_check_audio_budget(text, int, int) to servic
 -- >>> 0020_report_brand.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0020: ASPETTO DEI REPORT (PDF ed email).
+-- WiSiAgent — 0020: ASPETTO DEI REPORT (PDF ed email).
 -- Idempotente, aggiunge solo una colonna; i report (wa_reports) e la loro logica non cambiano.
 --
 --  - wa_clients.report_brand: { logo_url, color } del cliente per il PDF e per l'email dei report.
---    Vuoto = marchio Sardesk. Il logo deve essere PNG o JPG (formati che un PDF può incorporare).
+--    Vuoto = marchio WiSiAgent. Il logo deve essere PNG o JPG (formati che un PDF può incorporare).
 -- =====================================================================================================================
 
 alter table public.wa_clients add column if not exists report_brand jsonb not null default '{}'::jsonb;
-comment on column public.wa_clients.report_brand is 'Aspetto dei report PDF/email: {"logo_url": "https://…png|jpg", "color": "#rrggbb"}; vuoto = Sardesk';
+comment on column public.wa_clients.report_brand is 'Aspetto dei report PDF/email: {"logo_url": "https://…png|jpg", "color": "#rrggbb"}; vuoto = WiSiAgent';
 
 -- =====================================================================================================================
 -- >>> 0021_reports_v2.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0021: REPORT IN STILE PRESENTAZIONE (fase 1).
+-- WiSiAgent — 0021: REPORT IN STILE PRESENTAZIONE (fase 1).
 -- Idempotente, aggiunge solo colonne e una policy di storage; i report esistenti restano leggibili come prima.
 --
 --  - wa_reports.kind: monthly | quarterly | semiannual | annual | custom (null = report precedenti)
@@ -2434,7 +2434,7 @@ create policy wa_avatars_org_assets on storage.objects for all to authenticated
 -- >>> 0022_faq_groups.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0022: DOMANDE PIÙ FREQUENTI raggruppate per significato (report e home del cliente).
+-- WiSiAgent — 0022: DOMANDE PIÙ FREQUENTI raggruppate per significato (report e home del cliente).
 -- Idempotente, aggiunge solo due tabelle di servizio; nessun dato esistente modificato.
 --
 --  - wa_question_vectors: embedding di ogni domanda degli utenti, calcolato una volta sola (text-embedding-3-small) e
@@ -2466,7 +2466,7 @@ alter table public.wa_faq_cache enable row level security;
 -- >>> 0023_test_conversations.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0023: CONVERSAZIONI DI PROVA separate dai dati reali.
+-- WiSiAgent — 0023: CONVERSAZIONI DI PROVA separate dai dati reali.
 -- Idempotente; aggiunge una colonna, ricrea la vista delle statistiche (stesse colonne + due nuove in fondo) e un job
 -- pg_cron senza segreti. Nessun dato esistente modificato: prima di questa migrazione la scheda Prova non salvava
 -- conversazioni, quindi tutte quelle già presenti restano reali (is_test = false).
@@ -2511,7 +2511,7 @@ end $$;
 -- >>> 0024_usage_log.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0024: COSTO DEI CALCOLI DI SERVIZIO separato dalle conversazioni.
+-- WiSiAgent — 0024: COSTO DEI CALCOLI DI SERVIZIO separato dalle conversazioni.
 -- Idempotente; aggiunge una tabella e una colonna in fondo alla vista delle statistiche. Nessun dato modificato.
 --
 --  - wa_usage_log: token usati da calcoli che non sono conversazioni (per ora il raggruppamento delle domande
@@ -2559,7 +2559,7 @@ from public.wa_clients c;
 -- >>> 0025_robust_recrawl.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0025: RICRAWL PERIODICO ROBUSTO.
+-- WiSiAgent — 0025: RICRAWL PERIODICO ROBUSTO.
 -- Idempotente; aggiunge una tabella e alcune colonne, cambia solo il valore predefinito della frequenza per i clienti
 -- NUOVI (quelli esistenti restano come sono). Nessun dato esistente modificato.
 --
@@ -2600,13 +2600,13 @@ alter table public.wa_clients alter column recrawl_frequency set default 'weekly
 -- >>> 0026_client_portal.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0026: PORTALE CLIENTE white label, in sola lettura (uno per assistente).
+-- WiSiAgent — 0026: PORTALE CLIENTE white label, in sola lettura (uno per assistente).
 -- Idempotente. Aggiunge solo tabelle nuove con prefisso wa_portal_; nessuna tabella o dato esistente viene modificato,
 -- nessuna funzione o permesso esistente cambia.
 --
 --  - wa_portals: configurazione del portale (link, accesso, personalizzazione, privacy). Contiene l'hash della
 --    password: RLS attiva SENZA policy = nessun accesso dal browser; la legge e la scrive solo la Edge Function
---    `portal` (service role), che per gli utenti Sardesk controlla prima wa_can_access_client.
+--    `portal` (service role), che per gli utenti WiSiAgent controlla prima wa_can_access_client.
 --  - wa_portal_sessions: sessioni del portale (solo l'hash del token, con scadenza). Solo service role.
 --  - wa_portal_login_attempts: tentativi di accesso falliti, per bloccare i tentativi ripetuti. Solo service role.
 --  - wa_portal_reports: report pubblicati nel portale ("Pubblica nel portale cliente"). Membri con accesso al cliente.
@@ -2687,7 +2687,7 @@ create policy wa_client_delete on public.wa_portal_suggestions for delete using 
 -- >>> 0027_attention_signals.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0027: COSE DA VEDERE nella Panoramica del cliente e nella home "Le tue organizzazioni".
+-- WiSiAgent — 0027: COSE DA VEDERE nella Panoramica del cliente e nella home "Le tue organizzazioni".
 -- Idempotente. Solo funzioni nuove, in sola lettura; nessuna tabella, dato, policy o funzione esistente cambia.
 --
 --  - wa_is_referral(text): la risposta rimanda agli uffici? Stessa regola delle domande frequenti (_shared/faq.ts,
@@ -2782,7 +2782,7 @@ grant execute on function public.wa_is_referral(text) to authenticated;
 -- >>> 0028_attention_items.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0028: "DA VEDERE" CON UN SOLO SIGNIFICATO, sulla home e nella Panoramica del cliente.
+-- WiSiAgent — 0028: "DA VEDERE" CON UN SOLO SIGNIFICATO, sulla home e nella Panoramica del cliente.
 -- Idempotente. Solo funzioni nuove, in sola lettura; nessuna tabella, dato, policy o funzione esistente cambia.
 -- Richiede 0025 (pagine aggiunte dall'aggiornamento automatico), 0026 (suggerimenti dal portale) e 0027 (wa_is_referral).
 --
@@ -2867,7 +2867,7 @@ grant execute on function public.wa_question_key(text) to authenticated;
 -- >>> 0029_portal_password_visible.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0029: PASSWORD DEL PORTALE CLIENTE LEGGIBILE IN SARDESK.
+-- WiSiAgent — 0029: PASSWORD DEL PORTALE CLIENTE LEGGIBILE IN WISIAGENT.
 -- Idempotente. Una sola colonna nuova; nessun dato, policy o funzione esistente cambia.
 --
 --  - wa_portals.password_plain: la password del portale in chiaro, così che in Impostazioni → Portale cliente sia
@@ -2875,7 +2875,7 @@ grant execute on function public.wa_question_key(text) to authenticated;
 --    La tabella resta chiusa al browser (RLS attiva senza policy, 0026): la legge solo la Edge Function `portal`
 --    (service role), e solo per i membri con accesso al cliente (wa_can_access_client).
 --  - L'accesso continua a essere verificato con password_hash. Le password impostate prima di questa migrazione
---    non hanno la copia in chiaro: in Sardesk risultano "Da reimpostare" finché non se ne scrive una nuova.
+--    non hanno la copia in chiaro: in WiSiAgent risultano "Da reimpostare" finché non se ne scrive una nuova.
 -- =====================================================================================================================
 
 alter table public.wa_portals add column if not exists password_plain text;
@@ -3114,7 +3114,7 @@ end $$;
 -- >>> 0035_waitlist.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0035: LISTA D'ATTESA. Idempotente, non cancella dati.
+-- WiSiAgent — 0035: LISTA D'ATTESA. Idempotente, non cancella dati.
 --
 --  1. wa_waitlist: le richieste lasciate dalla landing mentre l'iscrizione libera è spenta (wa_settings.public_signup).
 --     Una riga per email: una nuova richiesta con la stessa email aggiorna quella esistente (requests + 1).
@@ -3208,7 +3208,7 @@ declare
   v_existed boolean;
   v_exp timestamptz := now() + make_interval(days => greatest(1, least(coalesce(p_days, 30), 60)));
 begin
-  if not public.wa_is_admin() then raise exception 'Solo per gli amministratori di Sardesk' using errcode = '42501'; end if;
+  if not public.wa_is_admin() then raise exception 'Solo per gli amministratori di WiSiAgent' using errcode = '42501'; end if;
   select * into v_row from public.wa_waitlist where id = p_id;
   if not found then raise exception 'Richiesta non trovata' using errcode = 'P0002'; end if;
   v_existed := exists (select 1 from auth.users u where lower(u.email) = lower(v_row.email) and u.email_confirmed_at is not null);
@@ -3282,7 +3282,7 @@ end $$;
 -- >>> 0036_actions.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0036: AZIONI. L'assistente fa operazioni concrete durante la conversazione (tool calling del modello).
+-- WiSiAgent — 0036: AZIONI. L'assistente fa operazioni concrete durante la conversazione (tool calling del modello).
 -- Idempotente e compatibile: solo tabelle nuove con prefisso wa_action / wa_bookings e UNA colonna nuova, facoltativa,
 -- in wa_messages (blocks). Nessuna tabella o colonna esistente viene cancellata o rinominata; gli assistenti senza
 -- azioni attive si comportano esattamente come prima.
@@ -3398,7 +3398,7 @@ alter table public.wa_messages add column if not exists blocks jsonb;
 -- >>> 0037_guide_links.sql
 -- =====================================================================================================================
 -- =====================================================================================================================
--- Sardesk — 0037: LINK ALLE GUIDE DELLE INTEGRAZIONI ("Manda la guida al cliente").
+-- WiSiAgent — 0037: LINK ALLE GUIDE DELLE INTEGRAZIONI ("Manda la guida al cliente").
 -- Idempotente e compatibile: una sola tabella nuova. Nessuna tabella o colonna esistente cambia.
 --
 --  - wa_guide_links: un link pubblico (/guida/<token>) con la sola guida di un'integrazione di un assistente, per quando

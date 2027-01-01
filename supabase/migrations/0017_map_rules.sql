@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0017: ESCLUSIONI AUTOMATICHE DEL MAPPING, ATTIVABILI PER CLIENTE. Idempotente, non tocca dati né permessi.
+-- WiSiAgent — 0017: ESCLUSIONI AUTOMATICHE DEL MAPPING, ATTIVABILI PER CLIENTE. Idempotente, non tocca dati né permessi.
 --
 -- Il crawler esclude già durante il mapping (e nel crawl / re-crawl) le pagine di servizio e senza contenuto, divise in
 -- regole: shop_account, theme_demo, archives, payment_outcome, helpdesk, technical (crawler/main.py → AUTO_RULES).

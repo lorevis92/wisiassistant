@@ -40,7 +40,7 @@ An agency-run service rather than a self-serve chatbot builder: the agency curat
 
 ## Brand Commitments
 
-- Name: **WiSiAgent** (WiSi + AGENT), a product of the WiSiVERSE ecosystem, domain wisiagent.com, contact ciao@wisiagent.com. The client portal can hide WiSiAgent entirely ("Nascondi WiSiAgent").
+- Name: **WiSiAgent** (WiSi + AGENT), a product of the WiSiVERSE ecosystem, domain wisiagent.com, contact mail@wisiagent.com (emails sent from noreply@wisiagent.com). The client portal can hide WiSiAgent entirely ("Nascondi WiSiAgent").
 - Voice: professional but warm. Italian first: the interface and every client-facing text are written in Italian (`<html lang="it">`); other languages are secondary.
 - Visual constraint stated by the owner: no generic template look.
 - White label: the portal, widget and reports take the client's logo and colours; the manager's brand (name, logo, site, email) can appear in reports.

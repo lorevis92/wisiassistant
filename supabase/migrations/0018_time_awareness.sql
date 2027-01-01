@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0018: L'ASSISTENTE CONOSCE IL TEMPO.
+-- WiSiAgent — 0018: L'ASSISTENTE CONOSCE IL TEMPO.
 -- Richiede 0009. Idempotente, aggiunge solo colonne (nessun dato esistente modificato) e ricrea la funzione di ricerca.
 --
 --  - wa_clients.timezone: fuso orario del cliente (default Europe/Rome), per la data e l'ora di oggi nel prompt

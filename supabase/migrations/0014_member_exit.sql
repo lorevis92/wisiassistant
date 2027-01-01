@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0014: USCITA DI UN UTENTE. Idempotente. Tocca solo oggetti wa_ (auth.users viene solo letto/referenziato).
+-- WiSiAgent — 0014: USCITA DI UN UTENTE. Idempotente. Tocca solo oggetti wa_ (auth.users viene solo letto/referenziato).
 --
 --  1. Collegamenti ad auth.users verificati e, se mancano o sono sbagliati, ricreati: eliminando un utente da
 --     Authentication spariscono le sue appartenenze (wa_org_members), le assegnazioni ai clienti

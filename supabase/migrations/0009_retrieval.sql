@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0009: RECUPERO DEI CONTENUTI (ricerca ibrida), "Perché ha risposto così", domande di prova.
+-- WiSiAgent — 0009: RECUPERO DEI CONTENUTI (ricerca ibrida), "Perché ha risposto così", domande di prova.
 -- Richiede 0006. Idempotente, non cancella dati.
 --
 --  - wa_chunks.fts: indice per parole chiave (titolo pagina + sezione + testo), configurazione 'simple' (multilingua)

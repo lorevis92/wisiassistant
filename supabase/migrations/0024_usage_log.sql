@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0024: COSTO DEI CALCOLI DI SERVIZIO separato dalle conversazioni.
+-- WiSiAgent — 0024: COSTO DEI CALCOLI DI SERVIZIO separato dalle conversazioni.
 -- Idempotente; aggiunge una tabella e una colonna in fondo alla vista delle statistiche. Nessun dato modificato.
 --
 --  - wa_usage_log: token usati da calcoli che non sono conversazioni (per ora il raggruppamento delle domande

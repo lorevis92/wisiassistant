@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- Sardesk — 0007: NUOVO FLUSSO INVITI E ISCRIZIONE (richiede 0006; idempotente, non cancella dati)
+-- WiSiAgent — 0007: NUOVO FLUSSO INVITI E ISCRIZIONE (richiede 0006; idempotente, non cancella dati)
 --
 --  - wa_invites: target_existed (all'invio esisteva già un account confermato con quell'email?), declined_at, stato
 --    dell'email (email_sent_at, email_channel, email_error)
