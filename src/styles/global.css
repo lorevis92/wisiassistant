@@ -1229,6 +1229,46 @@ a.ig-card:focus-visible { box-shadow: var(--focus); }
 .json-pre { margin: 0; padding: 12px 14px; max-height: 340px; overflow: auto; border-radius: 10px; background: var(--surfaceAlt); border: 1px solid var(--border); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; color: var(--textSecondary); white-space: pre; text-align: left; }
 .link-btn { padding: 0; border: 0; background: none; font: inherit; color: var(--primary); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 
+/* Integrazioni › API personalizzata: the overview before the steps */
+.api-ov { display: flex; flex-direction: column; gap: 26px; }
+.api-ov p { margin: 0; line-height: 1.55; }
+.api-ov h3 { margin: 0 0 12px; font-size: var(--fs-md); }
+.api-ov-top { display: flex; flex-direction: column; gap: 8px; max-width: 68ch; }
+.api-ov-sec { padding-top: 24px; border-top: 1px solid var(--border); }
+.api-ov-note { margin-top: 14px !important; max-width: 80ch; }
+.api-ov-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 32px; }
+.api-ov-two b, .api-ov-flow b, .api-ov-access b { color: var(--heading); font-weight: 600; }
+.api-ov-two p, .api-ov-flow p { margin-top: 4px; color: var(--textSecondary); font-size: var(--fs-sm); }
+.api-ov-flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px; }
+.api-ov-flow li { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.api-ov-flow li + li::before { content: '→'; position: absolute; left: -27px; top: 76px; color: var(--textMuted); font-size: 18px; line-height: 1; }
+.api-ov-shot { display: flex; flex-direction: column; justify-content: center; gap: 5px; min-height: 124px; margin: 10px 0 8px; padding: 14px; border-radius: var(--r-section); background: var(--surfaceAlt); font-size: var(--fs-sm); }
+.api-ov-shot code { font-family: var(--font-mono); font-size: 12px; color: var(--textSecondary); overflow-wrap: anywhere; }
+.api-ov-shot mark { padding: 2px 6px; border-radius: 6px; background: var(--greenSoft); color: var(--heading); font-weight: 600; }
+.api-ov-line { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; color: var(--textMuted); }
+.api-ov-line i { width: 16px; height: 16px; display: grid; place-items: center; border-radius: 5px; border: 1px solid var(--borderStrong); font-size: 11px; font-style: normal; line-height: 1; }
+.api-ov-line em { font-style: normal; }
+.api-ov-line.on { color: var(--heading); font-weight: 500; }
+.api-ov-line.on i { border-color: transparent; background: var(--green); color: var(--surface); }
+.api-ov-say { padding: 10px 13px; border-radius: 14px 14px 14px 4px; background: var(--surface); border: 1px solid var(--border); color: var(--text); line-height: 1.5; }
+.api-ov-limit { padding: 16px 18px; border-radius: var(--r-section); background: var(--yellowSoft); }
+.api-ov-limit h3 { margin-bottom: 6px; color: var(--yellow); }
+.api-ov-limit p { max-width: 80ch; color: var(--text); }
+.api-ov-access { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px 24px; font-size: var(--fs-sm); }
+.api-ov-access li { display: flex; flex-direction: column; gap: 2px; }
+.api-ov-access span { color: var(--textMuted); overflow-wrap: anywhere; }
+.api-ov-specs { margin: 0; display: flex; flex-direction: column; gap: 10px; font-size: var(--fs-sm); }
+.api-ov-specs > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 16px; }
+.api-ov-specs dt { color: var(--heading); font-weight: 600; }
+.api-ov-specs dd { margin: 0; color: var(--textSecondary); max-width: 80ch; }
+.api-personal { margin-top: 8px; }
+@media (max-width: 800px) {
+  .api-ov-two, .api-ov-flow { grid-template-columns: 1fr; }
+  .api-ov-flow li + li::before { content: '↓'; left: 0; top: -28px; }
+  .api-ov-shot { min-height: 0; }
+}
+@media (max-width: 480px) { .api-ov-specs > div { grid-template-columns: 1fr; gap: 2px; } }
+
 /* Integrazioni › API personalizzata */
 .api-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; max-width: 760px; }
 .api-template { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 14px; text-align: left; font: inherit; color: var(--text); background: var(--surfaceAlt); border: 1px solid var(--border); border-radius: var(--r-section); cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease; }
@@ -1274,10 +1314,8 @@ a.ig-card:focus-visible { box-shadow: var(--focus); }
 .api-summary dt { color: var(--textMuted); }
 .api-summary dd { margin: 0; overflow-wrap: anywhere; }
 /* API personalizzata: where to start, the step-by-step form, the ticks and the example answer */
-.api-start-lead { max-width: 680px; margin: 0 0 12px; color: var(--textSecondary); line-height: 1.6; }
 .api-template-main { border-color: var(--textSecondary); }
 .api-template-main.on { background: var(--surfaceRaised); }
-.api-template:disabled { opacity: 0.6; cursor: default; }
 .api-paste { margin-top: 12px; max-width: 680px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-section); background: var(--surface); }
 .api-item-warn { margin-top: 6px; color: var(--yellowText, var(--text)); }
 .api-saved { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }

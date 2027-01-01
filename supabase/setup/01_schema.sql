@@ -1,7 +1,7 @@
 -- =====================================================================================================================
 -- WiSiAgent — SCHEMA COMPLETO per un progetto Supabase VUOTO (generato da scripts/build-schema.mjs, non modificare a mano)
 --
--- Contiene, nell'ordine, le migrazioni 0001 → 0038 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
+-- Contiene, nell'ordine, le migrazioni 0001 → 0040 di supabase/migrations: estensioni (vector, pgcrypto, pg_cron,
 -- pg_net), tabelle wa_, funzioni, trigger, policy RLS, realtime, bucket di storage wa-documents (privato) e wa-avatars
 -- (pubblico) con le loro policy, impostazioni iniziali in wa_settings (iscrizione libera spenta, Inbox e Lead spenti) e
 -- il job pg_cron senza segreti wa_ratelimit_cleanup.
@@ -3507,6 +3507,56 @@ begin
 end $$;
 
 -- =====================================================================================================================
+-- >>> 0039_brand_kit.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- WiSiAgent — 0036: KIT DEL MARCHIO (loghi e colori trovati sul sito, per chat, report e portale).
+-- Idempotente, aggiunge solo una colonna; nessun dato esistente cambia.
+--
+--  - wa_clients.brand_kit: { v, at, url, colors: [{hex, source}], logos: [{id, url, source, kind, score}],
+--                            portal: {logo_url, color, look} }
+--    Tutti i loghi e i colori trovati sul sito alla creazione (o con "Riprendi stile dal sito") e quelli caricati a mano
+--    in chat, report o portale: si ritrovano tra le scelte di tutti e tre senza rileggere il sito. I loghi sono copie PNG
+--    nel bucket wa-avatars. portal = l'aspetto che il portale usa finché segue quello dell'assistente.
+--  - Nuove chiavi (dentro jsonb già esistenti, nessuna colonna nuova):
+--      wa_clients.report_brand.follow     true = il report segue colore e logo dell'assistente
+--      wa_clients.report_brand.logos[].look, wa_clients.widget.header_avatar.look   come è composto il logo
+--      wa_portals.settings.follow / .look  come sopra, per il portale
+--    Assenti = come prima: report e portali già esistenti non cambiano da soli.
+-- =====================================================================================================================
+
+alter table public.wa_clients add column if not exists brand_kit jsonb not null default '{}'::jsonb;
+comment on column public.wa_clients.brand_kit is 'Kit del marchio: loghi e colori trovati sul sito o caricati a mano, condivisi da chat, report e portale (0036)';
+
+-- =====================================================================================================================
+-- >>> 0040_remove_api_examples.sql
+-- =====================================================================================================================
+-- =====================================================================================================================
+-- WiSiAgent — 0040: toglie le azioni di esempio dell'API personalizzata ("Provala con un esempio pronto", non c'è più).
+-- Idempotente. Da ogni riga di wa_actions di tipo 'api' esce solo la voce creata dal pulsante: segnata demo = true E con
+-- l'indirizzo dei file di prova dell'app (/demo-api/orders/). Le azioni create dagli utenti restano identiche e nello
+-- stesso ordine; l'interruttore generale resta acceso solo se rimane almeno un'azione accesa.
+-- =====================================================================================================================
+
+with kept as (
+  select a.id, coalesce(jsonb_agg(i.item order by i.n) filter (where not i.example), '[]'::jsonb) as items, bool_or(i.example) as had_example
+  from public.wa_actions a
+  cross join lateral (
+    select e.item, e.n,
+      coalesce(e.item ->> 'demo', '') = 'true' and coalesce(e.item ->> 'url', '') ~ '^https://[^/]+/demo-api/orders/' as example
+    from jsonb_array_elements(case when jsonb_typeof(a.config -> 'items') = 'array' then a.config -> 'items' else '[]'::jsonb end) with ordinality as e(item, n)
+  ) i
+  where a.kind = 'api'
+  group by a.id
+)
+update public.wa_actions a
+set config = jsonb_set(a.config, '{items}', k.items),
+    enabled = a.enabled and exists (select 1 from jsonb_array_elements(k.items) x where coalesce(x ->> 'enabled', 'true') <> 'false'),
+    updated_at = now()
+from kept k
+where a.id = k.id and k.had_example;
+
+-- =====================================================================================================================
 -- >>> verifica finale
 -- =====================================================================================================================
 do $$
@@ -3521,7 +3571,7 @@ begin
   if (select count(*) from storage.buckets where id in ('wa-documents', 'wa-avatars')) < 2 then
     raise exception 'WiSiAgent: bucket di storage mancanti';
   end if;
-  raise notice 'WiSiAgent: schema completo (fino a 0038_webhooks.sql).';
+  raise notice 'WiSiAgent: schema completo (fino a 0040_remove_api_examples.sql).';
 end $$;
 
 notify pgrst, 'reload schema';

@@ -141,7 +141,7 @@ function Detail({ def, client, reload, summary }) {
       {handoff && <HandoffNotice def={def} link={handoff} apply={model.applyHandoff} onDismiss={() => setHandoff(null)} />}
 
       <GuideVideo src={def.video || `/guide/${def.key}.mp4`} title={`come si collega ${def.name}`} />
-      <GuideIntro guide={g} />
+      {g.intro ? g.intro({ base }) : <GuideIntro guide={g} />}
       <GuideSteps steps={steps} slots={model.slots} connected={connected} startOpen={!connected} progressKey={`sd-guide:${client.id}:${def.key}`} />
       {!steps.length && <div className="callout small">{g.example}</div>}
       <GuideCheck check={g.check} run={model.run} defaultInput={model.checkInput || ''} openUrl={values.standalone} />

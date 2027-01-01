@@ -49,7 +49,7 @@ export default function PublicGuide() {
         </div>
       </header>
       <GuideVideo src={def.video || `/guide/${def.key}.mp4`} title={`come si collega ${def.name}`} />
-      <GuideIntro guide={def.guide} />
+      {def.guide.intro ? def.guide.intro({}) : <GuideIntro guide={def.guide} />}
       <GuideSteps steps={steps} progressKey={`sd-guide:t:${token}`} startOpen />
       {def.key === 'sito' && <GuideCheck check={def.guide.check} defaultInput={(c.domain || '').replace(/^https?:\/\//, '').replace(/\/$/, '')} run={(url) => callFunction('guide', { mode: 'check', token, url })} />}
       {def.guide.handoff && <Handoff token={token} handoff={def.guide.handoff} sentAt={data.handoff_at} />}

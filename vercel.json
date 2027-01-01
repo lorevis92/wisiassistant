@@ -6,16 +6,9 @@
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/widget.js", "destination": "/widget.js" },
-    { "source": "/((?!widget\\.js|demo-api/|guide/).*)", "destination": "/index.html" }
+    { "source": "/((?!widget\\.js|guide/).*)", "destination": "/index.html" }
   ],
   "headers": [
-    {
-      "source": "/demo-api/(.*)",
-      "headers": [
-        { "key": "Content-Type", "value": "application/json; charset=utf-8" },
-        { "key": "Cache-Control", "value": "public, max-age=300" }
-      ]
-    },
     {
       "source": "/widget.js",
       "headers": [

@@ -1,3 +1,4 @@
+import { ApiOverview } from '../../components/integrations/ApiOverview'
 import { Art, Win, Phone, Bubble, Side, H, Lines, Field, Btn, Row, Menu, Code, Check, Grid } from '../../components/integrations/Art'
 
 /**
@@ -15,6 +16,7 @@ import { Art, Win, Phone, Bubble, Side, H, Lines, Field, Btn, Row, Menu, Code, C
  *   guide      the page's content, the same in the app and on the public page:
  *     why, example          two or three concrete lines and an example from real life
  *     needs []              what you need before you start
+ *     intro({ base })       optional, instead of why / example / needs: the integration's own opening (base: app only)
  *     steps(v, mode)        [{ id, title, body, art?, copy?: [{ label, value, long? }], tabs?: [{ id, label, steps [], note?, art? }],
  *                              slot?: name of an interactive piece the app puts there, only?: 'app' | 'public' }]
  *                           v: values to show (snippet, addresses, tokens), mode: 'app' | 'public'
@@ -682,26 +684,22 @@ export function hookError(r) {
 
 // ------------------------------------------------------------------ API personalizzata
 
+/** Connected = an action switched on that already got a real, valid answer from the system (item.tested_at). */
+export const apiConnected = (row) => !!row?.enabled && (row.config?.items || []).some((i) => i.enabled !== false && i.tested_at)
+
 const api = {
   key: 'api', group: 'azioni', name: 'API personalizzata', tint: '#0F766E', shareable: true, shareWhat: 'il sistema', video: '/guide/api-personalizzata.mp4',
   tagline: 'L’assistente usa un tuo sistema mentre risponde: stato di un ordine, disponibilità, ticket.',
-  status: (s) => (s.actions?.api?.enabled && (s.actions.api.config?.items || []).some((i) => i.enabled !== false) ? 'connected' : 'todo'),
+  status: (s) => (apiConnected(s.actions?.api) ? 'connected' : 'todo'),
   guide: {
-    why: 'Durante la conversazione l’assistente può chiedere informazioni a un altro sistema (lo stato di un ordine, se un prodotto è disponibile) oppure farci qualcosa, come aprire una richiesta di assistenza. Le azioni che modificano qualcosa partono solo dopo che il cliente ha visto il riepilogo e ha confermato.',
-    example: '«Dov’è il mio ordine 1043?» L’assistente chiede anche l’email usata per l’ordine, chiede al gestionale del negozio e risponde: spedito ieri, numero di spedizione XY123.',
-    needs: [
-      'L’indirizzo del sistema (inizia con https://) e la sua documentazione: se non la conosci, chiedila a chi te lo ha fatto, o mandagli questa guida',
-      'La chiave o il token di accesso, se il sistema ne chiede uno',
-      'Un caso vero per la prova, per esempio un numero d’ordine con la sua email',
-      'Quindici minuti',
-    ],
+    intro: (p) => <ApiOverview {...p} />,
     steps: (v, mode) => [
       mode === 'app'
-        ? { id: 'template', title: 'Scegli da dove partire', body: 'Il modo più veloce è incollare un esempio di chiamata o un pezzo di documentazione: compiliamo noi. Se vuoi vedere come funziona prima, prova l’esempio pronto. La procedura si apre qui sotto, nelle Impostazioni, e ti mostra un passo alla volta.', slot: 'templates' }
+        ? { id: 'template', title: 'Scegli da dove partire', body: 'Il modo più veloce è incollare un esempio di chiamata o un pezzo di documentazione: compiliamo noi. La procedura si apre qui sotto, nelle Impostazioni, e ti mostra un passo alla volta.', slot: 'templates' }
         : { id: 'collect', title: 'Cosa serve a chi configura l’assistente', body: <>L’indirizzo da chiamare e il metodo (GET per leggere, POST per creare qualcosa), come si accede (token, chiave in un’intestazione…), i nomi dei dati da mandare (es. <code className="ig-code">order_id</code>, <code className="ig-code">email</code>) e un esempio della risposta. Mandaci indirizzo e documentazione con il modulo in fondo; la chiave d’accesso consegnala a voce o inseriscila tu nell’app, non per email.</> },
       { id: 'what', title: 'Cosa deve fare', body: <>Dai un nome e scrivi quando usarla, come lo diresti a un collaboratore: «quando un cliente chiede a che punto è il suo ordine». Poi scegli se {b('legge e risponde')} o {b('crea o modifica qualcosa')}: in questo caso il cliente conferma sempre prima.</> },
       {
-        id: 'connect', title: 'Collega', body: <>Incolla l’indirizzo del sistema e premi {b('Collega')}. Le parti che cambiano per ogni cliente sono posti vuoti tra doppie graffe, come <code className="ig-code">{'{{numero_ordine}}'}</code>: l’assistente li riempie con quello che scrive il cliente. Per ognuno scrivi cosa chiedere e un valore vero di esempio. Se il sistema chiede una chiave, il campo compare lì, con la spiegazione di dove trovarla. Per proteggere i dati personali fai chiedere due dati insieme, per esempio {b('numero d’ordine ed email')}.</>,
+        id: 'connect', title: 'Collega', body: <>Incolla l’indirizzo del sistema e premi {b('Collega')}. Le parti che cambiano per ogni cliente sono posti vuoti tra doppie graffe, come <code className="ig-code">{'{{numero_ordine}}'}</code>: l’assistente li riempie con quello che scrive il cliente. Per ognuno scrivi cosa chiedere e un valore vero di esempio. Se il sistema chiede una chiave, il campo compare lì, con la spiegazione di dove trovarla. «Collegato» compare solo quando il sistema dà una risposta valida.</>,
         art: (
           <Art label="La chat: l’assistente chiede numero d’ordine ed email prima di leggere l’ordine">
             <Phone title="Assistente" sub="online">
@@ -713,7 +711,7 @@ const api = {
           </Art>
         ),
       },
-      { id: 'see', title: 'Cosa può vedere il cliente', body: <>Quando il collegamento riesce vedi le informazioni ricevute: spunta quelle che l’assistente può dire (stato, data di spedizione, tracking). Quelle più utili sono già spuntate, quelle personali mai. Il resto resta riservato. Accanto vedi come risponderebbe l’assistente; poi premi {b('Salva e attiva')}.</> },
+      { id: 'see', title: 'Cosa può vedere il cliente', body: <>Quando il collegamento riesce vedi le informazioni ricevute: spunta quelle che l’assistente può dire (stato, data di spedizione, tracking). Quelle più utili sono già spuntate, quelle personali mai: lasciale così, perché l’assistente non verifica chi scrive. Il resto resta riservato. Accanto vedi come risponderebbe l’assistente; poi premi {b('Salva e attiva')}.</> },
       { id: 'on', title: 'Provala in chat', body: <>Apri la scheda {b('Prova')} e fai la domanda come un cliente. Nella Prova le letture sono vere e le azioni che modificano qualcosa sono simulate. Se qualcosa non va, il motivo è in «Perché ha risposto così» e nel registro.</> },
     ],
     check: {

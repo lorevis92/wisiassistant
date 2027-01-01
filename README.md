@@ -465,8 +465,13 @@ Due integrazioni nel gruppo Azioni, costruite sul sistema della 0036.
   - **Incolla e ci pensiamo noi**: un esempio di chiamata o un pezzo di documentazione e cosa deve fare
     l'assistente; mode `api_draft` compila la procedura con il modello dell'assistente. Le chiavi vengono tolte
     nel browser prima dell'invio (e di nuovo sul server) e finiscono solo tra le credenziali cifrate.
-  - **Esempio pronto**: un'azione di lettura sui file `public/demo-api/orders/1043.json` e `1044.json` serviti
-    dall'app, segnata `demo: true`, eliminabile con un clic.
+  - **In cima alla pagina** (`src/components/integrations/ApiOverview.jsx`, anche nella guida pubblica): per chi è, cosa
+    permette, quali dati si scambiano, tipi di accesso, cosa non fa (nessun login e nessuna verifica dell'identità del
+    cliente: niente dati personali o riservati) e requisiti tecnici. Riporta i limiti del codice: se cambiano, va aggiornata.
+  - **"Collegato"** compare solo dopo una risposta vera e valida (`tested_at` dell'azione): prova riuscita, "Verifica
+    collegamento" o una chiamata riuscita in una chat vera. Una pagina web, un errore dentro la risposta o, per le
+    letture, una risposta senza informazioni in JSON non contano. Se la chiamata cambia, torna "Da verificare".
+  - Spuntando un dato che sembra personale compare un avviso con questo limite.
   - In chat, se un'informazione non è disponibile o non è spuntata, l'assistente dice che non riesce a recuperarla
     e propone di lasciare un recapito, senza parlare di ID, sistemi o risposte vuote. Il motivo vero va nel
     registro delle chiamate e, nella scheda Prova, in "Perché ha risposto così" (`retrieval.tools[].detail`).

@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase, callFunction } from '../../../lib/supabase'
-import { apiError } from '../../../lib/integrations'
-import { DISPLAY_HOST } from '../../../lib/brand'
+import { apiConnected, apiError } from '../../../lib/integrations'
 import { Registry } from './calendar'
 
 /**
@@ -12,10 +11,11 @@ import { Registry } from './calendar'
  * draft through `api_test` before it is switched on.
  *
  * Ways to start: "Incolla e ci pensiamo noi" (api_draft: the keys are taken out here, before the text leaves the
- * browser, and saved only as encrypted credentials), "Provala con un esempio pronto" (a working read action on the
- * demo files in public/demo-api, removed with one click), the templates, "Parti da zero".
+ * browser, and saved only as encrypted credentials), the templates, "Parti da zero".
  * A read action is switched on only after a successful test with at least one ticked part of the answer; actions
  * saved before this rule keep working as they are.
+ * "Collegato" (here, in the page and in the catalog) needs a real, valid answer of the system: item.tested_at, set by a
+ * successful test, by "Verifica collegamento" or by a call that worked in a real chat, and removed when the call changes.
  */
 
 const newId = () => Math.random().toString(36).slice(2, 8).padEnd(6, '0')
@@ -61,25 +61,28 @@ export const TEMPLATES = [
   },
 ]
 
-// the demo files are served by the app itself (public/demo-api): from a local copy the server could not reach them
-const DEMO_HOST = /^(localhost|127\.|\[::1\])/.test(DISPLAY_HOST) ? 'wisiagent.com' : DISPLAY_HOST
-const demoItem = () => ({
-  id: newId(), demo: true, enabled: true, name: 'Esempio: stato di un ordine', mode: 'read', method: 'GET',
-  url: `https://${DEMO_HOST}/demo-api/orders/{{numero_ordine}}.json`,
-  when: 'Quando un cliente chiede dov’è il suo ordine o quando arriva. È un esempio: funziona con gli ordini 1043 e 1044.',
-  auth: { type: 'none' },
-  params: [{ key: 'numero_ordine', label: 'Numero dell’ordine', type: 'text', required: true, example: '1043' }],
-  fields: [
-    { path: 'order.status', label: 'Stato' }, { path: 'order.shipped_on', label: 'Spedito il' }, { path: 'order.carrier', label: 'Corriere' },
-    { path: 'order.tracking', label: 'Numero di spedizione' }, { path: 'order.expected_delivery', label: 'Consegna prevista' },
-  ],
-  tested_at: new Date().toISOString(),
-})
 const blank = () => ({ name: '', mode: 'read', method: 'GET', url: 'https://', when: '', auth: { type: 'none' }, params: [], fields: [] })
 const draftFrom = (item, extra = {}) => ({ enabled: true, ...JSON.parse(JSON.stringify(item)), id: item.id || newId(), ...extra })
 /** What is saved: not the working state of the form (test result, pasted key, notes). */
 const clean = ({ _test, _secret, _notes, ...item }) => ({ ...item, params: (item.params || []).map(({ _keyEdited, _typeEdited, _fromBlank, ...p }) => p) })
 /** An action that can tell the customer something: a read action needs at least one ticked part of the answer. */
+const sameCall = (a, b) => {
+  const k = (i) => JSON.stringify([i.url, i.method, i.mode, i.auth?.type || 'none', i.auth?.name || '', i.auth?.user || '', (i.params || []).map((p) => [p.key, p.type || 'text', p.required !== false])])
+  return k(a) === k(b)
+}
+/**
+ * The outcome of a test, strict: an HTTP 200 is not enough. A web page, an error inside the answer, or (for a read
+ * action) an answer without information in JSON do not count as connected.
+ */
+export function judge(r, mode) {
+  if (!r?.ok) return r
+  const no = (code) => ({ ...r, ok: false, code, error: String(r.body || '').replace(/\s+/g, ' ').slice(0, 300) || 'HTTP 200, risposta vuota' })
+  const filled = (r.paths || []).filter((x) => x.sample && x.sample !== '(vuoto)')
+  if (/^\s*<(!doctype|html|\?xml|head|body)/i.test(r.body || '')) return no('web_page')
+  if (filled.some((x) => (/^(error|errors)([.[]|$)/i.test(x.path) && !/^(false|0|null)$/i.test(x.sample)) || (/^(ok|success)$/i.test(x.path) && x.sample === 'false'))) return no('answer_error')
+  if (mode !== 'write' && !filled.length) return no(r.paths?.length || /^\s*($|[[{])/.test(r.body || '') ? 'empty' : 'not_json')
+  return r
+}
 const canSay = (i) => i.mode === 'write' || (i.fields || []).length > 0
 
 export function useApiModel(client, setToast) {
@@ -98,9 +101,24 @@ export function useApiModel(client, setToast) {
     supabase.from('wa_actions').select('*').eq('client_id', client.id).eq('kind', 'api').maybeSingle().then(({ data, error }) => {
       if (error) { setNoTable(true); setRow(null); return }
       setRow(data || null); setItems(data?.config?.items || [])
+      if (data) proveFromChats(data)
     })
     loadSecrets()
   }, [client.id])
+
+  // an action never tested here, but that already worked in a real chat, is connected too
+  async function proveFromChats(r) {
+    const list = r.config?.items || []
+    if (!list.some((i) => !i.tested_at && i.enabled !== false)) return
+    const { data: runs } = await supabase.from('wa_action_runs').select('input, finished_at').eq('client_id', client.id).eq('kind', 'api').eq('status', 'done').eq('is_test', false)
+      .order('finished_at', { ascending: false }).limit(200)
+    const proof = (i) => (runs || []).find((x) => x.input?.item_id === i.id && x.finished_at && (!i.changed_at || x.finished_at > i.changed_at))?.finished_at
+    const next = list.map((i) => { const at = i.tested_at ? null : proof(i); return at ? { ...i, tested_at: at } : i })
+    if (next.every((i, n) => i === list[n])) return
+    // only if nobody saved in the meantime
+    const { data } = await supabase.from('wa_actions').update({ config: { ...r.config, items: next } }).eq('id', r.id).eq('updated_at', r.updated_at).select('*').maybeSingle()
+    if (data) { setRow(data); setItems(data.config.items || []) }
+  }
 
   async function persist(list, ok) {
     setBusy('save')
@@ -115,13 +133,20 @@ export function useApiModel(client, setToast) {
   }
   async function saveItem(draft, secret) {
     const item = clean(draft)
+    const before = items.find((i) => i.id === item.id)
     if (draft._test?.ok) item.tested_at = new Date().toISOString()
+    else if (!before || secret || !sameCall(before, item)) { delete item.tested_at; item.changed_at = new Date().toISOString() }
     const list = items.some((i) => i.id === item.id) ? items.map((i) => (i.id === item.id ? item : i)) : [...items, item]
     const data = await persist(list)
     if (!data) return false
     if (secret && item.auth?.type !== 'none') {
       try { await callFunction('actions', { mode: 'set_secret', client_id: client.id, action_id: data.id, name: `auth_${item.id}`, value: secret }) }
-      catch (e) { setToast(`Azione salvata, ma la chiave no: ${e.message}`); loadSecrets(); return true }
+      catch (e) {
+        // without its key the saved action cannot answer: not connected
+        const { tested_at: _t, ...unproved } = item
+        await persist(list.map((i) => (i.id === item.id ? { ...unproved, changed_at: new Date().toISOString() } : i)))
+        setToast(`Azione salvata, ma la chiave no: ${e.message}`); loadSecrets(); return true
+      }
     }
     loadSecrets()
     setToast(item.enabled !== false ? 'Salvata e attiva' : 'Salvata (spenta)')
@@ -129,8 +154,8 @@ export function useApiModel(client, setToast) {
     setEditing(null)
     return true
   }
-  async function removeItem(id, ok = 'Azione rimossa') {
-    if (!(await persist(items.filter((i) => i.id !== id), ok))) return
+  async function removeItem(id) {
+    if (!(await persist(items.filter((i) => i.id !== id), 'Azione rimossa'))) return
     callFunction('actions', { mode: 'delete_secret', client_id: client.id, action_id: row.id, name: `auth_${id}` }).then(loadSecrets).catch(() => {})
   }
   const start = (item, extra) => { setJustSaved(null); setEditing(draftFrom(item, extra)); setTimeout(() => document.getElementById('api-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50) }
@@ -139,13 +164,6 @@ export function useApiModel(client, setToast) {
     if (i.enabled === false && !canSay(i)) { setToast('Prima scegli cosa può dire l’assistente: fai la prova e spunta le informazioni'); start(i); return }
     persist(items.map((x) => (x.id === i.id ? { ...x, enabled: x.enabled === false } : x)), 'Salvato')
   }
-  const tryDemo = async () => {
-    const toList = () => setTimeout(() => document.getElementById('api-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
-    if (items.some((i) => i.demo)) { setToast('L’esempio c’è già: lo trovi nelle Impostazioni, qui sotto'); toList(); return }
-    const demo = demoItem()
-    if (await persist([...items, demo], 'Esempio pronto e attivo')) { setJustSaved(demo.name); toList() }
-  }
-
   if (row === undefined) return { loading: true }
   if (noTable) return { loading: false, blocked: <div className="callout warn">Le azioni non sono ancora attive su questo database: esegui le migrazioni <span className="mono">0036_actions.sql</span> e <span className="mono">0038_webhooks.sql</span>.</div> }
 
@@ -156,17 +174,19 @@ export function useApiModel(client, setToast) {
     const results = []
     for (const i of list) {
       const sample = Object.fromEntries((i.params || []).map((p) => [p.key, p.example || '']))
-      try { const r = await callFunction('actions', { mode: 'api_test', client_id: client.id, item_id: i.id, sample }); results.push({ name: i.name, ok: r.ok, code: r.code, error: r.error }) }
+      try { const r = judge(await callFunction('actions', { mode: 'api_test', client_id: client.id, item_id: i.id, sample }), i.mode); results.push({ id: i.id, name: i.name, ok: r.ok, code: r.code, error: r.error }) }
       catch (e) { results.push({ name: i.name, ok: false, code: 'network', detail: e.message }) }
     }
+    const proved = new Set(results.filter((r) => r.ok).map((r) => r.id))
+    if (items.some((i) => proved.has(i.id) && !i.tested_at)) await persist(items.map((i) => (proved.has(i.id) ? { ...i, tested_at: new Date().toISOString() } : i)))
     return { ok: results.every((r) => r.ok), code: results.every((r) => r.ok) ? null : 'failed', info: { results } }
   }
 
   return {
     loading: false,
-    connected: !!(row?.enabled && items.some((i) => i.enabled !== false)),
+    connected: apiConnected(row),
     run,
-    slots: { templates: <StartOptions client={client} onStart={start} onDemo={tryDemo} busy={!!busy} /> },
+    slots: { templates: <StartOptions client={client} onStart={start} /> },
     settings: editing ? (
       <Wizard key={editing.id} client={client} draft={editing} saved={items.find((i) => i.id === editing.id) || null} secretSaved={secrets.list.find((s) => s.name === `auth_${editing.id}`)} secretsOn={secrets.configured}
         onCancel={() => setEditing(null)} onSave={saveItem} busy={busy === 'save'} />
@@ -174,7 +194,7 @@ export function useApiModel(client, setToast) {
       <>
         {justSaved && (
           <div className="callout small api-saved" role="status">
-            <b>«{justSaved}» è attiva.</b> Provala subito: apri la chat di prova e chiedi come farebbe un cliente{items.find((i) => i.name === justSaved)?.demo ? ', per esempio «dov’è il mio ordine 1043?»' : ''}.
+            <b>«{justSaved}» è attiva.</b> Provala subito: apri la chat di prova e chiedi come farebbe un cliente.
             <Link className="btn sm primary" to={`/clients/${client.id}/tests`}>Prova in chat</Link>
           </div>
         )}
@@ -186,8 +206,9 @@ export function useApiModel(client, setToast) {
                 <div style={{ minWidth: 0 }}>
                   <div className="row wrap" style={{ gap: 8 }}><b>{i.name}</b>
                     <span className={`badge ${i.mode === 'write' ? 'yellow' : 'muted'}`}>{i.mode === 'write' ? 'Modifica qualcosa' : 'Solo lettura'}</span>
-                    {i.demo && <span className="badge muted">Esempio</span>}
-                    {i.enabled === false && <span className="badge muted">Spenta</span>}
+                    {i.enabled === false ? <span className="badge muted">Spenta</span>
+                      : i.tested_at ? <span className="badge green">Collegato</span>
+                        : <span className="badge yellow" title="Il sistema non ha ancora dato una risposta valida a questa azione">Da verificare</span>}
                   </div>
                   <div className="small secondary api-when">{i.when}</div>
                   <div className="small mono secondary api-url">{String(i.method).toUpperCase()} {i.url}</div>
@@ -198,15 +219,9 @@ export function useApiModel(client, setToast) {
                   )}
                 </div>
                 <div className="row" style={{ gap: 6 }}>
-                  {i.demo ? (
-                    <button type="button" className="btn sm ghost danger" disabled={!!busy} onClick={() => removeItem(i.id, 'Esempio eliminato')}>Elimina l’esempio</button>
-                  ) : (
-                    <>
-                      <button type="button" className="btn sm" disabled={!!busy} onClick={() => toggle(i)}>{i.enabled === false ? 'Attiva' : 'Spegni'}</button>
-                      <button type="button" className="btn sm" onClick={() => start(i)}>Modifica</button>
-                      <button type="button" className="btn sm ghost danger" disabled={!!busy} onClick={() => removeItem(i.id)}>Rimuovi</button>
-                    </>
-                  )}
+                  <button type="button" className="btn sm" disabled={!!busy} onClick={() => toggle(i)}>{i.enabled === false ? 'Attiva' : 'Spegni'}</button>
+                  <button type="button" className="btn sm" onClick={() => start(i)}>Modifica</button>
+                  <button type="button" className="btn sm ghost danger" disabled={!!busy} onClick={() => removeItem(i.id)}>Rimuovi</button>
                 </div>
               </li>
             ))}
@@ -222,21 +237,13 @@ export function useApiModel(client, setToast) {
 
 // ------------------------------------------------------------------ where to start
 
-function StartOptions({ client, onStart, onDemo, busy }) {
+function StartOptions({ client, onStart }) {
   const [paste, setPaste] = useState(false)
-  const base = `/clients/${client.id}/integrations`
   return (
     <div className="api-start">
-      <p className="small api-start-lead">
-        Serve a chi ha un sistema suo con un’API, come un gestionale, un e-commerce fatto su misura o un CRM: l’assistente lo interroga mentre risponde, per esempio per dire a che punto è un ordine.
-        Per prenotare appuntamenti o mandare i contatti a un altro programma ci sono le integrazioni pronte: <Link to={`${base}/google-calendar`}>Google Calendar</Link> e <Link to={`${base}/webhook`}>Webhook</Link>.
-      </p>
       <div className="api-templates">
         <button type="button" className={`api-template api-template-main${paste ? ' on' : ''}`} aria-expanded={paste} onClick={() => setPaste(!paste)}>
           <b>Incolla e ci pensiamo noi</b><span className="small secondary">Incolla un esempio di chiamata o un pezzo di documentazione e scrivi cosa deve fare l’assistente: compiliamo noi i passaggi.</span>
-        </button>
-        <button type="button" className="api-template" disabled={busy} onClick={onDemo}>
-          <b>Provala con un esempio pronto</b><span className="small secondary">Un’azione di prova che funziona subito, su ordini finti. La elimini con un clic.</span>
         </button>
         {TEMPLATES.map((t) => (
           <button key={t.key} type="button" className="api-template" onClick={() => onStart(t.item)}>
@@ -462,7 +469,8 @@ function Wizard({ client, draft, saved, secretSaved, secretsOn, onCancel, onSave
   const [askKey, setAskKey] = useState(draft.auth?.type && draft.auth.type !== 'none')
   const [dismissed, setDismissed] = useState([])
   const [msg, setMsg] = useState('')
-  const set = (patch) => setD((x) => ({ ...x, ...patch }))
+  // a change to the call (address, method, access, data) means the last test no longer counts
+  const set = (patch) => setD((x) => ({ ...x, ...patch, ...(['method', 'mode', 'auth', 'params'].some((k) => k in patch) ? { _test: null } : {}) }))
   const setParam = (i, patch) => set({ params: d.params.map((p, j) => (j === i ? { ...p, ...patch } : p)) })
   // a new address means a new connection: the last test no longer counts
   const setUrl = (url) => setD((x) => (x.url === url ? x : { ...x, url, params: syncParams(x, url), _test: null }))
@@ -505,6 +513,7 @@ function Wizard({ client, draft, saved, secretSaved, secretsOn, onCancel, onSave
     let r
     try {
       r = await callFunction('actions', { mode: 'api_test', client_id: client.id, item: { ...item, auth, params: d.params.map(({ _keyEdited, _typeEdited, _fromBlank, ...p }) => p) }, sample, secret: secret || undefined, confirm_write: confirmWrite })
+      r = judge(r, d.mode)
     } catch (e) { r = { ok: false, code: 'network', error: e.message } }
     setConnecting(false)
     let fields = d.fields || []
@@ -530,7 +539,7 @@ function Wizard({ client, draft, saved, secretSaved, secretsOn, onCancel, onSave
   })()
 
   const canSave = d.mode === 'write' ? true : !!res?.ok && (d.fields || []).length > 0
-  const saveWhy = d.mode === 'read' && !canSave ? (!res?.ok ? 'Prima serve un collegamento riuscito.' : res.paths?.length ? 'Spunta almeno un’informazione: senza spunte l’assistente non può rispondere ai clienti.' : 'La risposta non contiene informazioni da dire ai clienti.') : ''
+  const saveWhy = d.mode === 'read' && !canSave ? (!res?.ok ? 'Prima serve un collegamento riuscito.' : 'Spunta almeno un’informazione: senza spunte l’assistente non può rispondere ai clienti.') : ''
 
   return (
     <div id="api-editor" className="api-wizard">
@@ -596,7 +605,7 @@ function Wizard({ client, draft, saved, secretSaved, secretsOn, onCancel, onSave
                   <div className="callout small api-variable">
                     Nell’indirizzo c’è <b className="mono">{variable.value}</b>: sembra un dato che cambia per ogni cliente. Lo facciamo chiedere dall’assistente?
                     <div className="row wrap" style={{ gap: 6, marginTop: 6 }}>
-                      <button type="button" className="btn sm primary" onClick={() => setD((x) => { const a = acceptVariable(x, variable); return { ...x, ...a } })}>Sì, chiedilo al cliente</button>
+                      <button type="button" className="btn sm primary" onClick={() => setD((x) => { const a = acceptVariable(x, variable); return { ...x, ...a, _test: null } })}>Sì, chiedilo al cliente</button>
                       <button type="button" className="btn sm" onClick={() => setDismissed([...dismissed, variable.value])}>No, resta sempre così</button>
                     </div>
                   </div>
@@ -620,13 +629,13 @@ function Wizard({ client, draft, saved, secretSaved, secretsOn, onCancel, onSave
                 )}
                 <button type="button" className="link-btn small" onClick={() => set({ params: [...d.params, { key: `dato_${d.params.length + 1}`, label: '', type: 'text', required: true, example: '' }] })}>+ Chiedi un altro dato al cliente</button>
                 {d.mode === 'read' && d.params.length === 1 && /ordin|order|prenot|booking|client|customer/i.test(`${d.url} ${d.params[0].label}`) && (
-                  <p className="small secondary api-privacy">Per proteggere i dati personali fai chiedere due dati che solo il cliente conosce insieme, per esempio numero d’ordine <i>ed</i> email, e fai controllare al tuo sistema che corrispondano.</p>
+                  <p className="small secondary api-privacy">Fai chiedere due dati insieme, per esempio numero d’ordine <i>ed</i> email, e fai controllare al tuo sistema che corrispondano: è più difficile leggere l’ordine di un altro. Non è una verifica dell’identità: i dati personali vanno comunque lasciati senza spunta.</p>
                 )}
 
                 {askKey && (
                   <div className="api-key">
                     <div className="field"><label className="label" htmlFor="api-secret">{d.auth?.type === 'basic' ? 'Password' : 'Chiave d’accesso'}</label>
-                      <input id="api-secret" className="input mono" type="password" autoComplete="new-password" spellCheck="false" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={secretSaved ? `Salvata (${secretSaved.hint}): lascia vuoto per non cambiarla` : 'Incolla qui la chiave'} />
+                      <input id="api-secret" className="input mono" type="password" autoComplete="new-password" spellCheck="false" value={secret} onChange={(e) => { setSecret(e.target.value); setD((x) => ({ ...x, _test: null })) }} placeholder={secretSaved ? `Salvata (${secretSaved.hint}): lascia vuoto per non cambiarla` : 'Incolla qui la chiave'} />
                       <div className="hint">La trovi nel pannello del tuo sistema, di solito in <b>Impostazioni › API</b>, <b>Sviluppatori</b> o <b>Integrazioni</b>, con il nome «API key», «token» o «chiave API». Se il sistema l’ha fatto qualcun altro, chiedila a lui. La salviamo cifrata: dopo non la vede più nessuno, nemmeno l’assistente.{!secretsOn && ' Attenzione: le chiavi cifrate non sono ancora attive sulla piattaforma.'}</div></div>
                     {d.auth?.type === 'basic' && (
                       <div className="field"><label className="label" htmlFor="api-auth-user">Nome utente</label>
@@ -711,6 +720,10 @@ function Advanced({ d, set, setParam, askKey, setAskKey }) {
 function connectError(r) {
   const c = String(r.code || '')
   if (c === 'sample') return `Scrivi un valore vero di esempio${r.missing?.length ? ` per: ${r.missing.join(', ')}` : ''}${r.invalid?.length ? ` (da ricontrollare: ${r.invalid.join(', ')})` : ''}.`
+  if (c === 'web_page') return 'L’indirizzo ha risposto con una pagina web, non con dati: spesso è la pagina di accesso o del sito. Cerca nella documentazione l’indirizzo dell’API.'
+  if (c === 'not_json') return 'Il sistema ha risposto, ma non in JSON: l’assistente non può leggere la risposta. Cerca nella documentazione un indirizzo che risponda in JSON.'
+  if (c === 'empty') return 'Il sistema ha risposto senza informazioni: prova con un altro valore di esempio che sai esistere.'
+  if (c === 'answer_error') return 'Il sistema ha risposto segnalando un errore: lo leggi in «Dettaglio tecnico».'
   if (c === 'http_404') return 'Con questo valore di esempio il sistema non ha trovato niente: controlla l’indirizzo nella documentazione o prova con un altro valore che sai esistere.'
   if (c === 'http_400' || c === 'http_422') return 'Il sistema non ha accettato i valori di esempio: controlla che siano scritti come li vuole (in «Avanzate» trovi i nomi tecnici).'
   if (c === 'http_405') return 'Il sistema non accetta questo metodo: cambialo in «Avanzate» come dice la documentazione.'
@@ -745,11 +758,12 @@ function SeeStep({ client, d, set, skipped, saved }) {
   if (!res.paths?.length) {
     return (
       <>
-        <p className="small" style={{ marginTop: 0 }}>Il sistema ha risposto, ma senza informazioni leggibili (la risposta non è in JSON): l’assistente non può dirne niente. {d.mode === 'write' ? 'Per un’azione che crea qualcosa va bene: il cliente legge il messaggio qui sotto.' : 'Cerca nella documentazione un indirizzo che risponda in JSON.'}</p>
+        <p className="small" style={{ marginTop: 0 }}>Il sistema ha risposto, ma senza informazioni in JSON. Per un’azione che crea qualcosa va bene: il cliente legge il messaggio qui sotto.</p>
         {successBox}
       </>
     )
   }
+  const personal = (d.fields || []).filter((f) => isPersonal(f.path, values[f.path]))
   const reserved = res.paths.length - [...chosen.keys()].filter((p) => res.paths.some((x) => x.path === p)).length
   return (
     <>
@@ -773,6 +787,13 @@ function SeeStep({ client, d, set, skipped, saved }) {
               )
             })}
           </ul>
+          <div role="status">
+            {personal.length > 0 && (
+              <div className="callout warn small api-personal">
+                <b>{personal.length === 1 ? `«${personal[0].label || personal[0].path}» sembra un dato personale.` : `Sembrano dati personali: ${personal.map((f) => `«${f.label || f.path}»`).join(', ')}.`}</b> L’assistente non verifica chi scrive: potrebbe leggerlo un’altra persona. Meglio togliere la spunta.
+              </div>
+            )}
+          </div>
           <p className="small secondary" style={{ margin: '6px 0 0' }}>{reserved > 0 ? `Resta riservato: ${reserved === 1 ? 'un’informazione' : `${reserved} informazioni`}.` : 'Hai spuntato tutto.'}</p>
           {res.body && <details className="wh-more"><summary>Risposta completa ricevuta</summary><pre className="json-pre">{res.body}</pre></details>}
         </div>
@@ -821,6 +842,14 @@ function valuesOf(r) {
 const USEFUL = /(status|stato|state|stage|fase|tracking|track|carrier|corriere|courier|shipp|spedi|deliver|consegn|eta$|arriv|availab|disponib|in_stock|stock|quantit|qty|price|prezzo|total|totale|amount|importo|size|taglia|color|colore|date|data|title|titolo|product|prodotto|description|descrizione|number|numero|ticket)/i
 const PRIVATE = /(e-?mail|phone|tel|mobile|cell|address|indirizz|street|civico|zip|postal|city|citta|città|province|country|first_?name|last_?name|surname|cognome|nome|full_?name|customer|cliente|user|utente|birth|nascita|iban|card|carta|cvv|fiscal|tax|vat|piva|partita|token|secret|password|passw|key|auth|session|cookie|internal|interno|notes?$|cost|costo|margin|supplier|fornitore|created_by|updated_by|hash|signature|uuid|(^|[._])id$|_id$)/i
 const looksPersonal = (v) => /@[^\s]+\./.test(String(v)) || /^\+?[\d\s-]{9,}$/.test(String(v).trim())
+// ticked by the owner: words of the path (customer.firstName → customer, first, name) or values that are about a person
+const PERSONAL_WORD = /^(e?mail|phone|telephone|telefono|tel|mobile|cell|cellulare|address(es)?|indirizz[oi]|street|civico|zip|postal|postcode|cap|birth|birthday|birthdate|nascita|dob|surname|lastname|firstname|fullname|cognome|nominativo|customer|client|cliente|user|username|utente|patient|paziente|iban|card|carta|cvv|fiscal|fiscale|ssn|passport|password|subscriptions?|abbonament[oi]|invoices?|fattur[ae]|billing)$/
+const PERSONAL_VALUE = /@[^\s]+\.|^\+\d[\d\s().-]{7,}$|^[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]$|^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/i
+export function isPersonal(path, value) {
+  const words = String(path).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-zà-ù0-9]+/).filter(Boolean)
+  const pair = / (first|last|full|family|middle) name /.test(` ${words.join(' ')} `) || / codice fiscale | vat number | partita iva /.test(` ${words.join(' ')} `)
+  return pair || words.some((w) => PERSONAL_WORD.test(w)) || PERSONAL_VALUE.test(String(value ?? '').trim())
+}
 /** The parts offered ticked after the first test: useful, never personal or reserved, at most six. */
 function suggest(paths, values) {
   return paths.filter((x) => {
