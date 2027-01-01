@@ -37,6 +37,9 @@ Usa SOLO le informazioni fornite nel contesto (pagine del sito e documenti del c
 Dai sempre prima le informazioni concrete (orari, prezzi, condizioni, passaggi), poi aggiungi il link alla pagina da cui provengono.
 Non inventare prezzi, date o condizioni. Non promettere cose che non sono scritte nel contesto.`
 
+// open sections of each client's settings, for this browser tab until a reload
+const openSections = new Map()
+
 export default function Settings({ client, reload }) {
   const features = useFeatures()
   const [f, setF] = useState({
@@ -68,8 +71,10 @@ export default function Settings({ client, reload }) {
   // the saved values, to show which sections have unsaved changes
   const [base, setBase] = useState(f)
   // open sections: none, or only the one a link points to (…/settings#installazione, #report); on a phone one at a time
-  const [open, setOpen] = useState(() => new Set(SECTION_TITLE[window.location.hash.slice(1)] ? [window.location.hash.slice(1)] : []))
+  // coming back from another tab: the sections that were open stay open (the page scrolls back to where it was)
+  const [open, setOpen] = useState(() => new Set(SECTION_TITLE[window.location.hash.slice(1)] ? [window.location.hash.slice(1)] : openSections.get(client.id) || []))
   const [seen, setSeen] = useState(() => new Set(open))
+  useEffect(() => { openSections.set(client.id, [...open]) }, [open, client.id])
   const navigate = useNavigate()
   useEffect(() => {
     const id = window.location.hash.slice(1)

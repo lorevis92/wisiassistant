@@ -83,10 +83,20 @@ export default function ClientPage() {
     const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 4
     setMore(start && end ? 'both' : start ? 'start' : end ? 'end' : '')
   }
+  useScrollMemory(here, subnav)
+  // only the bar scrolls, sideways, and only when the tab changes: scrollIntoView also moved the whole page up to the
+  // bar on every render (coming back to the browser tab, a save, a live update)
+  useEffect(() => {
+    const el = subnav.current
+    const a = el?.querySelector('a.active')
+    if (!a) return
+    const left = a.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft
+    if (left < el.scrollLeft) el.scrollLeft = left
+    else if (left + a.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = left + a.offsetWidth - el.clientWidth
+  }, [here, !!client && features.loaded])
   useEffect(() => {
     const el = subnav.current
     if (!el) return
-    el.querySelector('a.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     edges()
     if (typeof ResizeObserver !== 'function') return
     const ro = new ResizeObserver(edges)
@@ -157,6 +167,60 @@ export default function ClientPage() {
       </Routes>
     </div>
   )
+}
+
+// where the page was scrolled to in each tab of a client (this browser tab only, until a reload)
+const scrolled = new Map()
+
+/**
+ * Coming back to a tab puts the page where it was left. The tab's content often loads after it is shown, so the
+ * position is set again as the page grows, until it is reached, the user scrolls or clicks, or 4 seconds pass.
+ * A tab not opened yet starts at its top (the section tabs stay in view), not halfway down the previous tab's height.
+ */
+function useScrollMemory(path, subnav) {
+  const restoring = useRef(false)
+  useEffect(() => {
+    let frame = 0
+    const save = () => {
+      if (restoring.current || frame) return
+      frame = requestAnimationFrame(() => { frame = 0; scrolled.set(path, window.scrollY) })
+    }
+    window.addEventListener('scroll', save, { passive: true })
+    return () => { window.removeEventListener('scroll', save); cancelAnimationFrame(frame) }
+  }, [path])
+  useEffect(() => {
+    const target = scrolled.get(path)
+    if (target === undefined) {
+      const nav = subnav.current
+      if (nav) {
+        const top = Math.max(0, nav.getBoundingClientRect().top + window.scrollY - 12)
+        if (window.scrollY > top) window.scrollTo(0, top)
+      }
+      return
+    }
+    restoring.current = true
+    let done = false
+    const go = () => {
+      if (done) return
+      window.scrollTo(0, target)
+      if (Math.abs(window.scrollY - target) < 2) stop()
+    }
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(go) : null
+    const stop = () => {
+      if (done) return
+      done = true
+      restoring.current = false
+      ro?.disconnect()
+      clearTimeout(timer)
+      for (const e of ['wheel', 'touchstart', 'keydown', 'mousedown']) window.removeEventListener(e, stop)
+    }
+    const timer = setTimeout(stop, 4000)
+    for (const e of ['wheel', 'touchstart', 'keydown', 'mousedown']) window.addEventListener(e, stop, { passive: true })
+    // body and html are fixed to the window's height: .main is what grows as the tab's content loads
+    ro?.observe(document.querySelector('.main') || document.body)
+    go()
+    return stop
+  }, [path])
 }
 
 /** Impostazioni: the assistant's own settings and, apart, the client portal (each with its own save). Channels and actions are in Integrazioni. */
