@@ -117,6 +117,8 @@ const PRODUCT = `id title handle status publishedAt vendor productType tags onli
   featuredMedia { preview { image { url(transform: { maxWidth: 480, maxHeight: 480 }) altText } } }
   priceRangeV2 { minVariantPrice { amount currencyCode } maxVariantPrice { amount currencyCode } }
   variants(first: 20) { nodes { id title price compareAtPrice availableForSale selectedOptions { name value } } }`
+// one product in full (cards, detail in the chat, cart): more photos, every variant with its own photo
+const PRODUCT_FULL = PRODUCT.replace('variants(first: 20) { nodes { id title', 'media(first: 6) { nodes { preview { image { url(transform: { maxWidth: 900, maxHeight: 900 }) } } } }\n  variants(first: 50) { nodes { id title image { url(transform: { maxWidth: 480, maxHeight: 480 }) }')
 const SHOP = `shop { name currencyCode primaryDomain { url } }`
 
 const money = (m: any, currency?: string): Money | null => {
@@ -130,7 +132,9 @@ function toProduct(p: any, shop: ShopInfo): Product {
   const variants = (p?.variants?.nodes || []).map((v: any) => ({
     id: String(v.id), title: String(v.title || ''), price: money(v.price, currency), compare_at: money(v.compareAtPrice, currency),
     available: v.availableForSale === true, options: (v.selectedOptions || []).map((o: any) => ({ name: String(o.name || ''), value: String(o.value || '') })),
+    image: v.image?.url && /^https:\/\//.test(v.image.url) ? String(v.image.url) : null,
   }))
+  const images = (p?.media?.nodes || []).map((m: any) => m?.preview?.image?.url).filter((u: any) => typeof u === 'string' && /^https:\/\//.test(u)).slice(0, 6)
   const min = money(p?.priceRangeV2?.minVariantPrice, currency)
   // the highest compare-at price of the variants that cost the minimum: "was 39,90 €" next to "29,90 €"
   const cheapest = variants.filter((v: any) => v.price && min && v.price.amount === min.amount)
@@ -141,6 +145,7 @@ function toProduct(p: any, shop: ShopInfo): Product {
     url: p.onlineStoreUrl ? String(p.onlineStoreUrl) : p.handle ? `${shop.url.replace(/\/+$/, '')}/products/${encodeURIComponent(String(p.handle))}` : shop.url,
     on_sale: p.status === 'ACTIVE' && !!p.publishedAt,
     image: img?.url && /^https:\/\//.test(img.url) ? String(img.url) : null, image_alt: img?.altText ? String(img.altText) : null,
+    ...(images.length ? { images } : {}),
     description: String(p.description || '').replace(/\s+/g, ' ').trim(), type: String(p.productType || ''), vendor: String(p.vendor || ''),
     tags: Array.isArray(p.tags) ? p.tags.map(String).slice(0, 12) : [],
     price_min: min, price_max: money(p?.priceRangeV2?.maxVariantPrice, currency), compare_at: was,
@@ -229,10 +234,22 @@ export const shopifyProvider: ShopProvider = {
   },
 
   async byIds(conn, ids) {
-    const list = ids.filter((id) => /^gid:\/\/shopify\/Product\/\d+$/.test(id)).slice(0, 6)
+    const list = [...new Set(ids.filter((id) => /^gid:\/\/shopify\/Product\/\d+$/.test(id)))].slice(0, 12)
     if (!list.length) return { shop: shopOf(null, conn), products: [] }
-    const d = await gql(conn, `query($ids: [ID!]!) { ${SHOP} nodes(ids: $ids) { ... on Product { ${PRODUCT} } } }`, { ids: list })
+    const d = await gql(conn, `query($ids: [ID!]!) { ${SHOP} nodes(ids: $ids) { ... on Product { ${PRODUCT_FULL} } } }`, { ids: list })
     const shop = shopOf(d, conn)
     return { shop, products: (d?.nodes || []).filter((p: any) => p?.id && p.status === 'ACTIVE').map((p: any) => toProduct(p, shop)) }
+  },
+
+  /**
+   * Cart permalink (shopify.dev, "Create cart permalinks"): https://<shop>.myshopify.com/cart/<variant id>:<quantity>,…
+   * opens Shopify's checkout with those variants. Numeric variant ids (the number at the end of the gid). No API
+   * permission needed. It cannot pass a storefront password: on a protected shop the visitor sees the password page.
+   */
+  cartUrl(conn, lines) {
+    const shop = normalizeShop(conn.config?.shop)
+    const parts = lines.map((l) => ({ id: String(l.variant_id).match(/(\d+)$/)?.[1], qty: Math.min(Math.max(Math.round(Number(l.qty) || 0), 1), 99) })).filter((l) => l.id)
+    if (!shop || !parts.length) throw new ShopError('unavailable', 'Carrello vuoto o negozio non collegato')
+    return `https://${shop}/cart/${parts.map((l) => `${l.id}:${l.qty}`).join(',')}?attributes[Canale]=${encodeURIComponent('Assistente in chat')}`
   },
 }

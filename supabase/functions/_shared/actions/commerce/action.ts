@@ -6,6 +6,7 @@ import { hasButtons } from '../blocks.ts'
 import { readSecret } from '../secrets.ts'
 import { langOf } from '../texts.ts'
 import { capabilitiesOf, type Money, type Product, sellable, ShopError, type ShopConn, type ShopInfo, type ShopProvider } from './types.ts'
+import { addToCart, cartBlock, checkout, clearCart, type Ctx as CartCtx, countOf, findCart, logCheckout, refreshCart, setQty, totalOf } from './cart.ts'
 
 /**
  * The assistant's part of a connected shop, the same for every platform (ShopProvider):
@@ -17,6 +18,8 @@ import { capabilitiesOf, type Money, type Product, sellable, ShopError, type Sho
  * not to give prices. Only reading: no confirmation needed. Every call is in the registry (wa_action_runs, kind = the
  * platform) with its outcome; in Prova the reads are real and not logged, as for the custom APIs.
  * Limits: 40 calls a minute per assistant, 24 per conversation in 10 minutes.
+ *  - <kind>_cart    (Acquisti in chat on, capabilities.cart) the visitor's cart in words: add, change, remove, total,
+ *                   checkout (commerce/cart.ts). The cart is in the prompt, so "togli la felpa" needs no reading first.
  */
 
 const PER_MINUTE = 40
@@ -62,9 +65,9 @@ const priceText = (p: Product, lang: string) => {
 }
 
 /** The product cards block (blocks.ts): strings ready to show, in the visitor's language. */
-export function productsBlock(products: Product[], shop: ShopInfo, lang: string): ProductsBlock {
+export function productsBlock(products: Product[], shop: ShopInfo, lang: string, cart = false): ProductsBlock {
   return {
-    type: 'products', shop: shop.name,
+    type: 'products', shop: shop.name, ...(cart ? { cart: true } : {}),
     items: products.map((p) => ({
       id: p.id, title: p.title, url: p.url || shop.url, image: p.image, alt: p.image_alt || p.title,
       price: priceText(p, lang), was: p.compare_at ? fmtMoney(p.compare_at, lang) : '',
@@ -115,6 +118,7 @@ const num = (v: unknown) => { const n = Number(String(v ?? '').replace(',', '.')
 export function commerceAction(provider: ShopProvider): ActionDef {
   const SEARCH = `${provider.kind}_search`
   const SHOW = `${provider.kind}_show`
+  const CART = `${provider.kind}_cart`
   return {
     kind: provider.kind,
     label: provider.label,
@@ -148,6 +152,22 @@ export function commerceAction(provider: ShopProvider): ActionDef {
             required: ['ids'],
           },
         },
+        ...(cap.cart ? [{
+          name: CART,
+          description: `Il carrello dell'utente (acquisti in chat; si paga sulla cassa del negozio). action: "add" mette un prodotto (product_id dai risultati di ${SEARCH} o ${SHOW}, con le opzioni scelte dall'utente e la quantità), "set" cambia la quantità di una riga (line; 0 la toglie), "remove" toglie una riga, "view" rilegge il carrello dal negozio con il totale, "checkout" ricontrolla prezzi e disponibilità e prepara il link alla cassa, "clear" lo svuota.`,
+          parameters: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', enum: ['add', 'set', 'remove', 'view', 'checkout', 'clear'] },
+              product_id: { type: 'string', description: 'Per add: l\'id del prodotto' },
+              options: { type: 'object', additionalProperties: { type: 'string' }, description: 'Per add: le opzioni scelte dall\'utente, con i nomi del negozio (es. {"Taglia": "M", "Colore": "Nero"}). Non sceglierle mai al posto suo.' },
+              quantity: { type: 'number', description: 'Per add: quanti (di solito 1). Per set: la nuova quantità.' },
+              line: { type: 'string', description: 'Per set e remove: l\'id della riga del carrello (line)' },
+              language: { type: 'string', description: 'Lingua dell\'utente (it, en, de, fr, es…)' },
+            },
+            required: ['action'],
+          },
+        }] : []),
       ] as ToolDef[]
     },
 
@@ -166,7 +186,7 @@ export function commerceAction(provider: ShopProvider): ActionDef {
 - Nel testo scrivi una o due frasi su perché li consigli. Non ripetere prezzo e varianti di ogni scheda e non scrivere link: ci sono già nelle schede.
 - Prezzi, sconti, disponibilità e varianti: SOLO quelli restituiti adesso dagli strumenti. Non inventarli, non stimarli e non riusare quelli di messaggi precedenti senza rileggerli. Se il negozio non risponde, dillo.
 - Se il negozio non ha quello che cerca, dillo chiaramente e proponi un'alternativa tra i prodotti del negozio restituiti (alternatives), mostrandola con ${SHOW}. Non proporre mai prodotti che non sono nel negozio.
-- Non vedi gli ordini e non puoi completare acquisti in chat: per comprare l'utente apre la pagina del prodotto.`
+${cap.cart ? await cartPrompt(row, ctx, CART, SEARCH, SHOW) : "- Non vedi gli ordini e non puoi completare acquisti in chat: per comprare l'utente apre la pagina del prodotto."}`
     },
 
     async call(name, args, row, ctx): Promise<ToolOutcome> {
@@ -213,12 +233,71 @@ export function commerceAction(provider: ShopProvider): ActionDef {
           log(ctx, row, 'show', true, 'Prodotti mostrati', shown.map((p) => `${p.title} · ${priceText(p, 'it')} · ${stockText(p, 'it')}`), { ids }, { shown: shown.length }, null)
           if (!shown.length) return { result: { ok: false, reason: 'not_available_now', note: 'Questi prodotti non sono più disponibili o non sono in vendita online in questo momento: dillo e proponi di cercare un\'alternativa.' } }
           return {
-            result: { ok: true, shown: shown.map((p) => ({ id: p.id, title: p.title, price: priceText(p, lang), available: p.available })), note: `Le schede sono visibili all'utente sotto il tuo messaggio. Scrivi solo una o due frasi su perché li consigli, con questi prezzi se li citi.` },
-            blocks: [productsBlock(shown, shop, lang)],
+            result: { ok: true, shown: shown.map((p) => ({ id: p.id, title: p.title, price: priceText(p, lang), available: p.available, ...(cap.cart ? { options: candidate(p, lang).options } : {}) })), note: `Le schede sono visibili all'utente sotto il tuo messaggio. Scrivi solo una o due frasi su perché li consigli, con questi prezzi se li citi.` },
+            blocks: [productsBlock(shown, shop, lang, cap.cart && hasButtons(ctx.channel))],
           }
         } catch (e) {
           const err = e instanceof ShopError ? `${e.code}: ${e.message}` : (e as Error).message
           log(ctx, row, 'show', false, 'Prodotti mostrati', [], { ids }, null, err)
+          return { result: { ok: false, reason: 'shop_unavailable', note: unavailable(shopUrl) }, detail: err }
+        }
+      }
+      if (name === CART && cap.cart) {
+        const fmt = (m: Money | null) => fmtMoney(m, lang)
+        const c: CartCtx = { sb: ctx.sb, provider, conn, row, where: { clientId: ctx.client.id, cartKey: ctx.cartKey, convId: ctx.conv?.id || null, isTest: ctx.isTest } }
+        const view = (items: any[], url?: string | null) => ({
+          lines: items.map((l) => ({ line: l.variant_id, title: l.title, variant: l.variant || undefined, qty: l.qty, price: fmt(l.price), available: l.available })),
+          count: countOf(items.filter((l) => l.available)), total: fmt(totalOf(items)), ...(url ? { checkout_ready: true } : {}),
+        })
+        const show = (items: any[], url?: string | null) => [cartBlock(items, lang, fmt, url)]
+        const act = String(args?.action || 'view')
+        try {
+          if (act === 'add') {
+            const pid = String(args?.product_id || '').trim()
+            if (!pid) return { result: { ok: false, reason: 'missing_data', note: `Serve product_id (dai risultati di ${SEARCH} o ${SHOW}).` } }
+            const opts = args?.options && typeof args.options === 'object' ? Object.fromEntries(Object.entries(args.options).map(([k, v]) => [String(k).slice(0, 40), String(v ?? '').slice(0, 60)])) : {}
+            const r: any = await addToCart(c, pid, { options: opts }, Number(args?.quantity) || 1)
+            if (!r.ok) {
+              if (r.reason === 'missing_options') return { result: { ok: false, reason: 'missing_options', missing: r.missing, note: `Prima di metterlo nel carrello chiedi all'utente ${r.missing.map((m: any) => `${m.name} (disponibili: ${m.values.join(', ')})`).join(' e ')}. Non scegliere al posto suo.` } }
+              if (r.reason === 'sold_out' || r.reason === 'no_variant') return { result: { ok: false, reason: r.reason, note: `${r.variant ? `«${r.variant}» ` : 'Questa variante '}non è disponibile${r.available?.length ? `. Disponibili ora: ${r.available.join('; ')}` : ''}. Dillo e chiedi se vuole un'altra variante.` } }
+              if (r.reason === 'full') return { result: { ok: false, reason: 'full', note: 'Il carrello ha già troppi prodotti diversi: proponi di andare alla cassa o di toglierne qualcuno.' } }
+              return { result: { ok: false, reason: 'not_available_now', note: 'Questo prodotto non è in vendita in questo momento: dillo e proponi un\'alternativa.' } }
+            }
+            return { result: { ok: true, added: { title: r.added.title, variant: r.added.variant, qty: r.added.qty }, cart: view(r.cart.items), note: 'Aggiunto. Dillo in una frase con il totale del carrello; ricorda che spedizione e tasse si calcolano alla cassa.' }, blocks: show(r.cart.items) }
+          }
+          if (act === 'set' || act === 'remove') {
+            const line = String(args?.line || '').trim()
+            const r: any = await setQty(c, line, act === 'remove' ? 0 : Number(args?.quantity))
+            if (!r.ok) return { result: { ok: false, reason: r.reason, note: r.reason === 'empty' ? 'Il carrello è vuoto.' : 'Questa riga non è nel carrello: usa un line del carrello qui sopra.' } }
+            return { result: { ok: true, cart: view(r.cart.items), note: r.qty ? 'Quantità cambiata.' : 'Tolto dal carrello.' }, blocks: show(r.cart.items) }
+          }
+          if (act === 'clear') {
+            await clearCart(c)
+            return { result: { ok: true, cart: view([]), note: 'Carrello svuotato.' }, blocks: show([]) }
+          }
+          if (act === 'checkout') {
+            const r: any = await checkout(c, fmt, { force: args?.confirmed === true })
+            if (!r.ok) {
+              if (r.reason === 'empty') return { result: { ok: false, reason: 'empty', note: 'Il carrello è vuoto: proponi dei prodotti.' } }
+              if (r.reason === 'nothing_available') return { result: { ok: false, reason: 'nothing_available', changes: r.changes, cart: view(r.cart.items), note: 'Niente nel carrello si può comprare adesso: dillo e proponi un\'alternativa.' }, blocks: show(r.cart.items) }
+              // something changed since it was put in the cart: say what, with the cart updated; the next checkout goes on
+              return { result: { ok: false, reason: 'changed', changes: r.changes, cart: view(r.cart.items), note: 'Prima della cassa i prezzi sono stati ricontrollati e qualcosa è cambiato: dillo all\'utente (changes) e chiedi se vuole andare alla cassa lo stesso. Se sì, chiama di nuovo checkout.' }, blocks: show(r.cart.items) }
+            }
+            const total = fmt(totalOf(r.lines))
+            logCheckout(ctx.sb, { clientId: ctx.client.id, actionId: row.id, kind: row.kind, convId: ctx.conv?.id || null, isTest: ctx.isTest }, r.lines, total, 'chat')
+            return {
+              result: { ok: true, cart: view(r.cart.items, r.url), note: hasButtons(ctx.channel) ? 'Il carrello con il pulsante per la cassa è sotto il tuo messaggio. Dì in una frase che il pagamento si fa sulla cassa del negozio, dove si scelgono spedizione e pagamento.' : 'Il link alla cassa arriva da solo sotto il tuo messaggio: non scriverlo tu. Dì in una frase che il pagamento si fa sulla cassa del negozio.' },
+              blocks: show(r.cart.items, r.url),
+            }
+          }
+          // view: read again from the shop
+          const cart = await findCart(ctx.sb, c.where)
+          if (!cart || !cart.items.length) return { result: { ok: true, cart: view([]), note: 'Il carrello è vuoto.' } }
+          const { changes } = await refreshCart(c, cart, fmt)
+          return { result: { ok: true, cart: view(cart.items), ...(changes.length ? { changes } : {}), note: `Totale dei prodotti; spedizione e tasse si calcolano alla cassa.${changes.length ? ' Qualcosa è cambiato dall\'ultima volta (changes): dillo.' : ''}` }, blocks: show(cart.items) }
+        } catch (e) {
+          const err = e instanceof ShopError ? `${e.code}: ${e.message}` : (e as Error).message
+          console.error('cart', err)
           return { result: { ok: false, reason: 'shop_unavailable', note: unavailable(shopUrl) }, detail: err }
         }
       }
@@ -230,4 +309,19 @@ export function commerceAction(provider: ShopProvider): ActionDef {
       return { ok: false, code: 'unsupported', text: '', error: 'Nessuna operazione da confermare per il negozio' }
     },
   }
+}
+
+/** The cart part of the prompt: the rules, and what is in the visitor's cart now (line ids for set / remove). */
+async function cartPrompt(row: ActionRow, ctx: ActionCtx, CART: string, SEARCH: string, SHOW: string) {
+  const cart = await findCart(ctx.sb, { clientId: ctx.client.id, cartKey: ctx.cartKey, convId: ctx.conv?.id || null }).catch(() => null)
+  const now = cart?.items?.length
+    ? `CARRELLO ATTUALE dell'utente (prezzi dell'ultima lettura: per il totale usa ${CART} view): ${cart.items.map((l: any) => `[line ${l.variant_id}] ${l.qty} × ${l.title}${l.variant ? ` (${l.variant})` : ''}${l.available ? '' : ' — esaurito'}`).join('; ')}.`
+    : 'Il carrello dell\'utente è vuoto.'
+  const web = hasButtons(ctx.channel)
+  return `- ACQUISTI IN CHAT: l'utente può mettere i prodotti nel carrello senza uscire dalla chat e pagare sulla cassa del negozio. ${web ? 'Può farlo anche da solo: toccando una scheda si apre il dettaglio con taglie, colori e «Aggiungi al carrello», e il carrello è sempre raggiungibile in alto nella chat.' : 'In questo canale lo fa a parole.'}
+- Per «mettimi due magliette nere in M» usa ${CART} add con product_id (dai risultati di ${SEARCH} o ${SHOW}: se non l'hai, cerca prima), options con i nomi delle opzioni del negozio e quantity. Se manca una scelta (taglia, colore…) chiedila elencando i valori disponibili: non sceglierla mai tu. Se una variante è esaurita dillo e proponi quelle disponibili.
+- Per «togli la felpa» o «mettine tre» usa ${CART} remove o set con il line del carrello qui sotto. Per «quanto viene in tutto?» usa ${CART} view: dai il totale dei prodotti e di' che spedizione e tasse si calcolano alla cassa.
+- Per «vai alla cassa», «voglio pagare», «come compro?» usa ${CART} checkout: ricontrolla prezzi e disponibilità; se qualcosa è cambiato dillo prima. ${web ? 'Il pulsante per la cassa compare nel carrello sotto il tuo messaggio.' : 'Il link alla cassa arriva da solo sotto il tuo messaggio.'}
+- Pagamento, carte, indirizzi e spedizione si scelgono SOLO sulla cassa del negozio: non chiederli mai in chat e non dire di averli visti.
+- ${now}`
 }

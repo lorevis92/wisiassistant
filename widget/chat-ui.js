@@ -187,6 +187,11 @@ const ICON = {
   dots: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>',
   mic: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
   send: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
+  bag: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.2 11.2a1.5 1.5 0 0 1-1.5 1.3H7.7a1.5 1.5 0 0 1-1.5-1.3z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/></svg>',
+  bagLg: '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.2 11.2a1.5 1.5 0 0 1-1.5 1.3H7.7a1.5 1.5 0 0 1-1.5-1.3z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/></svg>',
+  back: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
+  minus: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>',
+  plus: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   up: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h3zm0 0l4-8a3 3 0 0 1 3 3v4h5.5a2 2 0 0 1 2 2.3l-1.3 8A2 2 0 0 1 18.2 21H7"/></svg>',
   down: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 14V3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-3zm0 0l-4 8a3 3 0 0 1-3-3v-4H4.5a2 2 0 0 1-2-2.3l1.3-8A2 2 0 0 1 5.8 3H17"/></svg>',
 }
@@ -322,11 +327,18 @@ function styles(w, mode) {
 .bcard.ok{border-color:color-mix(in srgb,var(--c) 55%,var(--line))}
 .bcard.ok b::before{content:'✓ ';color:var(--c)}
 .bcard.muted{opacity:.85}
-.prods{display:flex;flex-direction:column;gap:8px}
-.prod{display:grid;grid-template-columns:88px 1fr;gap:12px;border:1px solid var(--line);border-radius:16px;padding:10px;background:var(--bg);color:var(--ink);font-size:14px;line-height:1.4}
-.prod .ph{width:88px;height:88px;border-radius:11px;background:var(--soft);overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--muted)}
-.prod .ph img{width:100%;height:100%;object-fit:cover;display:block}
-.prod .inf{min-width:0;display:flex;flex-direction:column;gap:3px}
+/* product cards: swiped sideways, big photos; with Acquisti in chat a tap opens the detail */
+.row.wide{max-width:100%;align-self:stretch}
+.row.wide .stack{min-width:0;flex:1;align-items:stretch!important}
+.prods{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding:0 2px;padding:2px 2px 8px;margin:0 -2px;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.prods::-webkit-scrollbar{display:none}
+.prods.one{overflow:visible}
+.prod{flex:0 0 min(212px,74%);scroll-snap-align:start;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:18px;background:var(--bg);color:var(--ink);font-size:14px;line-height:1.4;overflow:hidden;transition:border-color .15s,box-shadow .2s,transform .2s cubic-bezier(.2,.7,.2,1)}
+.prods.one .prod{flex-basis:min(260px,100%)}
+.prod .main{display:flex;flex-direction:column;text-align:left;width:100%;flex:1}
+.prod .ph{aspect-ratio:1/1;width:100%;background:var(--soft);overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.prod .ph img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .35s cubic-bezier(.2,.7,.2,1)}
+.prod .inf{min-width:0;display:flex;flex-direction:column;gap:3px;padding:10px 12px 4px}
 .prod .nm{font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .prod .pr{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;font-variant-numeric:tabular-nums}
 .prod .pr b{font-weight:650}
@@ -336,9 +348,99 @@ function styles(w, mode) {
 .prod.out .st::before{background:var(--muted)}
 .prod .op{font-size:12.5px;color:var(--ink2);overflow-wrap:anywhere}
 .prod .op i{font-style:normal;color:var(--muted);text-decoration:line-through}
-.prod .go{grid-column:1/-1;display:block;text-align:center;padding:9px 12px;border-radius:999px;background:var(--cg);color:var(--on);font-weight:600;font-size:14px;text-decoration:none}
+.prod .go{display:block;margin:8px 12px 12px;text-align:center;padding:9px 12px;border-radius:999px;background:var(--cg);color:var(--on);font-weight:600;font-size:14px;text-decoration:none}
 .prod .go:hover{filter:brightness(1.05)}
-.prod .go:focus-visible{outline:2px solid var(--c);outline-offset:2px}
+.prod .go:focus-visible,.prod .main:focus-visible{outline:2px solid var(--c);outline-offset:2px}
+.prod.tap{cursor:pointer}
+@media (hover:hover){.prod.tap:hover{border-color:color-mix(in srgb,var(--c) 45%,var(--line));box-shadow:0 12px 26px -18px rgba(0,0,0,.35)}.prod.tap:hover .ph img{transform:scale(1.03)}}
+.prod.tap:active{transform:scale(.985)}
+
+/* cart in the header */
+.cart-btn{position:relative}
+.cart-n{position:absolute;top:1px;right:0;min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:var(--cg);color:var(--on);font-size:10.5px;font-weight:700;line-height:17px;text-align:center;font-variant-numeric:tabular-nums;box-shadow:0 0 0 2px var(--bg)}
+.cart-btn.bump .cart-n{animation:wa-bump .45s cubic-bezier(.2,.7,.2,1)}
+@keyframes wa-bump{40%{transform:scale(1.35)}}
+
+/* the cart as a message (after a change in words) */
+.bcart{border:1px solid var(--line);border-radius:16px;padding:12px 14px;background:var(--bg);font-size:14px;line-height:1.45;color:var(--ink)}
+.bcart .t{display:flex;justify-content:space-between;gap:8px;font-weight:600;margin-bottom:6px}
+.bcart .t span{color:var(--muted);font-weight:500;font-size:13px}
+.bcart ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px;color:var(--ink2)}
+.bcart li{display:flex;justify-content:space-between;gap:10px}
+.bcart li span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.bcart li.out{color:var(--muted);text-decoration:line-through}
+.bcart .tot{display:flex;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-weight:650;font-variant-numeric:tabular-nums}
+.bcart .nt{font-size:12.5px;color:var(--muted);margin-top:2px}
+.bcart .acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.bcart .acts>*{flex:1 1 auto;text-align:center;padding:9px 14px;border-radius:999px;font-weight:600;font-size:14px;text-decoration:none;border:1px solid var(--line);color:var(--ink)}
+.bcart .acts .pri{background:var(--cg);color:var(--on);border-color:transparent}
+
+/* sheet over the chat: product detail and cart */
+.sheet{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);animation:wa-sheet .3s cubic-bezier(.2,.7,.2,1) both}
+@keyframes wa-sheet{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+.sh-head{display:flex;align-items:center;gap:6px;padding:10px 10px 10px 6px;border-bottom:1px solid var(--line);flex:none}
+.sh-head b{flex:1;min-width:0;font-size:15.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh-body{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:0 0 12px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.sh-foot{flex:none;padding:12px 14px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+.sh-pad{padding:14px 16px 0}
+.gal{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;background:var(--soft)}
+.gal::-webkit-scrollbar{display:none}
+.gal img{flex:0 0 100%;width:100%;aspect-ratio:1/1;object-fit:cover;scroll-snap-align:center;display:block}
+.gal-dots{display:flex;justify-content:center;gap:6px;padding:8px 0 0}
+.gal-dots i{width:6px;height:6px;border-radius:50%;background:var(--line);transition:background .2s,width .2s}
+.gal-dots i.on{background:var(--ink2);width:16px;border-radius:999px}
+.pd-t{font-size:18px;font-weight:650;line-height:1.25;letter-spacing:-.01em;margin:0}
+.pd-pr{display:flex;align-items:baseline;gap:8px;margin-top:6px;font-size:16px;font-variant-numeric:tabular-nums}
+.pd-pr b{font-weight:650}
+.pd-pr s{color:var(--muted);font-size:13.5px}
+.pd-d{color:var(--ink2);font-size:14px;line-height:1.5;margin:10px 0 0}
+.pd-o{border:0;margin:16px 0 0;padding:0;min-width:0}
+.pd-o legend{font-size:13px;color:var(--muted);padding:0;margin-bottom:8px}
+.pd-o legend b{color:var(--ink);font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{min-width:44px;min-height:40px;padding:8px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-size:14px;color:var(--ink);transition:border-color .15s,background .15s,box-shadow .15s}
+.chips button[aria-pressed="true"]{border-color:var(--c);box-shadow:inset 0 0 0 1px var(--c);font-weight:600}
+.chips button:disabled{color:var(--muted);text-decoration:line-through;cursor:default;background:var(--soft);border-style:dashed}
+.qty{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.qty button{width:38px;height:38px;display:flex;align-items:center;justify-content:center;color:var(--ink);font-size:18px}
+.qty button:disabled{color:var(--muted);cursor:default}
+.qty span{min-width:28px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+.qty.sm button{width:32px;height:32px}
+.pd-q{display:flex;align-items:center;justify-content:space-between;margin-top:18px}
+.pd-q>span{font-size:13px;color:var(--muted)}
+.pd-link{display:inline-block;margin-top:16px;font-size:13.5px;color:var(--link);text-underline-offset:2px}
+.btn-pri{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:46px;padding:11px 16px;border-radius:999px;background:var(--cg);color:var(--on);font-weight:650;font-size:15px;text-decoration:none;transition:filter .15s,transform .15s}
+.btn-pri:hover:not(:disabled){filter:brightness(1.06)}
+.btn-pri:active:not(:disabled){transform:scale(.985)}
+.btn-pri:disabled{opacity:.5;cursor:default}
+.btn-sec{display:flex;align-items:center;justify-content:center;width:100%;min-height:42px;padding:9px 16px;border-radius:999px;border:1px solid var(--line);color:var(--ink);font-weight:600;font-size:14px}
+.sh-msg{font-size:13px;color:var(--ink2);text-align:center}
+.sh-msg.ok{color:var(--ink);font-weight:600}
+.sh-msg.ok::before{content:'✓ ';color:var(--c)}
+.sh-row{display:flex;gap:8px}
+.sh-row>*{flex:1}
+.cl{display:grid;grid-template-columns:64px 1fr auto;gap:12px;align-items:start;padding:14px 16px;border-bottom:1px solid var(--line)}
+.cl .ph{width:64px;height:64px;border-radius:12px;background:var(--soft);overflow:hidden}
+.cl .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.cl .nm{font-weight:600;font-size:14px;line-height:1.3}
+.cl .vr{font-size:12.5px;color:var(--muted);margin-top:2px}
+.cl .ctl{display:flex;align-items:center;gap:8px;margin-top:8px}
+.cl .rm{font-size:12.5px;color:var(--muted);text-decoration:underline;text-underline-offset:2px;padding:6px 2px}
+.cl .lt{font-weight:650;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cl.out .nm,.cl.out .lt{color:var(--muted)}
+.cl .tag{display:inline-block;font-size:11.5px;font-weight:600;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:1px 8px;margin-top:6px}
+.chg{margin:12px 16px 0;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--c) 9%,var(--bg));border:1px solid color-mix(in srgb,var(--c) 30%,var(--line));font-size:13.5px;line-height:1.45}
+.chg b{display:block;margin-bottom:2px}
+.chg ul{margin:0;padding-left:16px}
+.tot{display:flex;justify-content:space-between;align-items:baseline;font-size:15px}
+.tot b{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+.tot-n{font-size:12.5px;color:var(--muted);margin-top:-4px}
+.sh-empty{padding:48px 24px;text-align:center;color:var(--ink2);display:flex;flex-direction:column;align-items:center;gap:14px}
+.sh-empty svg{color:var(--muted)}
+.sh-load{padding:40px;display:flex;justify-content:center}
+.sh-load i{width:22px;height:22px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--c);animation:wa-spin .8s linear infinite}
+@keyframes wa-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.sheet,.cart-btn.bump .cart-n{animation:none}.prod,.prod .ph img{transition:none}}
 .bconfirm .acts{display:flex;gap:8px;margin-top:10px}
 .bconfirm .acts button{flex:1;padding:9px 12px;border-radius:999px;font-weight:600;font-size:14px;border:1px solid var(--line);background:var(--soft);color:var(--ink)}
 .bconfirm .acts .yes{background:var(--cg);color:var(--on);border-color:transparent}
@@ -478,6 +580,7 @@ export function mountChat(host, opts) {
     <header class="head">
       <span class="${headerClass}"${headerLogo ? ` style="--lw:${headerW}px;--ar:${w.headerAvatar.ratio}"` : ''}>${headerAv}</span>
       <div class="${nameClass}">${esc(w.title)}</div>
+      <button class="icon cart-btn" type="button" aria-label="Carrello" hidden>${ICON.bag}<span class="cart-n" aria-hidden="true" hidden></span></button>
       <div class="menu-wrap">
         <button class="icon menu-btn" type="button" aria-label="Altre opzioni" aria-haspopup="menu" aria-expanded="false">${ICON.dots}</button>
         <div class="menu" role="menu" hidden>
@@ -502,6 +605,7 @@ export function mountChat(host, opts) {
       <div class="vstatus" role="status" aria-live="polite" hidden></div>
     </form>
     ${w.disclaimer ? `<div class="disclaimer">${esc(w.disclaimer)}</div>` : ''}
+    <div class="sheet" role="dialog" aria-modal="true" hidden></div>
   </section>
 </div>`
 
@@ -519,6 +623,247 @@ export function mountChat(host, opts) {
   const on = (el, ev, fn, o) => { el.addEventListener(ev, fn, o); cleanups.push(() => el.removeEventListener(ev, fn, o)) }
 
   const welcome = () => ({ role: 'assistant', content: w.welcome })
+
+  // ---------------------------------------------------------------- Acquisti in chat
+  // The cart lives on the server (chat function, mode 'cart'; commerce/cart.ts), found by a random code kept in this
+  // browser: it survives a reload and a later visit. The assistant fills the same cart when asked in words.
+  const cartStore = `wa-cart-${storageKey || slug}`
+  let cartKey = local.get(cartStore)
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(cartKey || '')) {
+    cartKey = (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`).replace(/[^A-Za-z0-9-]/g, '')
+    local.set(cartStore, cartKey)
+  }
+  const sheet = $('.sheet'), cartBtn = $('.cart-btn'), cartN = $('.cart-n')
+  let cartOn = !!cfg.cart && !isPreview
+  let cart = null // the last cart block from the server
+  let sheetView = null // { kind: 'product' | 'cart', … }
+  let sheetReturn = null
+  const cartApi = (op, extra = {}) => api({ mode: 'cart', client_slug: slug, cart_key: cartKey, conversation_id: st.convId, channel, origin: location.hostname, op, ...extra })
+  function enableCart() { if (!cartOn && !isPreview) { cartOn = true; cartBtn.hidden = false; updateCartBtn() } }
+  function updateCartBtn() {
+    cartBtn.hidden = !cartOn
+    const n = cart?.count || 0
+    cartN.hidden = !n
+    cartN.textContent = n > 99 ? '99+' : String(n)
+    cartBtn.setAttribute('aria-label', n ? `Carrello, ${n} ${n === 1 ? 'articolo' : 'articoli'}` : 'Carrello, vuoto')
+  }
+  function setCart(c, { bump = false } = {}) {
+    if (!c) return
+    const before = cart?.count || 0
+    cart = c
+    updateCartBtn()
+    if (bump && (c.count || 0) > before) { cartBtn.classList.remove('bump'); void cartBtn.offsetWidth; cartBtn.classList.add('bump') }
+    if (sheetView?.kind === 'cart' && !sheetView.busy) renderCart()
+  }
+  async function loadCart() { if (!cartOn) return; try { const r = await cartApi('get'); if (r.cart) setCart(r.cart) } catch { /* the badge waits */ } }
+  const CHANGE = {
+    price: (c) => `${c.title}: il prezzo è cambiato${c.before ? ` da ${c.before}` : ''} a ${c.now}.`,
+    sold_out: (c) => `${c.title} è esaurito: resta nel carrello ma non va alla cassa.`,
+    gone: (c) => `${c.title} non è più in vendita ed è stato tolto.`,
+  }
+  const changesHtml = (list) => (list?.length ? `<div class="chg" role="status"><b>Nel frattempo è cambiato qualcosa</b><ul>${list.map((c) => `<li>${esc((CHANGE[c.kind] || (() => c.title))(c))}</li>`).join('')}</ul></div>` : '')
+
+  function openSheet(view) {
+    if (!sheetView) sheetReturn = shadow.activeElement || null
+    sheetView = view
+    sheet.hidden = false
+    sheet.setAttribute('aria-label', view.kind === 'cart' ? 'Carrello' : 'Dettaglio del prodotto')
+  }
+  function closeSheet() {
+    sheetView = null
+    sheet.hidden = true
+    sheet.innerHTML = ''
+    const back = sheetReturn; sheetReturn = null
+    if (back && back.isConnected) back.focus({ preventScroll: true }); else input.focus({ preventScroll: true })
+  }
+  const head = (title) => `<div class="sh-head"><button class="icon sh-x" type="button" aria-label="Torna alla chat">${ICON.back}</button><b>${esc(title)}</b>${cartOn ? `<button class="icon sh-cart" type="button" aria-label="Apri il carrello">${ICON.bag}</button>` : ''}</div>`
+  const wireHead = () => {
+    sheet.querySelector('.sh-x').onclick = closeSheet
+    const c = sheet.querySelector('.sh-cart'); if (c) c.onclick = () => openCart()
+  }
+  const loading = (title) => { sheet.innerHTML = `${head(title)}<div class="sh-body"><div class="sh-load" role="status" aria-label="Caricamento"><i></i></div></div>`; wireHead() }
+
+  // ---- product detail: photos, short description, size / colour / quantity, "Aggiungi al carrello"
+  async function openProduct(item) {
+    openSheet({ kind: 'product', id: item.id })
+    loading(item.title)
+    sheet.querySelector('.sh-x').focus({ preventScroll: true })
+    let r
+    try { r = await cartApi('product', { product_id: item.id }) } catch { r = null }
+    if (sheetView?.kind !== 'product' || sheetView.id !== item.id) return
+    if (!r?.ok || !r.product) {
+      sheet.innerHTML = `${head(item.title)}<div class="sh-body"><div class="sh-empty"><div>${r?.reason === 'not_on_sale' ? 'Questo prodotto non è più in vendita.' : 'Il negozio non risponde in questo momento. Riprova tra poco.'}</div>${item.url ? `<a class="btn-sec" href="${esc(item.url)}" target="_blank" rel="noopener">Vedi sul sito ↗</a>` : ''}</div></div>`
+      wireHead(); return
+    }
+    const p = r.product
+    const pick = {}
+    for (const o of p.options) {
+      // a single buyable value is chosen already
+      const ok = o.values.filter((v) => p.variants.some((x) => x.available && x.options[o.name] === v))
+      if (ok.length === 1) pick[o.name] = ok[0]
+    }
+    sheetView = { kind: 'product', id: item.id, p, pick, qty: 1, added: null, busy: false, err: '' }
+    renderProduct()
+    sheet.querySelector('.sh-x').focus({ preventScroll: true })
+  }
+  const chosenVariant = (v) => (v.p.options.length ? v.p.variants.find((x) => v.p.options.every((o) => x.options[o.name] === v.pick[o.name])) : v.p.variants[0])
+  const canPick = (v, name, value) => v.p.variants.some((x) => x.available && x.options[name] === value && v.p.options.every((o) => o.name === name || !v.pick[o.name] || x.options[o.name] === v.pick[o.name]))
+  function renderProduct() {
+    const v = sheetView, p = v.p
+    const sel = chosenVariant(v)
+    const shown = sel || p.variants.find((x) => x.available) || p.variants[0]
+    const imgs = [...new Set([sel?.image, ...p.images].filter(Boolean))]
+    const missing = p.options.filter((o) => !v.pick[o.name]).map((o) => o.name.toLowerCase())
+    const gal = sheet.querySelector('.gal')?.scrollLeft || 0
+    sheet.innerHTML = `${head(p.title)}
+      <div class="sh-body">
+        ${imgs.length ? `<div class="gal" tabindex="0" aria-label="Foto del prodotto">${imgs.map((u, i) => `<img src="${esc(u)}" alt="${esc(i ? `${p.title}, foto ${i + 1}` : p.alt || p.title)}" ${i ? 'loading="lazy"' : ''} decoding="async" referrerpolicy="no-referrer">`).join('')}</div>${imgs.length > 1 ? `<div class="gal-dots" aria-hidden="true">${imgs.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}` : ''}
+        <div class="sh-pad">
+          <h3 class="pd-t">${esc(p.title)}</h3>
+          <div class="pd-pr"><b>${esc(shown?.price || '')}</b>${shown?.was ? `<s>${esc(shown.was)}</s>` : ''}</div>
+          ${p.description ? `<p class="pd-d">${esc(p.description)}</p>` : ''}
+          ${p.options.map((o) => `<fieldset class="pd-o"><legend>${esc(o.name)}${v.pick[o.name] ? `: <b>${esc(v.pick[o.name])}</b>` : ''}</legend><div class="chips">${o.values.map((val) => {
+            const ok = canPick(v, o.name, val)
+            return `<button type="button" data-o="${esc(o.name)}" data-v="${esc(val)}" aria-pressed="${v.pick[o.name] === val}" ${ok ? '' : `disabled aria-label="${esc(val)}, esaurito"`}>${esc(val)}</button>`
+          }).join('')}</div></fieldset>`).join('')}
+          <div class="pd-q"><span>Quantità</span><div class="qty" role="group" aria-label="Quantità"><button type="button" class="q-" aria-label="Uno in meno" ${v.qty <= 1 ? 'disabled' : ''}>${ICON.minus}</button><span aria-live="polite">${v.qty}</span><button type="button" class="q+" aria-label="Uno in più" ${v.qty >= 99 ? 'disabled' : ''}>${ICON.plus}</button></div></div>
+          ${p.url ? `<a class="pd-link" href="${esc(p.url)}" target="_blank" rel="noopener">Vedi sul sito ↗</a>` : ''}
+        </div>
+      </div>
+      <div class="sh-foot">${v.added
+        ? `<div class="sh-msg ok" role="status">Aggiunto al carrello</div><div class="sh-row"><button type="button" class="btn-sec k-more">Continua a guardare</button><button type="button" class="btn-pri k-cart">Vai al carrello</button></div>`
+        : `${v.err ? `<div class="sh-msg" role="alert">${esc(v.err)}</div>` : ''}<button type="button" class="btn-pri k-add" ${!sel || !sel.available || v.busy ? 'disabled' : ''}>${v.busy ? 'Aggiungo…' : !sel ? `Scegli ${esc(missing.join(' e '))}` : !sel.available ? 'Esaurito' : `Aggiungi al carrello · ${esc(sel.price)}`}</button>`}</div>`
+    wireHead()
+    const g = sheet.querySelector('.gal')
+    if (g) {
+      g.scrollLeft = gal
+      const dots = sheet.querySelectorAll('.gal-dots i')
+      g.addEventListener('scroll', () => { const i = Math.round(g.scrollLeft / Math.max(g.clientWidth, 1)); dots.forEach((d, k) => d.classList.toggle('on', k === i)) }, { passive: true })
+    }
+    sheet.querySelectorAll('.chips button').forEach((b) => {
+      b.onclick = () => {
+        const name = b.dataset.o, val = b.dataset.v
+        v.pick[name] = v.pick[name] === val ? undefined : val
+        // a choice that no longer fits the others is cleared
+        for (const o of p.options) if (o.name !== name && v.pick[o.name] && !canPick(v, o.name, v.pick[o.name])) v.pick[o.name] = undefined
+        v.err = ''
+        renderProduct()
+        sheet.querySelector(`.chips button[data-o="${CSS.escape(name)}"][data-v="${CSS.escape(val)}"]`)?.focus({ preventScroll: true })
+      }
+    })
+    const minus = sheet.querySelector('.q-'), plus = sheet.querySelector('[class="q+"]')
+    if (minus) minus.onclick = () => { v.qty = Math.max(1, v.qty - 1); renderProduct(); sheet.querySelector('.q-')?.focus({ preventScroll: true }) }
+    if (plus) plus.onclick = () => { v.qty = Math.min(99, v.qty + 1); renderProduct(); sheet.querySelector('[class="q+"]')?.focus({ preventScroll: true }) }
+    const add = sheet.querySelector('.k-add')
+    if (add) add.onclick = async () => {
+      const chosen = chosenVariant(v)
+      if (!chosen?.available || v.busy) return
+      v.busy = true; renderProduct()
+      try {
+        const r = await cartApi('add', { product_id: p.id, variant_id: chosen.id, qty: v.qty })
+        if (sheetView !== v) return
+        if (r.ok) { v.added = true; setCart(r.cart, { bump: true }) }
+        else v.err = r.reason === 'sold_out' ? 'Questa variante è appena finita: scegline un’altra.' : r.reason === 'full' ? 'Il carrello è pieno: vai alla cassa o togli qualcosa.' : 'Non è stato possibile aggiungerlo. Riprova tra poco.'
+      } catch { if (sheetView === v) v.err = 'Non è stato possibile aggiungerlo. Riprova tra poco.' }
+      v.busy = false
+      if (sheetView === v) { renderProduct(); sheet.querySelector('.k-cart, .k-add')?.focus({ preventScroll: true }) }
+    }
+    const more = sheet.querySelector('.k-more'); if (more) more.onclick = closeSheet
+    const goCart = sheet.querySelector('.k-cart'); if (goCart) goCart.onclick = () => openCart()
+  }
+
+  // ---- the cart: quantities, remove, total, "Vai alla cassa" (prices read again first)
+  async function openCart() {
+    openSheet({ kind: 'cart', busy: true, changes: [], err: '' })
+    const v = sheetView
+    if (!cart) loading('Il tuo carrello'); else renderCart()
+    sheet.querySelector('.sh-x')?.focus({ preventScroll: true })
+    try {
+      const r = await cartApi('get', { fresh: true })
+      if (sheetView !== v) return
+      v.busy = false; v.changes = r.changes || []
+      if (r.cart) setCart(r.cart)
+      if (!r.ok) v.err = 'Il negozio non risponde: i prezzi potrebbero non essere aggiornati.'
+    } catch { if (sheetView === v) { v.busy = false; v.err = 'Il negozio non risponde: riprova tra poco.' } }
+    if (sheetView === v) renderCart()
+  }
+  function renderCart() {
+    const v = sheetView
+    const c = cart || { items: [], count: 0, total: '', note: 'Spedizione e tasse si calcolano alla cassa.', title: 'Il tuo carrello' }
+    const title = c.title || 'Il tuo carrello'
+    if (!c.items.length) {
+      sheet.innerHTML = `${head(title)}<div class="sh-body">${changesHtml(v.changes)}<div class="sh-empty">${ICON.bagLg}<div>Il carrello è vuoto.<br>Chiedi all’assistente un consiglio o scegli un prodotto dalle schede.</div><button type="button" class="btn-sec k-back">Torna alla chat</button></div></div>`
+      wireHead(); sheet.querySelector('.k-back').onclick = closeSheet
+      return
+    }
+    const buy = c.items.some((l) => l.available)
+    sheet.innerHTML = `${head(`${title} (${c.count})`)}
+      <div class="sh-body">${changesHtml(v.changes)}
+        <ul style="list-style:none;margin:0;padding:0" aria-label="Prodotti nel carrello">${c.items.map((l) => `
+          <li class="cl${l.available ? '' : ' out'}" data-id="${esc(l.id)}">
+            <div class="ph">${l.image ? `<img src="${esc(l.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</div>
+            <div><div class="nm">${esc(l.title)}</div>${l.variant ? `<div class="vr">${esc(l.variant)}</div>` : ''}<div class="vr">${esc(l.price)} cad.</div>
+              ${l.available ? `<div class="ctl"><div class="qty sm" role="group" aria-label="Quantità di ${esc(l.title)}"><button type="button" data-q="-1" aria-label="Uno in meno" ${v.busy ? 'disabled' : ''}>${ICON.minus}</button><span>${l.qty}</span><button type="button" data-q="1" aria-label="Uno in più" ${l.qty >= 99 || v.busy ? 'disabled' : ''}>${ICON.plus}</button></div><button type="button" class="rm" ${v.busy ? 'disabled' : ''}>Togli</button></div>`
+                : `<span class="tag">${esc(c.out || 'Esaurito')}</span> <button type="button" class="rm" ${v.busy ? 'disabled' : ''}>Togli</button>`}
+            </div>
+            <div class="lt">${l.available ? esc(l.total) : ''}</div>
+          </li>`).join('')}</ul>
+      </div>
+      <div class="sh-foot">
+        ${v.err ? `<div class="sh-msg" role="alert">${esc(v.err)}</div>` : ''}
+        <div class="tot"><span>Totale</span><b>${esc(c.total || '—')}</b></div>
+        <div class="tot-n">${esc(c.note || '')}</div>
+        ${v.url ? `<a class="btn-pri" href="${esc(v.url)}" target="_blank" rel="noopener">Apri la cassa ↗</a>` : `<button type="button" class="btn-pri k-pay" ${!buy || v.busy ? 'disabled' : ''}>${v.paying ? 'Controllo i prezzi…' : `${esc(c.button || 'Vai alla cassa')}`}</button>`}
+        <div class="sh-msg">Paghi sulla cassa del negozio: carte e indirizzi non passano dalla chat.</div>
+      </div>`
+    wireHead()
+    sheet.querySelectorAll('.cl').forEach((li) => {
+      const id = li.dataset.id
+      const line = c.items.find((l) => l.id === id)
+      li.querySelectorAll('[data-q]').forEach((b) => { b.onclick = () => changeQty(id, line.qty + Number(b.dataset.q)) })
+      const rm = li.querySelector('.rm'); if (rm) rm.onclick = () => changeQty(id, 0)
+    })
+    const pay = sheet.querySelector('.k-pay'); if (pay) pay.onclick = payNow
+  }
+  async function changeQty(id, qty) {
+    const v = sheetView
+    if (!v || v.busy) return
+    v.busy = true; v.url = null; v.err = ''; renderCart()
+    try {
+      const r = await cartApi('set', { variant_id: id, qty })
+      if (r.cart) setCart(r.cart)
+      if (!r.ok && r.reason !== 'not_in_cart') v.err = 'Non è stato possibile cambiarlo. Riprova.'
+    } catch { v.err = 'Non è stato possibile cambiarlo. Riprova.' }
+    v.busy = false
+    if (sheetView === v) { renderCart(); sheet.querySelector(`.cl[data-id="${CSS.escape(id)}"] [data-q]`)?.focus({ preventScroll: true }) }
+  }
+  async function payNow() {
+    const v = sheetView
+    if (!v || v.busy) return
+    // the new tab is opened now, while the tap counts as the visitor's own (phones block it after a wait)
+    let win = null
+    try { win = window.open('', '_blank') } catch { win = null }
+    if (win) { try { win.opener = null; win.document.title = 'Cassa'; win.document.body.innerHTML = '<p style="font:16px system-ui,sans-serif;padding:32px;color:#444">Preparo la cassa…</p>' } catch { /* other origin */ } }
+    v.busy = true; v.paying = true; v.err = ''; renderCart()
+    let r = null
+    try { r = await cartApi('checkout') } catch { r = null }
+    v.busy = false; v.paying = false
+    if (r?.cart) setCart(r.cart)
+    if (r?.ok && r.checkout_url) {
+      if (win) { win.location.href = r.checkout_url; v.url = null } else v.url = r.checkout_url // blocked: a real link to tap
+      v.changes = []
+    } else {
+      win?.close()
+      if (r?.reason === 'changed') { v.changes = r.changes || []; v.err = 'Controlla le modifiche, poi premi di nuovo «Vai alla cassa».' }
+      else if (r?.reason === 'nothing_available') { v.changes = r.changes || []; v.err = 'Nessun prodotto del carrello si può comprare adesso.' }
+      else if (r?.reason === 'empty') v.err = ''
+      else v.err = 'Il negozio non risponde in questo momento. Riprova tra poco.'
+    }
+    if (sheetView === v) renderCart()
+  }
+  on(cartBtn, 'click', () => openCart())
+  updateCartBtn()
+  if (cartOn) loadCart()
 
   // ---------------------------------------------------------------- theme
   // page mode: the standalone page owns the document theme (visitor choice or client default), the chat follows it
@@ -606,6 +951,7 @@ export function mountChat(host, opts) {
         const h = await api({ mode: 'history', client_slug: slug, conversation_id: st.convId })
         if (epoch !== st.epoch) return
         const hist = h.messages || []
+        for (const x of hist) for (const blk of x.blocks || []) blk._seen = true // the cart in the header comes from the server
         st.msgs = [welcome(), ...hist]
         lastId = hist.length ? hist[hist.length - 1].id : null
         st.leadDone = true; st.busy = false
@@ -649,7 +995,7 @@ export function mountChat(host, opts) {
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null
     st.streaming = ctrl || true
     body.setAttribute('aria-busy', 'true') // screen readers read the reply once, when complete
-    const req = { mode: 'message', client_slug: slug, conversation_id: st.convId, channel, page_url: location.href, origin: location.hostname, lead: st.leadDone ? st.lead : undefined,
+    const req = { mode: 'message', client_slug: slug, conversation_id: st.convId, channel, page_url: location.href, origin: location.hostname, lead: st.leadDone ? st.lead : undefined, cart_key: cartKey,
       ...(voice ? { audio: { data: voice.data, mime: voice.mime, seconds: Math.round(voice.seconds * 10) / 10 } } : { content }) }
     // slow connection: if the voice message has not been transcribed after 45 s, give up with a clear message
     const slow = voice ? setTimeout(() => { if (!heard && epoch === st.epoch) { timedOut = true; ctrl?.abort() } }, 45000) : 0
@@ -845,6 +1191,9 @@ export function mountChat(host, opts) {
       if (String(m.content || '').trim() || m.live || !(Array.isArray(m.blocks) && m.blocks.length)) wrap.appendChild(b)
       if (m.note) wrap.insertAdjacentHTML('beforeend', `<div class="note">${esc(m.note)}</div>`)
       if (m.role === 'assistant' && !m.live && Array.isArray(m.blocks) && m.blocks.length) {
+        if (m.blocks.some((x) => x.type === 'products' || x.type === 'cart')) row.classList.add('wide')
+        // the newest cart the assistant changed in words is the cart in the header
+        for (const x of m.blocks) if (x.type === 'cart' && !x._seen) { x._seen = true; if (m !== st.msgs[0]) setCart(x, { bump: true }) }
         const bx = renderBlocks(m, m === lastBot())
         if (bx.childElementCount) wrap.appendChild(bx)
       }
@@ -882,6 +1231,7 @@ export function mountChat(host, opts) {
     return i >= 0 && st.msgs.slice(i + 1).some((x) => (x.blocks || []).some((b) => b.type === 'confirm' && b.run_id === runId))
   }
   const STATE = { done: 'Confermato', cancelled: 'Annullato', expired: 'Scaduto', failed: 'Non riuscito' }
+  const scrollMem = new Map()
   function renderBlocks(m, isLast) {
     const box = document.createElement('div')
     box.className = 'blocks'
@@ -904,25 +1254,68 @@ export function mountChat(host, opts) {
         d.innerHTML = `<b>${esc(blk.title)}</b><ul>${(blk.lines || []).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
         box.appendChild(d)
       } else if (blk.type === 'products' && Array.isArray(blk.items) && blk.items.length) {
-        // product cards of a connected shop: photo, name, price (read from the shop at that moment), availability,
-        // variants and the product page, opened in a new tab
+        // product cards of a connected shop, swiped sideways: photo, name, price (read from the shop at that moment),
+        // availability. With Acquisti in chat a tap opens the detail in the chat; otherwise the product page.
+        if (blk.cart) enableCart()
+        const tap = cartOn && blk.cart
         const d = document.createElement('div')
-        d.className = 'prods'
+        const items = blk.items.filter((p) => /^https:\/\//.test(p.url || ''))
+        d.className = `prods${items.length === 1 ? ' one' : ''}`
         d.setAttribute('role', 'list')
-        for (const p of blk.items) {
-          if (!/^https:\/\//.test(p.url || '')) continue
+        d.setAttribute('aria-label', 'Prodotti')
+        for (const p of items) {
           const c = document.createElement('div')
-          c.className = `prod${p.available === false ? ' out' : ''}`
+          c.className = `prod${p.available === false ? ' out' : ''}${tap ? ' tap' : ''}`
           c.setAttribute('role', 'listitem')
-          const img = /^https:\/\//.test(p.image || '') ? `<img src="${esc(p.image)}" alt="${esc(p.alt || p.title)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 8h14l-1.2 11.5H6.2z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/></svg>'
-          const opts = (p.options || []).map((o) => `<div class="op">${esc(o.name)}: ${(o.values || []).map((x) => (x.ok ? esc(x.v) : `<i>${esc(x.v)}</i>`)).join(', ')}</div>`).join('')
-          c.innerHTML = `<div class="ph">${img}</div><div class="inf"><div class="nm">${esc(p.title)}</div><div class="pr"><b>${esc(p.price)}</b>${p.was ? `<s>${esc(p.was)}</s>` : ''}</div><div class="st">${esc(p.stock)}</div>${opts}</div>`
-          const a = document.createElement('a')
-          a.className = 'go'; a.href = p.url; a.target = '_blank'; a.rel = 'noopener'
-          a.textContent = `${p.button || 'Vedi il prodotto'} ↗`
-          a.setAttribute('aria-label', `${p.button || 'Vedi il prodotto'}: ${p.title}`)
-          c.appendChild(a)
+          const img = /^https:\/\//.test(p.image || '') ? `<img src="${esc(p.image)}" alt="${esc(p.alt || p.title)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 8h14l-1.2 11.5H6.2z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/></svg>'
+          const opts = tap ? '' : (p.options || []).map((o) => `<div class="op">${esc(o.name)}: ${(o.values || []).map((x) => (x.ok ? esc(x.v) : `<i>${esc(x.v)}</i>`)).join(', ')}</div>`).join('')
+          const inner = `<div class="ph">${img}</div><div class="inf"><div class="nm">${esc(p.title)}</div><div class="pr"><b>${esc(p.price)}</b>${p.was ? `<s>${esc(p.was)}</s>` : ''}</div><div class="st">${esc(p.stock)}</div>${opts}</div>`
+          if (tap) {
+            const main = document.createElement('button')
+            main.type = 'button'; main.className = 'main'; main.innerHTML = inner
+            main.setAttribute('aria-label', `${p.title}, ${p.price}, ${p.stock}: apri il dettaglio`)
+            main.onclick = () => openProduct(p)
+            c.appendChild(main)
+            const go = document.createElement('button')
+            go.type = 'button'; go.className = 'go'; go.textContent = p.available === false ? 'Vedi il dettaglio' : 'Scegli'; go.tabIndex = -1
+            go.onclick = () => openProduct(p)
+            c.appendChild(go)
+          } else {
+            c.innerHTML = inner
+            const a = document.createElement('a')
+            a.className = 'go'; a.href = p.url; a.target = '_blank'; a.rel = 'noopener'
+            a.textContent = `${p.button || 'Vedi il prodotto'} ↗`
+            a.setAttribute('aria-label', `${p.button || 'Vedi il prodotto'}: ${p.title}`)
+            c.appendChild(a)
+          }
           d.appendChild(c)
+        }
+        // the position of the row survives the chat being drawn again
+        const key = `${st.msgs.indexOf(m)}:${m.blocks.indexOf(blk)}`
+        requestAnimationFrame(() => { d.scrollLeft = scrollMem.get(key) || 0 })
+        d.addEventListener('scroll', () => scrollMem.set(key, d.scrollLeft), { passive: true })
+        if (items.length) box.appendChild(d)
+      } else if (blk.type === 'cart') {
+        // the cart after a change made in words: the lines, the total and, when asked, the way to the checkout
+        enableCart()
+        const d = document.createElement('div')
+        d.className = 'bcart'
+        const rows = (blk.items || []).slice(0, 6)
+        d.innerHTML = !rows.length ? `<div class="t">${esc(blk.empty || 'Il carrello è vuoto.')}</div>`
+          : `<div class="t">${esc(blk.title)}<span>${blk.count} ${blk.count === 1 ? 'articolo' : 'articoli'}</span></div><ul>${rows.map((l) => `<li class="${l.available ? '' : 'out'}"><span>${l.qty} × ${esc(l.title)}${l.variant ? ` · ${esc(l.variant)}` : ''}</span><span>${l.available ? esc(l.total) : esc(blk.out || '')}</span></li>`).join('')}${(blk.items || []).length > rows.length ? `<li><span>…</span></li>` : ''}</ul>${blk.total ? `<div class="tot"><span>Totale</span><span>${esc(blk.total)}</span></div>` : ''}<div class="nt">${esc(blk.note || '')}</div>`
+        if (rows.length && !isPreview) {
+          const acts = document.createElement('div')
+          acts.className = 'acts'
+          const open = document.createElement('button')
+          open.type = 'button'; open.textContent = 'Apri il carrello'; open.onclick = () => openCart()
+          acts.appendChild(open)
+          if (blk.checkout_url && isLast) {
+            const a = document.createElement('a')
+            a.className = 'pri'; a.href = blk.checkout_url; a.target = '_blank'; a.rel = 'noopener'
+            a.textContent = `${blk.button || 'Vai alla cassa'} ↗`
+            acts.appendChild(a)
+          }
+          d.appendChild(acts)
         }
         box.appendChild(d)
       } else if (blk.type === 'confirm') {
@@ -1074,6 +1467,7 @@ export function mountChat(host, opts) {
   on(document, 'keydown', (e) => {
     if (e.key !== 'Escape') return
     if (!menu.hidden) { closeMenu(); menuBtn.focus(); return }
+    if (sheetView && st.open) { closeSheet(); return }
     if (st.open && !isPage && (isWidget || host.contains(e.target) || e.composedPath().includes(host))) setOpen(false)
   })
   on(input, 'input', updateSend)

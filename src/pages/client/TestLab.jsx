@@ -60,7 +60,7 @@ function TestChat({ client }) {
     const extra = () => ({ test: true, ...(modelRef.current ? { test_model: modelRef.current } : {}) })
     const url = `${FUNCTIONS_URL}/chat`
     const api = async (body) => {
-      const r = await fetch(url, { method: 'POST', headers: await headers(), body: JSON.stringify({ ...body, ...(body.mode === 'message' ? extra() : {}) }) })
+      const r = await fetch(url, { method: 'POST', headers: await headers(), body: JSON.stringify({ ...body, ...(body.mode === 'message' ? extra() : body.mode === 'cart' ? { test: true } : {}) }) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw Object.assign(new Error(j.error || 'Errore'), { status: r.status })
       return j

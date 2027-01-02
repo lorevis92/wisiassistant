@@ -464,11 +464,25 @@ come testo con il link.
 - **Registro:** ogni ricerca e ogni gruppo di schede mostrate finisce in `wa_action_runs` (kind `shopify`), visibile in
   fondo alla pagina. Le conversazioni della scheda Prova non vengono registrate, ma le ricerche sono vere. Limiti: 40
   ricerche al minuto per assistente e 24 per conversazione ogni 10 minuti.
-- **Struttura per dopo** (`supabase/functions/_shared/actions/commerce/`): `types.ts` (prodotto, `ShopProvider`,
-  capacità), `action.ts` (strumenti, prompt, schede, registro: uguale per ogni piattaforma), `shopify.ts` (il
-  fornitore). WooCommerce sarà un altro fornitore; lo stato degli ordini (`orderStatus`) e gli acquisti in chat
-  (`createCheckout`, con la conferma del cliente) sono metodi facoltativi, già descritti ma non ancora usati.
-  Nell'app compaiono come «In arrivo».
+- **Acquisti in chat** (interruttore nelle impostazioni, `capabilities.cart`; migrazione 0043, tabella `wa_carts`):
+  - nel widget e nella pagina chat le schede si scorrono di lato; toccandone una si apre il dettaglio nella chat (foto,
+    descrizione breve, taglia, colore, quantità, «Aggiungi al carrello»). Le varianti esaurite si vedono barrate.
+  - il carrello è in alto nella chat con il numero di articoli: quantità, togli, totale («spedizione e tasse alla
+    cassa»). È sul server, trovato da un codice casuale salvato nel browser (`wa-cart-<slug>`): resta se il cliente
+    ricarica o torna più tardi. Su Telegram e WhatsApp è legato alla conversazione.
+  - a parole: strumento `shopify_cart` (add, set, remove, view, checkout, clear). Il carrello attuale è nel prompt, così
+    «togli la felpa» funziona subito; taglia e colore mancanti si chiedono, mai scelti dall'assistente.
+  - «Vai alla cassa»: prezzi e disponibilità riletti dal negozio; se qualcosa è cambiato lo si dice e non si apre niente.
+    Poi il **cart permalink** di Shopify (`https://<negozio>.myshopify.com/cart/<variante>:<quantità>,…`, verificato su
+    shopify.dev): apre la cassa con il carrello pronto, senza nuovi permessi. Carte, indirizzi e pagamenti restano a
+    Shopify. Su Telegram e WhatsApp arriva come testo con il link.
+  - nel registro: «Carrello alla cassa» (operation `checkout`) con righe e totale.
+  - negozio con password: il permalink non la supera. Per provare: inserire prima la password del negozio nello stesso
+    browser, poi il gateway di prova di Shopify (Impostazioni › Pagamenti, «Bogus»), carta `1`.
+- **Struttura** (`supabase/functions/_shared/actions/commerce/`): `types.ts` (prodotto, `ShopProvider`, capacità),
+  `action.ts` (strumenti, prompt, schede, registro), `cart.ts` (il carrello, uguale per ogni piattaforma),
+  `providers.ts` (le piattaforme per kind), `shopify.ts` (il fornitore, con `cartUrl`). WooCommerce sarà un altro
+  fornitore con il suo `cartUrl`; lo stato degli ordini (`orderStatus`) resta «In arrivo».
 
 ## Webhook e API personalizzata (migrazione 0038)
 

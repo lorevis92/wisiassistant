@@ -64,7 +64,7 @@ export function useShopifyModel(client, setToast) {
       caps: ({ next }) => <ShopCaps row={row} setRow={setRow} setToast={setToast} next={next} />,
     },
     doneTitle: <>Collegato a «{cfg.shop_name || cfg.shop}»</>,
-    summary: <>{cfg.password && <span className="shop-pw">Il negozio è protetto da password: i clienti vedono i prodotti in chat, ma aprendo la pagina del prodotto Shopify chiede la password finché non apri il negozio (pannello di Shopify › Negozio online › Preferenze). </span>}L’assistente cerca nel negozio e mostra fino a {caps.max_cards} {caps.max_cards === 1 ? 'prodotto' : 'prodotti'} per risposta{caps.out_of_stock ? ', anche esauriti' : ', solo disponibili'}. <span className="mono">{cfg.shop}</span></>,
+    summary: <>{cfg.password && <span className="shop-pw">Il negozio è protetto da password: i clienti vedono i prodotti in chat, ma aprendo la pagina del prodotto Shopify chiede la password finché non apri il negozio (pannello di Shopify › Negozio online › Preferenze). </span>}L’assistente cerca nel negozio e mostra fino a {caps.max_cards} {caps.max_cards === 1 ? 'prodotto' : 'prodotti'} per risposta{caps.out_of_stock ? ', anche esauriti' : ', solo disponibili'}.{caps.cart ? ' Acquisti in chat accesi: il cliente riempie il carrello in chat e paga sulla cassa di Shopify.' : ''} <span className="mono">{cfg.shop}</span></>,
     links: (
       <>
         <Link className="btn primary" to={`/clients/${client.id}/tests`}>Prova in chat</Link>
@@ -72,7 +72,7 @@ export function useShopifyModel(client, setToast) {
       </>
     ),
     settings: cfg.shop ? <ShopSettings client={client} row={row} setRow={setRow} setToast={setToast} onChange={refresh} /> : null,
-    extras: row ? <Registry client={client} reload={reload} kind="shopify" title="Registro delle ricerche" empty="Ancora niente: qui compare ogni ricerca fatta dall’assistente nel negozio e i prodotti che ha mostrato, con l’esito. Le conversazioni della scheda Prova non vengono registrate." /> : null,
+    extras: row ? <Registry client={client} reload={reload} kind="shopify" title="Registro" empty="Ancora niente: qui compaiono le ricerche fatte dall’assistente nel negozio, i prodotti che ha mostrato e i carrelli mandati alla cassa, con l’esito. Le conversazioni della scheda Prova non vengono registrate." /> : null,
     disconnect: cfg.shop ? {
       label: 'Scollega il negozio',
       text: 'L’assistente smette di cercare nel negozio e le credenziali vengono cancellate. Il registro resta. L’app nel Dev Dashboard resta: se vuoi, disinstallala dal pannello di Shopify.',
@@ -194,7 +194,7 @@ function ShopCaps({ row, setRow, setToast, next }) {
           <div className="hint">Meglio pochi: in chat tre schede si leggono ancora bene.</div>
         </div>
         <label className="ig-switch soon" aria-disabled="true"><input type="checkbox" className="checkbox" disabled /><span><b>Stato degli ordini <span className="badge muted">In arrivo</span></b><span className="small secondary">A che punto è un ordine, con numero ed email del cliente.</span></span></label>
-        <label className="ig-switch soon" aria-disabled="true"><input type="checkbox" className="checkbox" disabled /><span><b>Acquisti in chat <span className="badge muted">In arrivo</span></b><span className="small secondary">Il carrello pronto da pagare sul negozio, dopo la conferma del cliente.</span></span></label>
+        <CartSwitch cap={cap} setCap={setCap} cfg={cfg} />
       </fieldset>
       <button type="button" className="btn primary flow-main-btn" disabled={busy} onClick={go}>{busy ? 'Salvo…' : 'Avanti'}</button>
     </div>
@@ -203,7 +203,24 @@ function ShopCaps({ row, setRow, setToast, next }) {
 
 const capOf = (cfg) => {
   const c = cfg?.capabilities || {}
-  return { search: c.search !== false, out_of_stock: c.out_of_stock === true, max_cards: MAX.includes(Number(c.max_cards)) ? Number(c.max_cards) : 3 }
+  return { search: c.search !== false, out_of_stock: c.out_of_stock === true, max_cards: MAX.includes(Number(c.max_cards)) ? Number(c.max_cards) : 3, cart: c.cart === true }
+}
+
+/** Acquisti in chat: the cart filled in the chat, paid on Shopify's checkout (commerce/cart.ts). */
+function CartSwitch({ cap, setCap, cfg, disabled }) {
+  return (
+    <>
+      <label className="ig-switch"><input type="checkbox" className="checkbox" checked={cap.cart} disabled={disabled} onChange={(e) => setCap({ ...cap, cart: e.target.checked })} />
+        <span><b>Acquisti in chat</b><span className="small secondary">{cap.cart
+          ? 'Acceso: il cliente sceglie taglia, colore e quantità e riempie il carrello senza uscire dalla chat, poi paga sulla cassa di Shopify. Carte, indirizzi e pagamenti restano a Shopify.'
+          : 'Spento: per comprare il cliente apre la pagina del prodotto.'}</span></span></label>
+      {cap.cart && cfg?.password && (
+        <div className="callout small" style={{ width: '100%' }}>
+          <b>Negozio protetto da password.</b> Il carrello funziona, ma la cassa si apre solo dopo la password del negozio. Per provarla fino in fondo: apri il negozio nello stesso browser e inserisci la password (la trovi nel pannello di Shopify › Negozio online › Preferenze), poi in Impostazioni › Pagamenti attiva il gateway di prova di Shopify (cerca «Bogus») e paga con la carta di prova <span className="mono">1</span>, CVV di tre cifre qualsiasi e una scadenza futura.
+        </div>
+      )}
+    </>
+  )
 }
 
 // ------------------------------------------------------------------ after the connection
@@ -243,6 +260,7 @@ function ShopSettings({ client, row, setRow, setToast, onChange }) {
           {MAX.map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
       </div>
+      <CartSwitch cap={cap} setCap={setCap} cfg={row.config} disabled={!cap.search} />
       <button type="button" className="btn primary" disabled={!!busy || same} onClick={save}>{busy === 'save' ? 'Salvo…' : 'Salva'}</button>
 
       <form className="ig-inline-form" style={{ marginTop: 18 }} onSubmit={search}>

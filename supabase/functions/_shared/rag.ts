@@ -151,7 +151,7 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
       return reply
     }
   }
-  const actions = await prepareActions(sb, client, conv, { channel: conv.channel || b.channel || 'web', isTest, messageId: botId })
+  const actions = await prepareActions(sb, client, conv, { channel: conv.channel || b.channel || 'web', isTest, messageId: botId, cartKey: typeof b.cart_key === 'string' ? b.cart_key : null })
     .catch((e) => { console.error('actions unavailable', e); return null })
 
   // retrieval + answer (shared with the test questions): see answer.ts
@@ -160,7 +160,7 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
   // now, or still waiting from earlier and shown again) or times to choose. Elsewhere a sentence such as "premi Conferma"
   // is dropped, sentence by sentence while the answer streams, and from the stored text.
   const buttons = hasButtons(conv.channel || b.channel)
-  const pressable = () => buttons && !!actions && (actions.pending || actions.ctx.blocks.some((x: any) => (x.type === 'confirm' && x.status === 'pending') || x.type === 'choices'))
+  const pressable = () => buttons && !!actions && (actions.pending || actions.ctx.blocks.some((x: any) => (x.type === 'confirm' && x.status === 'pending') || x.type === 'choices' || x.type === 'cart'))
   const filter = buttonTalkFilter((t) => emit('delta', { text: t }), pressable)
   const { answer: rawAnswer, result, confident: kbConfident, retrieval, sources, interrupted, toolsUsed, blocks } = await answerQuestion(sb, client, content, history, {
     timer: T, embedding, actions,

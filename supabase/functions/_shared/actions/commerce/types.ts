@@ -9,10 +9,11 @@
  *  - Stato degli ordini: `orderStatus` below (optional). When a provider has it and the owner ticks it
  *    (capabilities.orders), action.ts adds the tool. It must check that the order belongs to whoever writes (order
  *    number AND email), and needs the platform's order-reading permission, asked for only then.
- *  - Acquisti in chat: `createCheckout` (optional): a cart / checkout link the visitor opens to pay on the shop itself.
- *    It goes through the confirmation layer (pending run, Conferma / Annulla) like every operation that changes
- *    something. Capability `checkout`.
- * Until then the capabilities exist only as "In arrivo" in the app and the tools are not offered.
+ *  - Acquisti in chat (capability `cart`, commerce/cart.ts): the cart lives on our server (wa_carts, variants and
+ *    quantities only); `cartUrl` turns it into the platform's own link that opens its checkout with the cart ready
+ *    (Shopify: cart permalink /cart/<variant>:<qty>, no extra permission). Payment, cards and addresses stay on the
+ *    shop. A WooCommerce provider gives its own cartUrl (…/?add-to-cart=…) and nothing else changes.
+ * Orders stay "In arrivo" in the app until a provider has orderStatus.
  */
 
 export type Money = { amount: number; currency: string }
@@ -24,6 +25,7 @@ export type ProductVariant = {
   compare_at: Money | null
   available: boolean
   options: { name: string; value: string }[]
+  image?: string | null
 }
 
 /** A product as read from the shop at that moment. Never stored as the truth: prices are read again when shown. */
@@ -34,6 +36,7 @@ export type Product = {
   on_sale: boolean              // active and published on the Online Store sales channel (not: "has a URL")
   image: string | null
   image_alt: string | null
+  images?: string[]             // more photos (product detail in the chat), when read with byIds
   description: string
   type: string
   vendor: string
@@ -68,15 +71,18 @@ export interface ShopProvider {
   info(conn: ShopConn): Promise<ShopInfo & { scopes: string[] }>
   search(conn: ShopConn, q: Search): Promise<Found>
   byIds(conn: ShopConn, ids: string[]): Promise<{ shop: ShopInfo; products: Product[] }>
-  // later (see above): orderStatus?(conn, { order, email }) and createCheckout?(conn, lines)
+  /** the link that opens the shop's checkout with these variants already in the cart */
+  cartUrl?(conn: ShopConn, lines: { variant_id: string; qty: number }[]): string
+  // later (see above): orderStatus?(conn, { order, email })
 }
 
 /** What the owner chose in step 2 ("Cosa può fare l'assistente"). */
-export type Capabilities = { search: boolean; out_of_stock: boolean; max_cards: number; orders: false; checkout: false }
+export type Capabilities = { search: boolean; out_of_stock: boolean; max_cards: number; orders: false; cart: boolean }
 export function capabilitiesOf(config: any): Capabilities {
   const c = config?.capabilities || {}
   const n = Number(c.max_cards)
-  return { search: c.search !== false, out_of_stock: c.out_of_stock === true, max_cards: n >= 1 && n <= 4 ? Math.round(n) : 3, orders: false, checkout: false }
+  // Acquisti in chat: only with the search on (the cart is filled from the products the assistant shows)
+  return { search: c.search !== false, out_of_stock: c.out_of_stock === true, max_cards: n >= 1 && n <= 4 ? Math.round(n) : 3, orders: false, cart: c.search !== false && c.cart === true }
 }
 
 /**

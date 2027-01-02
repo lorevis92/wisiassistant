@@ -6,6 +6,8 @@
  *  - card     { title, lines[], tone?: 'ok' | 'muted' | 'warn' } an information card (a booking, an order…)
  *  - products { shop, items: [{ id, title, url, image, alt, price, was, stock, available, options, button }] } product cards
  *             of a connected shop (commerce/action.ts): strings already in the visitor's language, read from the shop
+ *  - cart     { title, count, items: [{ id, title, variant, qty, price, total, image, available }], total, note, button,
+ *             checkout_url? } the visitor's cart (commerce/cart.ts); with checkout_url, the link to the shop's checkout
  *  - confirm  { run_id, title, lines[], confirm, cancel, status, after? } the summary to confirm before anything real
  *             happens; status: pending | done | cancelled | failed | expired. Once done it becomes the receipt:
  *             after = { label ("Confermato"), code, code_label ("Codice AB12"), actions: follow-up choices (Sposta, Cancella) }
@@ -20,10 +22,13 @@ export type ProductItem = {
   options: { name: string; values: { v: string; ok: boolean }[] }[]
   button: string
 }
-export type ProductsBlock = { type: 'products'; shop: string; items: ProductItem[] }
+export type ProductsBlock = { type: 'products'; shop: string; items: ProductItem[]; cart?: boolean }
+export type CartLine = { id: string; title: string; variant: string; qty: number; price: string; total: string; image: string | null; available: boolean }
+export type CartBlock = { type: 'cart'; title: string; count: number; items: CartLine[]; total: string; note: string; button: string; empty: string; out: string; checkout_url?: string }
 export type Block =
   | { type: 'choices'; items: Choice[] }
   | ProductsBlock
+  | CartBlock
   | { type: 'card'; title: string; lines: string[]; tone?: 'ok' | 'muted' | 'warn' }
   | { type: 'confirm'; run_id: string; title: string; lines: string[]; confirm: string; cancel: string; status: 'pending' | 'done' | 'cancelled' | 'failed' | 'expired'; after?: After }
 
@@ -99,6 +104,11 @@ export function blocksToText(blocks: Block[] | null | undefined, lang = 'it', fo
       if (forModel) out.push(`[Schede prodotto mostrate all'utente, con i dati letti dal negozio in quel momento: ${b.items.map((p) => `${p.title} (${p.price}${p.was ? `, prima ${p.was}` : ''}, ${p.stock})`).join('; ')}]`)
       else out.push(b.items.map((p) => [`**${p.title}**`, [p.was ? `${p.price} (${WAS[l] || WAS.it} ${p.was})` : p.price, p.stock].filter(Boolean).join(' · '), ...p.options.map((o) => `${o.name}: ${o.values.filter((x) => x.ok).map((x) => x.v).join(', ')}`), p.url].filter(Boolean).join('\n')).join('\n\n'))
     }
+    else if (b.type === 'cart') {
+      const rows = (b.items || []).map((l) => `${l.qty} × ${l.title}${l.variant ? ` (${l.variant})` : ''}${l.available ? ` · ${l.total}` : ` · ${b.out}`}`)
+      if (forModel) out.push(`[Carrello mostrato all'utente: ${rows.join('; ') || 'vuoto'}${b.total ? `; totale ${b.total}` : ''}${b.checkout_url ? '; con il link alla cassa' : ''}]`)
+      else out.push(!rows.length ? b.empty : [`**${b.title}**`, ...rows, b.total ? `**${b.total}**` : '', b.note, b.checkout_url ? `${b.button}: ${b.checkout_url}` : ''].filter(Boolean).join('\n'))
+    }
     else if (b.type === 'confirm') {
       const head = [`**${b.title}**`, ...(b.lines || []).map((x) => `- ${x}`)].join('\n')
       const outcome = b.status !== 'pending' && b.after ? [b.after.label, b.after.code_label].filter(Boolean).join(' · ') : ''
@@ -122,7 +132,16 @@ export function cleanBlocks(blocks: any[]): Block[] {
         price: s(p.price, 40), was: s(p.was, 40), stock: s(p.stock, 60), available: p.available !== false, button: s(p.button, 40),
         options: (p.options || []).slice(0, 2).map((o: any) => ({ name: s(o.name, 40), values: (o.values || []).slice(0, 10).map((x: any) => ({ v: s(x.v, 40), ok: x.ok !== false })) })),
       })).filter((p: any) => p.title && p.url)
-      return items.length ? { type: 'products', shop: s(b.shop, 80), items } : null
+      return items.length ? { type: 'products', shop: s(b.shop, 80), items, ...(b.cart ? { cart: true } : {}) } : null
+    }
+    if (b?.type === 'cart') {
+      const https = (u: unknown) => (/^https:\/\/[^\s<>"']+$/.test(String(u || '')) ? String(u).slice(0, 2000) : null)
+      const items = (b.items || []).slice(0, 20).map((l: any) => ({
+        id: s(l.id, 80), title: s(l.title, 120), variant: s(l.variant, 80), qty: Math.min(Math.max(Number(l.qty) || 1, 1), 99), price: s(l.price, 40), total: s(l.total, 40),
+        image: https(l.image), available: l.available !== false,
+      })).filter((l: any) => l.id && l.title)
+      const url = https(b.checkout_url)
+      return { type: 'cart', title: s(b.title, 60), count: Number(b.count) || 0, items, total: s(b.total, 40), note: s(b.note, 120), button: s(b.button, 40), empty: s(b.empty, 60), out: s(b.out, 30), ...(url ? { checkout_url: url } : {}) }
     }
     if (b?.type === 'confirm') return { type: 'confirm', run_id: s(b.run_id, 40), title: s(b.title, 120), lines: (b.lines || []).slice(0, 10).map((x: unknown) => s(x, 200)), confirm: s(b.confirm, 40), cancel: s(b.cancel, 40), status: b.status || 'pending', ...(b.after ? { after: cleanAfter(b.after) } : {}) }
     return null

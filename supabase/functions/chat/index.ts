@@ -3,7 +3,11 @@ import { admin, json, err, CORS, requireClientAccess, Timer } from '../_shared/c
 import { answerQuestion } from '../_shared/answer.ts'
 import { deliverToChannel } from '../_shared/channels.ts'
 import { runMessage, saveBot } from '../_shared/rag.ts'
-import { decide } from '../_shared/actions/index.ts'
+import { decide, langOf } from '../_shared/actions/index.ts'
+import { addToCart, cartBlock, checkout, findCart, logCheckout, optionGroups, refreshCart, setQty, totalOf, validKey, variantLabel } from '../_shared/actions/commerce/cart.ts'
+import { connOf, fmtMoney } from '../_shared/actions/commerce/action.ts'
+import { SHOP_KINDS, SHOP_PROVIDERS } from '../_shared/actions/commerce/providers.ts'
+import { capabilitiesOf, type Money } from '../_shared/actions/commerce/types.ts'
 import { getFeatures, withFeatures } from '../_shared/features.ts'
 import { maxBytesFor, rateKey, transcribe, voiceGate, voiceSettings, VoiceError } from '../_shared/voice.ts'
 
@@ -22,6 +26,9 @@ import { maxBytesFor, rateKey, transcribe, voiceGate, voiceSettings, VoiceError 
  *  - feedback    { message_id, value }                                     → 👍/👎
  *  - end         { client_slug, conversation_id }                         → visitor ended the chat ("Termina chat"): open → resolved
  *  - action      { client_slug, conversation_id, run_id, decision: 'confirm' | 'cancel', label? }
+ *  - cart        { client_slug, cart_key, conversation_id?, op, product_id?, variant_id?, qty?, language?, test? }
+ *                 Acquisti in chat (commerce/cart.ts): op get | product (detail with photos and variants) | add | set |
+ *                 checkout → { cart: cart block, product?, changes?, checkout_url? }
  *                 the visitor pressed Conferma / Annulla on a confirm block (actions, migration 0036): the button's label
  *                 is stored as the visitor's message, the request is decided (only once, see actions/index.ts decide)
  *                 and the reply comes back as { user_message_id, message: { id, role, content, blocks }, run: { id, status, after? } }
@@ -61,6 +68,7 @@ Deno.serve(async (req) => {
       case 'feedback': return await modeFeedback(sb, body)
       case 'end': return await modeEnd(sb, body)
       case 'action': return await modeAction(sb, body)
+      case 'cart': return await modeCart(sb, body, req)
       case 'test': {
         // test questions (client page → Prova): same retrieval + answer as the chat, nothing stored
         const denied = await requireClientAccess(req, body.client_id)
@@ -164,7 +172,84 @@ async function modeConfig(sb: any, b: any) {
   // hidden platform functions (Inbox / Lead flags off): no lead form, no handoff in the public config
   const features = await getFeatures(sb)
   const { widget } = withFeatures(c, features)
-  return json({ name: c.name, widget, language: c.language, features })
+  // Acquisti in chat on: the widget shows the cart in the header from the start
+  const { data: shops } = await sb.from('wa_actions').select('kind,config').eq('client_id', c.id).eq('enabled', true).in('kind', SHOP_KINDS)
+  const cart = (shops || []).some((r: any) => capabilitiesOf(r.config).cart && r.config?.shop)
+  return json({ name: c.name, widget, language: c.language, features, ...(cart ? { cart: true } : {}) })
+}
+
+/**
+ * Acquisti in chat, from the widget's own buttons (product detail, cart): the same cart the assistant fills in words.
+ * Prices come from the shop at that moment; the checkout link only after reading everything again.
+ */
+async function modeCart(sb: any, b: any, req: Request) {
+  const client = await loadClient(sb, b.client_slug)
+  const isTest = b.test === true
+  if (isTest) { const denied = await requireClientAccess(req, client.id); if (denied) return denied }
+  else if (!originAllowed(client, b.channel || 'web', b.origin)) return err(`Dominio non autorizzato: ${hostOf(b.origin) || '(sconosciuto)'}`, 403)
+  const key = validKey(b.cart_key)
+  if (!key) return err('Carrello non valido')
+  const { data: allowed } = await sb.rpc('wa_check_rate_limit', { p_key: `${client.id}:cart:${key}`, p_limit: 240 })
+  if (allowed === false) return err('Troppe richieste, riprova tra poco', 429)
+  const { data: rows } = await sb.from('wa_actions').select('*').eq('client_id', client.id).eq('enabled', true).in('kind', SHOP_KINDS)
+  const row = (rows || []).find((r: any) => capabilitiesOf(r.config).cart && r.config?.shop)
+  if (!row) return err('Acquisti in chat non attivi', 404)
+  const provider = SHOP_PROVIDERS[row.kind]
+  const lang = langOf(b.language, client)
+  const fmt = (m: Money | null) => fmtMoney(m, lang)
+  // the conversation only if it is this client's (the cart follows the visitor into it)
+  let convId: string | null = null
+  if (typeof b.conversation_id === 'string' && /^[0-9a-f-]{36}$/i.test(b.conversation_id)) {
+    const { data: conv } = await sb.from('wa_conversations').select('id,client_id').eq('id', b.conversation_id).maybeSingle()
+    if (conv?.client_id === client.id) convId = conv.id
+  }
+  const c = { sb, provider, conn: connOf(sb, row), row, where: { clientId: client.id, cartKey: key, convId, isTest } }
+  const block = (items: any[], url?: string | null) => cartBlock(items, lang, fmt, url)
+  const op = String(b.op || 'get')
+  try {
+    if (op === 'product') {
+      const { products } = await provider.byIds(c.conn, [String(b.product_id || '')])
+      const p = products[0]
+      if (!p || !p.on_sale) return json({ ok: false, reason: 'not_on_sale' })
+      return json({
+        ok: true,
+        product: {
+          id: p.id, title: p.title, url: p.url, description: p.description.slice(0, 280),
+          images: [...new Set([p.image, ...(p.images || [])].filter(Boolean))].slice(0, 6), alt: p.image_alt || p.title,
+          options: optionGroups(p).map((g) => ({ name: g.name, values: g.values.map((x) => x.v) })),
+          // every variant: the sold-out ones are shown but cannot be chosen
+          variants: p.variants.map((v) => ({
+            id: v.id, label: variantLabel(v), options: Object.fromEntries(v.options.map((o) => [o.name, o.value])),
+            price: fmt(v.price), was: v.compare_at && v.price && v.compare_at.amount > v.price.amount ? fmt(v.compare_at) : '', available: v.available, image: v.image || null,
+          })),
+        },
+      })
+    }
+    if (op === 'add') {
+      const r: any = await addToCart(c, String(b.product_id || ''), { variant_id: String(b.variant_id || '') }, Number(b.qty) || 1)
+      if (!r.ok) return json({ ok: false, reason: r.reason })
+      return json({ ok: true, cart: block(r.cart.items) })
+    }
+    if (op === 'set') {
+      const r: any = await setQty(c, String(b.variant_id || ''), Number(b.qty))
+      if (!r.ok) return json({ ok: false, reason: r.reason, cart: block(r.cart?.items || []) })
+      return json({ ok: true, cart: block(r.cart.items) })
+    }
+    if (op === 'checkout') {
+      const r: any = await checkout(c, fmt)
+      if (!r.ok) return json({ ok: false, reason: r.reason, changes: r.changes || [], cart: block(r.cart?.items || []) })
+      logCheckout(sb, { clientId: client.id, actionId: row.id, kind: row.kind, convId, isTest }, r.lines, fmt(totalOf(r.lines)), 'widget')
+      return json({ ok: true, checkout_url: r.url, cart: block(r.cart.items, r.url) })
+    }
+    // get: fresh from the shop when asked (the cart is opened), else as saved
+    const cart = await findCart(sb, c.where)
+    if (!cart) return json({ ok: true, cart: block([]) })
+    const changes = b.fresh ? (await refreshCart(c, cart, fmt)).changes : []
+    return json({ ok: true, cart: block(cart.items), changes })
+  } catch (e) {
+    console.error('cart', (e as Error).message)
+    return json({ ok: false, reason: 'shop_unavailable' }, 200)
+  }
 }
 
 /** Saved conversation (widget / standalone page), checked against the client when client_slug is given. */

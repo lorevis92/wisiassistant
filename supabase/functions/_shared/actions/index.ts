@@ -42,6 +42,8 @@ export type ActionCtx = {
   /** id of the assistant message being written (the confirm block lives there) */
   messageId: string | null
   blocks: Block[]
+  /** the visitor's cart code (widget and chat page, commerce/cart.ts); none on Telegram and WhatsApp */
+  cartKey?: string | null
 }
 export type PendingSpec = {
   operation: string
@@ -142,10 +144,10 @@ export type Prepared = {
 }
 
 /** The tools and prompt for one answer, or null when the client has no enabled action. */
-export async function prepareActions(sb: any, client: any, conv: any, opts: { channel: string; isTest: boolean; messageId: string | null }): Promise<Prepared | null> {
+export async function prepareActions(sb: any, client: any, conv: any, opts: { channel: string; isTest: boolean; messageId: string | null; cartKey?: string | null }): Promise<Prepared | null> {
   const rows = await enabledActions(sb, client.id)
   if (!rows.length) return null
-  const ctx: ActionCtx = { sb, client, conv, channel: opts.channel, isTest: opts.isTest, messageId: opts.messageId, blocks: [] }
+  const ctx: ActionCtx = { sb, client, conv, channel: opts.channel, isTest: opts.isTest, messageId: opts.messageId, blocks: [], cartKey: opts.cartKey || null }
   const buttons = hasButtons(opts.channel)
   const owner = new Map<string, ActionRow>()
   const tools: ToolDef[] = []
