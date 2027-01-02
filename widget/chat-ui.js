@@ -440,7 +440,32 @@ function styles(w, mode) {
 .sh-load{padding:40px;display:flex;justify-content:center}
 .sh-load i{width:22px;height:22px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--c);animation:wa-spin .8s linear infinite}
 @keyframes wa-spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.sheet,.cart-btn.bump .cart-n{animation:none}.prod,.prod .ph img{transition:none}}
+.sh-card{display:flex;flex-direction:column;flex:1;min-height:0;width:100%;background:var(--bg);color:var(--ink)}
+.sh-x.c{display:none}
+.pd-media{min-width:0}
+/* chat page on a computer: the detail and the cart open as a tidy box in the middle, the chat visible behind */
+.mode-page .panel{container-type:inline-size}
+.mode-page .row.wide{max-width:min(100%,760px)}
+@container (min-width:700px){
+  .sheet{background:rgba(18,18,20,.42);align-items:center;justify-content:center;padding:28px;animation:wa-fade .2s ease both}
+  .dark .sheet{background:rgba(0,0,0,.6)}
+  .sh-card{flex:none;width:min(720px,100%);max-height:min(580px,100%);border-radius:20px;overflow:hidden;box-shadow:var(--shadow),0 0 0 1px var(--line);animation:wa-pop .22s cubic-bezier(.2,.7,.2,1) both}
+  .sheet.cart .sh-card{width:min(480px,100%);max-height:min(640px,100%)}
+  .sh-head{padding:10px 8px 10px 20px}
+  .sh-x.b{display:none}
+  .sh-x.c{display:flex}
+  .sheet.product .sh-body{display:grid;grid-template-columns:300px minmax(0,1fr);align-items:start;padding:0;overflow:hidden;min-height:0}
+  .sheet.product .pd-media{padding:20px 0 20px 20px}
+  .sheet.product .gal{border-radius:14px}
+  .sheet.product .sh-pad{padding:20px 22px;max-height:100%;overflow-y:auto;align-self:stretch}
+  .sheet.product .pd-t{font-size:20px}
+  .sheet.product .sh-foot{flex-direction:row;align-items:center;justify-content:flex-end;gap:12px;padding:14px 20px}
+  .sheet.product .sh-foot .btn-pri{width:auto;min-width:280px}
+  .sheet.product .sh-foot .sh-row{flex:none;width:auto}
+  .sheet.product .sh-foot .sh-row>*{width:auto;padding-left:20px;padding-right:20px}
+}
+@keyframes wa-fade{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.sheet,.sh-card,.cart-btn.bump .cart-n{animation:none}.prod,.prod .ph img{transition:none}}
 .bconfirm .acts{display:flex;gap:8px;margin-top:10px}
 .bconfirm .acts button{flex:1;padding:9px 12px;border-radius:999px;font-weight:600;font-size:14px;border:1px solid var(--line);background:var(--soft);color:var(--ink)}
 .bconfirm .acts .yes{background:var(--cg);color:var(--on);border-color:transparent}
@@ -666,6 +691,7 @@ export function mountChat(host, opts) {
   function openSheet(view) {
     if (!sheetView) sheetReturn = shadow.activeElement || null
     sheetView = view
+    sheet.className = `sheet ${view.kind}`
     sheet.hidden = false
     sheet.setAttribute('aria-label', view.kind === 'cart' ? 'Carrello' : 'Dettaglio del prodotto')
   }
@@ -676,23 +702,27 @@ export function mountChat(host, opts) {
     const back = sheetReturn; sheetReturn = null
     if (back && back.isConnected) back.focus({ preventScroll: true }); else input.focus({ preventScroll: true })
   }
-  const head = (title) => `<div class="sh-head"><button class="icon sh-x" type="button" aria-label="Torna alla chat">${ICON.back}</button><b>${esc(title)}</b>${cartOn ? `<button class="icon sh-cart" type="button" aria-label="Apri il carrello">${ICON.bag}</button>` : ''}</div>`
+  // a back arrow when the sheet covers the chat, an X when it is a box over it (chat page on a computer)
+  const head = (title) => `<div class="sh-head"><button class="icon sh-x b" type="button" aria-label="Torna alla chat">${ICON.back}</button><b>${esc(title)}</b>${cartOn && sheetView?.kind !== 'cart' ? `<button class="icon sh-cart" type="button" aria-label="Apri il carrello">${ICON.bag}</button>` : ''}<button class="icon sh-x c" type="button" aria-label="Chiudi">${ICON.close}</button></div>`
+  const fill = (html) => { sheet.innerHTML = `<div class="sh-card">${html}</div>` }
+  const focusClose = () => [...sheet.querySelectorAll('.sh-x')].find((b) => b.offsetParent)?.focus({ preventScroll: true })
+  on(sheet, 'click', (e) => { if (e.target === sheet) closeSheet() }) // a click outside the box
   const wireHead = () => {
-    sheet.querySelector('.sh-x').onclick = closeSheet
+    sheet.querySelectorAll('.sh-x').forEach((b) => { b.onclick = closeSheet })
     const c = sheet.querySelector('.sh-cart'); if (c) c.onclick = () => openCart()
   }
-  const loading = (title) => { sheet.innerHTML = `${head(title)}<div class="sh-body"><div class="sh-load" role="status" aria-label="Caricamento"><i></i></div></div>`; wireHead() }
+  const loading = (title) => { fill(`${head(title)}<div class="sh-body"><div class="sh-load" role="status" aria-label="Caricamento"><i></i></div></div>`); wireHead() }
 
   // ---- product detail: photos, short description, size / colour / quantity, "Aggiungi al carrello"
   async function openProduct(item) {
     openSheet({ kind: 'product', id: item.id })
     loading(item.title)
-    sheet.querySelector('.sh-x').focus({ preventScroll: true })
+    focusClose()
     let r
     try { r = await cartApi('product', { product_id: item.id }) } catch { r = null }
     if (sheetView?.kind !== 'product' || sheetView.id !== item.id) return
     if (!r?.ok || !r.product) {
-      sheet.innerHTML = `${head(item.title)}<div class="sh-body"><div class="sh-empty"><div>${r?.reason === 'not_on_sale' ? 'Questo prodotto non è più in vendita.' : 'Il negozio non risponde in questo momento. Riprova tra poco.'}</div>${item.url ? `<a class="btn-sec" href="${esc(item.url)}" target="_blank" rel="noopener">Vedi sul sito ↗</a>` : ''}</div></div>`
+      fill(`${head(item.title)}<div class="sh-body"><div class="sh-empty"><div>${r?.reason === 'not_on_sale' ? 'Questo prodotto non è più in vendita.' : 'Il negozio non risponde in questo momento. Riprova tra poco.'}</div>${item.url ? `<a class="btn-sec" href="${esc(item.url)}" target="_blank" rel="noopener">Vedi sul sito ↗</a>` : ''}</div></div>`)
       wireHead(); return
     }
     const p = r.product
@@ -704,7 +734,7 @@ export function mountChat(host, opts) {
     }
     sheetView = { kind: 'product', id: item.id, p, pick, qty: 1, added: null, busy: false, err: '' }
     renderProduct()
-    sheet.querySelector('.sh-x').focus({ preventScroll: true })
+    focusClose()
   }
   const chosenVariant = (v) => (v.p.options.length ? v.p.variants.find((x) => v.p.options.every((o) => x.options[o.name] === v.pick[o.name])) : v.p.variants[0])
   const canPick = (v, name, value) => v.p.variants.some((x) => x.available && x.options[name] === value && v.p.options.every((o) => o.name === name || !v.pick[o.name] || x.options[o.name] === v.pick[o.name]))
@@ -715,9 +745,9 @@ export function mountChat(host, opts) {
     const imgs = [...new Set([sel?.image, ...p.images].filter(Boolean))]
     const missing = p.options.filter((o) => !v.pick[o.name]).map((o) => o.name.toLowerCase())
     const gal = sheet.querySelector('.gal')?.scrollLeft || 0
-    sheet.innerHTML = `${head(p.title)}
+    fill(`${head(p.title)}
       <div class="sh-body">
-        ${imgs.length ? `<div class="gal" tabindex="0" aria-label="Foto del prodotto">${imgs.map((u, i) => `<img src="${esc(u)}" alt="${esc(i ? `${p.title}, foto ${i + 1}` : p.alt || p.title)}" ${i ? 'loading="lazy"' : ''} decoding="async" referrerpolicy="no-referrer">`).join('')}</div>${imgs.length > 1 ? `<div class="gal-dots" aria-hidden="true">${imgs.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}` : ''}
+        ${imgs.length ? `<div class="pd-media"><div class="gal" tabindex="0" aria-label="Foto del prodotto">${imgs.map((u, i) => `<img src="${esc(u)}" alt="${esc(i ? `${p.title}, foto ${i + 1}` : p.alt || p.title)}" ${i ? 'loading="lazy"' : ''} decoding="async" referrerpolicy="no-referrer">`).join('')}</div>${imgs.length > 1 ? `<div class="gal-dots" aria-hidden="true">${imgs.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}</div>` : ''}
         <div class="sh-pad">
           <h3 class="pd-t">${esc(p.title)}</h3>
           <div class="pd-pr"><b>${esc(shown?.price || '')}</b>${shown?.was ? `<s>${esc(shown.was)}</s>` : ''}</div>
@@ -732,7 +762,7 @@ export function mountChat(host, opts) {
       </div>
       <div class="sh-foot">${v.added
         ? `<div class="sh-msg ok" role="status">Aggiunto al carrello</div><div class="sh-row"><button type="button" class="btn-sec k-more">Continua a guardare</button><button type="button" class="btn-pri k-cart">Vai al carrello</button></div>`
-        : `${v.err ? `<div class="sh-msg" role="alert">${esc(v.err)}</div>` : ''}<button type="button" class="btn-pri k-add" ${!sel || !sel.available || v.busy ? 'disabled' : ''}>${v.busy ? 'Aggiungo…' : !sel ? `Scegli ${esc(missing.join(' e '))}` : !sel.available ? 'Esaurito' : `Aggiungi al carrello · ${esc(sel.price)}`}</button>`}</div>`
+        : `${v.err ? `<div class="sh-msg" role="alert">${esc(v.err)}</div>` : ''}<button type="button" class="btn-pri k-add" ${!sel || !sel.available || v.busy ? 'disabled' : ''}>${v.busy ? 'Aggiungo…' : !sel ? `Scegli ${esc(missing.join(' e '))}` : !sel.available ? 'Esaurito' : `Aggiungi al carrello · ${esc(sel.price)}`}</button>`}</div>`)
     wireHead()
     const g = sheet.querySelector('.gal')
     if (g) {
@@ -772,12 +802,28 @@ export function mountChat(host, opts) {
     const goCart = sheet.querySelector('.k-cart'); if (goCart) goCart.onclick = () => openCart()
   }
 
+  async function quickAdd(p, btn) {
+    if (btn.disabled) return
+    btn.disabled = true; btn.textContent = 'Aggiungo…'
+    let r = null
+    try { r = await cartApi('add', { product_id: p.id, qty: 1 }) } catch { r = null }
+    if (r?.ok) {
+      setCart(r.cart, { bump: true })
+      btn.textContent = 'Aggiunto ✓'
+      setTimeout(() => { if (btn.isConnected) { btn.textContent = 'Compra'; btn.disabled = false } }, 1600)
+      return
+    }
+    btn.textContent = 'Compra'; btn.disabled = false
+    if (r?.reason === 'missing_options' || r?.reason === 'sold_out' || r?.reason === 'no_variant') openProduct(p)
+    else { btn.textContent = 'Riprova'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Compra' }, 2000) }
+  }
+
   // ---- the cart: quantities, remove, total, "Vai alla cassa" (prices read again first)
   async function openCart() {
     openSheet({ kind: 'cart', busy: true, changes: [], err: '' })
     const v = sheetView
     if (!cart) loading('Il tuo carrello'); else renderCart()
-    sheet.querySelector('.sh-x')?.focus({ preventScroll: true })
+    focusClose()
     try {
       const r = await cartApi('get', { fresh: true })
       if (sheetView !== v) return
@@ -792,12 +838,12 @@ export function mountChat(host, opts) {
     const c = cart || { items: [], count: 0, total: '', note: 'Spedizione e tasse si calcolano alla cassa.', title: 'Il tuo carrello' }
     const title = c.title || 'Il tuo carrello'
     if (!c.items.length) {
-      sheet.innerHTML = `${head(title)}<div class="sh-body">${changesHtml(v.changes)}<div class="sh-empty">${ICON.bagLg}<div>Il carrello è vuoto.<br>Chiedi all’assistente un consiglio o scegli un prodotto dalle schede.</div><button type="button" class="btn-sec k-back">Torna alla chat</button></div></div>`
+      fill(`${head(title)}<div class="sh-body">${changesHtml(v.changes)}<div class="sh-empty">${ICON.bagLg}<div>Il carrello è vuoto.<br>Chiedi all’assistente un consiglio o scegli un prodotto dalle schede.</div><button type="button" class="btn-sec k-back">Torna alla chat</button></div></div>`)
       wireHead(); sheet.querySelector('.k-back').onclick = closeSheet
       return
     }
     const buy = c.items.some((l) => l.available)
-    sheet.innerHTML = `${head(`${title} (${c.count})`)}
+    fill(`${head(`${title} (${c.count})`)}
       <div class="sh-body">${changesHtml(v.changes)}
         <ul style="list-style:none;margin:0;padding:0" aria-label="Prodotti nel carrello">${c.items.map((l) => `
           <li class="cl${l.available ? '' : ' out'}" data-id="${esc(l.id)}">
@@ -815,7 +861,7 @@ export function mountChat(host, opts) {
         <div class="tot-n">${esc(c.note || '')}</div>
         ${v.url ? `<a class="btn-pri" href="${esc(v.url)}" target="_blank" rel="noopener">Apri la cassa ↗</a>` : `<button type="button" class="btn-pri k-pay" ${!buy || v.busy ? 'disabled' : ''}>${v.paying ? 'Controllo i prezzi…' : `${esc(c.button || 'Vai alla cassa')}`}</button>`}
         <div class="sh-msg">Paghi sulla cassa del negozio: carte e indirizzi non passano dalla chat.</div>
-      </div>`
+      </div>`)
     wireHead()
     sheet.querySelectorAll('.cl').forEach((li) => {
       const id = li.dataset.id
@@ -1276,9 +1322,11 @@ export function mountChat(host, opts) {
             main.setAttribute('aria-label', `${p.title}, ${p.price}, ${p.stock}: apri il dettaglio`)
             main.onclick = () => openProduct(p)
             c.appendChild(main)
+            // "Compra": sizes or colours to choose → the detail; nothing to choose → straight into the cart
             const go = document.createElement('button')
-            go.type = 'button'; go.className = 'go'; go.textContent = p.available === false ? 'Vedi il dettaglio' : 'Scegli'; go.tabIndex = -1
-            go.onclick = () => openProduct(p)
+            go.type = 'button'; go.className = 'go'; go.textContent = 'Compra'
+            go.setAttribute('aria-label', `Compra ${p.title}`)
+            go.onclick = () => ((p.options || []).length || p.available === false ? openProduct(p) : quickAdd(p, go))
             c.appendChild(go)
           } else {
             c.innerHTML = inner
