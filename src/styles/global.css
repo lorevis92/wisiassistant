@@ -1019,7 +1019,9 @@ a.ig-card:focus-visible { box-shadow: var(--focus); }
 .ig-card-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ig-card-name { font-weight: 600; color: var(--heading); font-size: var(--fs-md); }
 .ig-card-tag { font-size: var(--fs-sm); color: var(--textSecondary); line-height: 1.45; }
-.ig-card-status { grid-column: 2; justify-self: start; margin-top: -4px; }
+.ig-card-status { justify-self: start; }
+.ig-card-foot { grid-column: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: -4px; }
+.ig-card-go { pointer-events: none; }
 .ig-icon { --tint: var(--primary); width: 42px; height: 42px; display: grid; place-items: center; border-radius: 12px; color: var(--tint); background: color-mix(in srgb, var(--tint) 13%, transparent); border: 1px solid color-mix(in srgb, var(--tint) 28%, transparent); flex: none; }
 .ig-icon.lg { width: 56px; height: 56px; border-radius: 16px; }
 
@@ -1560,23 +1562,10 @@ h1 { letter-spacing: -0.035em; }
 .footer-inner a:hover { color: var(--heading); }
 
 /* ---------------------------------------------------------------- Integrazioni › Shopify (integrations/shopify.jsx) */
-.shop-wizard { display: flex; flex-direction: column; gap: 12px; max-width: 620px; }
-.shop-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: var(--fs-sm); color: var(--textMuted); }
-.shop-steps li { display: flex; align-items: center; gap: 8px; }
-.shop-steps li.on { color: var(--heading); font-weight: 600; }
-.shop-steps li.done { color: var(--text); }
-.shop-step-n { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-xs); font-weight: 600; border: 1px solid var(--border); background: var(--surface); font-variant-numeric: tabular-nums; }
-.shop-steps li.on .shop-step-n { background: var(--accent); border-color: var(--accent); color: var(--onAccent, #fff); }
-.shop-steps li.done .shop-step-n { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); color: var(--accent); }
-.shop-wizard .ig-inline-form { max-width: none; }
-.shop-wizard .seg { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); }
-.shop-wizard .seg label { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
 .shop-caps { border: 0; padding: 0; margin: 0; width: 100%; display: flex; flex-direction: column; }
 .shop-caps .ig-switch { max-width: none; }
 .ig-switch.soon { cursor: default; opacity: .7; }
 .ig-switch.soon .badge { margin-left: 6px; vertical-align: 1px; }
-.shop-summary { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
-.shop-done { gap: 8px; }
 .shop-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; width: 100%; }
 .shop-card { display: grid; grid-template-columns: 76px 1fr; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: var(--r-section); background: var(--surface); }
 .shop-card-ph { width: 76px; height: 76px; border-radius: 9px; overflow: hidden; background: var(--surfaceAlt); }
@@ -1591,3 +1580,61 @@ h1 { letter-spacing: -0.035em; }
 .msg-product img, .msg-product-ph { width: 48px; height: 48px; border-radius: 7px; object-fit: cover; background: var(--surfaceAlt); display: block; }
 .msg-product-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .msg-product-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------------------------------------------------------------- Integrazioni: percorso guidato (components/integrations/Flow.jsx) */
+.flow { display: flex; flex-direction: column; gap: 18px; scroll-margin-top: 16px; }
+.flow-top { display: flex; align-items: center; gap: 14px; }
+.flow-count { font-size: var(--fs-sm); font-weight: 600; color: var(--primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.flow-progress { flex: 1 1 auto; max-width: 280px; }
+.flow-title { font-family: var(--font-display); font-size: var(--fs-h3, 22px); font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; color: var(--heading); margin: 0; outline: none; }
+.flow-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 28px; align-items: start; }
+.flow-main.with-art { grid-template-columns: minmax(0, 1fr) minmax(240px, 380px); }
+.flow-text { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.flow-body { color: var(--textSecondary); line-height: 1.6; max-width: 66ch; }
+.flow-body b { color: var(--text); font-weight: 600; }
+.flow-site { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px; border-radius: var(--r-section); background: color-mix(in srgb, var(--primary) 7%, var(--surfaceAlt)); border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border)); max-width: 620px; }
+.flow-site-k { font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--primary); }
+.flow-site-names { color: var(--heading); }
+.flow-site-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.flow-site.compact { padding: 0; background: none; border: 0; font-size: var(--fs-sm); }
+.ig-tabtext .flow-site { margin-bottom: 12px; }
+.flow-slot .ig-inline-form { max-width: 620px; }
+.flow-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+.flow-intro .flow-actions { border-top: 0; padding-top: 4px; justify-content: flex-start; }
+.flow-main-btn { min-width: 160px; justify-content: center; }
+.flow-why { margin: 0 0 12px; line-height: 1.6; max-width: 66ch; }
+.flow-needs { margin-top: 16px; }
+.flow-needs h3 { font-size: var(--fs-sm); font-weight: 600; color: var(--heading); margin: 0 0 6px; }
+.flow-needs ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--textSecondary); line-height: 1.5; }
+.flow-needs li::marker { color: var(--primary); }
+.flow-more { margin-top: 14px; }
+.flow-more > summary { cursor: pointer; color: var(--primary); font-size: var(--fs-sm); font-weight: 500; }
+.flow-more[open] > summary { margin-bottom: 12px; }
+.flow-more .api-ov { box-shadow: none; }
+.flow-leave { margin: -8px 0 0; }
+.flow-done { display: flex; flex-direction: column; gap: 14px; }
+.flow-done-top { display: flex; gap: 14px; align-items: flex-start; }
+.flow-done-icon { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 12px; background: var(--greenSoft); color: var(--green); border: 1px solid color-mix(in srgb, var(--green) 40%, transparent); font-weight: 700; }
+.flow-done-sum { margin-top: 4px; max-width: 70ch; line-height: 1.5; overflow-wrap: anywhere; }
+.flow-done .ig-copy { max-width: 620px; }
+.flow-banner { margin: 0; }
+.flow-review > summary { cursor: pointer; font-weight: 600; color: var(--heading); }
+.flow-review-list { margin: 14px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 14px; }
+.flow-review-list li { display: flex; flex-direction: column; gap: 4px; }
+.flow-off { border-style: dashed; }
+.cal-rules .act-services, .cal-rules .act-hours { width: 100%; }
+.cal-rules { max-width: 760px !important; }
+.pg-send { max-width: 620px; }
+.pg-send form { width: 100%; }
+@media (max-width: 800px) {
+  .flow-main.with-art { grid-template-columns: 1fr; }
+  .flow-site-btns { margin-left: 0; width: 100%; }
+  .flow-site-btns .btn { flex: 1 1 auto; justify-content: center; }
+}
+@media (max-width: 560px) {
+  .flow-actions { flex-direction: column-reverse; align-items: stretch; }
+  .flow-actions > span:empty { display: none; }
+  .flow-main-btn { width: 100%; }
+  .flow-slot .ig-inline-form { padding: 12px; }
+  .flow-title { font-size: 20px; }
+}

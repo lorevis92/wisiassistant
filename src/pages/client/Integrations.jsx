@@ -5,8 +5,10 @@ import { APP_URL, standaloneUrl, widgetSnippet } from '../../lib/brand'
 import { fmtDateTime } from '../../lib/utils'
 import { Toast, useToast, Modal } from '../../components/ui'
 import { INTEGRATIONS, GROUPS, STATUS, byKey, guideValues } from '../../lib/integrations'
+import { setupOf, inProgress, useSetup } from '../../lib/integrations/setup'
 import { IntegrationIcon } from '../../components/integrations/Art'
-import { GuideVideo, GuideIntro, GuideSteps, GuideCheck, GuideTroubles, CheckResult } from '../../components/integrations/Guide'
+import { GuideVideo, GuideTroubles, CheckResult, CopyField } from '../../components/integrations/Guide'
+import { Flow, FlowIntro, DoneHead, Disconnect, Review } from '../../components/integrations/Flow'
 import { useCalendarModel } from './integrations/calendar'
 import { useWebhookModel } from './integrations/webhook'
 import { useApiModel } from './integrations/api'
@@ -14,10 +16,17 @@ import { useShopifyModel } from './integrations/shopify'
 
 /**
  * Integrazioni: everything that connects the assistant to the outside world, apart from its own settings.
- * Catalog of cards (status: Collegato, Da collegare, In arrivo) → one page per integration with the guide (same format
- * for all, src/lib/integrations), "Verifica collegamento", the integration's settings and "Manda la guida al cliente".
- * Where the data lives did not change: channels and their tokens in wa_clients, bookings in wa_actions (0036); only
- * the columns of each integration are written here.
+ * Catalog of cards (Collegato, Da collegare, «Da completare: passo 3 di 5», In arrivo) → one page per integration, the
+ * same for all (src/lib/integrations, src/components/integrations/Flow.jsx):
+ *   1. before starting: a short explanation and «Inizia»
+ *   2. the guided path: one step at a time, it moves on only when the step is really done, the last step is a real
+ *      test; when it succeeds everything is saved and switched on. Where it got to is kept (wa_clients.integration_setup,
+ *      migration 0042): leaving half way, the page starts again from there
+ *   3. connected: what works, Impostazioni, the registry, Problemi frequenti, the steps to reread, Scollega
+ * Connections made before the guided path count as connected (their own data decides), so they open at 3.
+ * A model per integration (below and in ./integrations/) gives the interactive steps (flow), the test (run, finalRun),
+ * what the last step switches on (finish), the settings and «Scollega» (disconnect).
+ * Where the data lives did not change: channels and their tokens in wa_clients, actions in wa_actions (0036).
  */
 export default function Integrations({ client, reload }) {
   return (
@@ -40,7 +49,7 @@ function useSummary(client) {
     ]).then(([c, a]) => {
       if (!alive) return
       const actions = Object.fromEntries((a.error ? [] : a.data || []).map((r) => [r.kind, r]))
-      setS({ client, webChats: (c.count || 0) > 0, booking: actions.booking || null, actions })
+      setS({ client, webChats: (c.count || 0) > 0, booking: actions.booking || null, actions, setup: setupOf(client) })
     })
     return () => { alive = false }
   }, [client])
@@ -54,7 +63,7 @@ function Catalog({ client }) {
     <div className="ig-page">
       <header className="ig-catalog-head">
         <h2 className="ig-title">Integrazioni</h2>
-        <p className="secondary">Tutto quello che collega l’assistente al mondo: dove risponde e cosa può fare. Ogni integrazione ha la sua guida passo passo, che puoi anche mandare a un cliente.</p>
+        <p className="secondary">Tutto quello che collega l’assistente al mondo: dove risponde e cosa può fare. Ogni collegamento è un percorso guidato, un passo alla volta, che puoi anche mandare a un cliente.</p>
       </header>
       {GROUPS.map(([g, title, sub]) => (
         <section key={g} className="ig-group" aria-labelledby={`ig-g-${g}`}>
@@ -62,7 +71,8 @@ function Catalog({ client }) {
           <div className="ig-grid">
             {INTEGRATIONS.filter((i) => i.group === g).map((i) => {
               const st = i.soon ? 'soon' : s ? i.status(s) : null
-              const [label, tone] = STATUS[st] || ['…', 'muted']
+              const half = !i.soon && s && inProgress(s.setup?.[i.key]) ? s.setup[i.key] : null
+              const [label, tone] = half ? [`Da completare: passo ${Math.min(half.n, half.total)} di ${half.total}`, 'yellow'] : STATUS[st] || ['…', 'muted']
               const inner = (
                 <>
                   <span className="ig-icon" style={{ '--tint': i.tint || 'var(--textMuted)' }}><IntegrationIcon id={i.key} /></span>
@@ -70,12 +80,15 @@ function Catalog({ client }) {
                     <span className="ig-card-name">{i.name}</span>
                     <span className="ig-card-tag">{i.tagline}</span>
                   </span>
-                  <span className={`badge ${tone} ig-card-status`}>{label}</span>
+                  <span className="ig-card-foot">
+                    <span className={`badge ${tone} ig-card-status`}>{label}</span>
+                    {half && <span className="btn sm primary ig-card-go" aria-hidden="true">Continua</span>}
+                  </span>
                 </>
               )
               return st === 'soon'
                 ? <div key={i.key} className="ig-card soon" aria-label={`${i.name}: in arrivo`}>{inner}</div>
-                : <Link key={i.key} to={`${base}/${i.key}`} className={`ig-card${st === 'connected' ? ' on' : ''}`}>{inner}</Link>
+                : <Link key={i.key} to={`${base}/${i.key}`} className={`ig-card${st === 'connected' && !half ? ' on' : ''}`} aria-label={half ? `${i.name}: ${label}. Continua` : undefined}>{inner}</Link>
             })}
           </div>
         </section>
@@ -96,7 +109,11 @@ function DetailRoute({ client, reload }) {
 
 const MODELS = {
   sito: useSiteModel,
-  'pagina-chat': () => ({ loading: false }),
+  'pagina-chat': (client) => ({
+    loading: false,
+    summary: <CopyField label="Link della chat" value={standaloneUrl(client.slug)} />,
+    links: <a className="btn primary" href={standaloneUrl(client.slug)} target="_blank" rel="noopener">Apri la pagina chat ↗</a>,
+  }),
   telegram: useTelegramModel,
   whatsapp: useWhatsappModel,
   instagram: (client, reload, setToast) => useMetaModel(client, reload, setToast, 'instagram'),
@@ -112,6 +129,9 @@ function Detail({ def, client, reload, summary }) {
   const server = useServerValues(client)
   const model = MODELS[def.key](client, reload, setToast)
   const [handoff, setHandoff] = useState(null)
+  const [entry, saveEntry] = useSetup(client, def.key, reload)
+  const [started, setStarted] = useState(false) // «Inizia» pressed in this visit
+  const [finished, setFinished] = useState(false) // the last step succeeded in this visit
   useEffect(() => {
     if (!def.shareable) return
     supabase.from('wa_guide_links').select('id, handoff, handoff_at').eq('client_id', client.id).eq('kind', def.key).is('revoked_at', null).not('handoff_at', 'is', null)
@@ -119,12 +139,36 @@ function Detail({ def, client, reload, summary }) {
   }, [client.id, def.key, def.shareable])
 
   if (model.loading) return <div className="card"><div className="secondary">Caricamento…</div></div>
-  const connected = model.connected ?? def.status(summary) === 'connected'
-  const [label, tone] = STATUS[connected ? 'connected' : 'todo']
   const values = guideValues({ slug: client.slug, domain: client.domain, snippet: widgetSnippet(client.slug), standalone: standaloneUrl(client.slug), server: { ...server, ...model.values } })
   const g = def.guide
   const steps = g.steps(values, 'app')
   const base = `/clients/${client.id}/integrations`
+  const connected = (model.connected ?? def.status(summary) === 'connected') || (def.key === 'sito' && !!entry?.done)
+  const flowing = steps.length > 0 && !finished && (inProgress(entry) || (started && !connected))
+  const done = !flowing && (connected || finished || !steps.length)
+  const [label, tone] = flowing ? [`Passo ${Math.max(1, steps.findIndex((x) => x.id === entry?.step) + 1)} di ${steps.length}`, 'yellow'] : STATUS[done ? 'connected' : 'todo']
+
+  const go = (i) => {
+    if (i < 0) return
+    if (i >= steps.length) { finish(); return }
+    saveEntry({ step: steps[i].id, n: i + 1, total: steps.length, done: false, at: new Date().toISOString() })
+  }
+  const index = Math.max(0, steps.findIndex((x) => x.id === entry?.step))
+  const start = (id) => {
+    setStarted(true); setFinished(false)
+    const at = steps.findIndex((x) => x.id === (id || model.startAt))
+    go(Math.max(0, at))
+  }
+  async function finish(res) {
+    if (model.finish) await model.finish(res) // throws → the test step shows the error
+    await saveEntry({ step: 'done', n: steps.length, total: steps.length, done: true, at: new Date().toISOString() })
+    setFinished(true); setStarted(false)
+    setToast(`${def.name}: collegato e attivo`)
+  }
+  const applyHandoff = (h) => {
+    const id = model.applyHandoff?.(h)
+    if (id) start(id)
+  }
 
   return (
     <div className="ig-page ig-detail">
@@ -140,20 +184,39 @@ function Detail({ def, client, reload, summary }) {
       </header>
 
       {model.blocked}
-      {handoff && <HandoffNotice def={def} link={handoff} apply={model.applyHandoff} onDismiss={() => setHandoff(null)} />}
+      {handoff && <HandoffNotice def={def} link={handoff} apply={model.applyHandoff ? applyHandoff : null} onDismiss={() => setHandoff(null)} />}
 
-      <GuideVideo src={def.video || `/guide/${def.key}.mp4`} title={`come si collega ${def.name}`} />
-      {g.intro ? g.intro({ base }) : <GuideIntro guide={g} />}
-      <GuideSteps steps={steps} slots={model.slots} connected={connected} startOpen={!connected} progressKey={`sd-guide:${client.id}:${def.key}`} />
-      {!steps.length && <div className="callout small">{g.example}</div>}
-      <GuideCheck check={g.check} run={model.run} defaultInput={model.checkInput || ''} openUrl={values.standalone} />
+      {flowing && (
+        <>
+          <Flow steps={steps} index={index} setIndex={go} slots={model.flow} run={model.finalRun || model.run} check={steps[index]?.check || g.check} onFinish={finish} defaultInput={model.checkInput || ''} />
+          <p className="small secondary flow-leave">Puoi uscire quando vuoi: quando torni riparti da questo passo.</p>
+        </>
+      )}
 
-      <section className="card ig-settings" aria-labelledby="ig-set-h">
-        <h2 className="ig-h" id="ig-set-h">Impostazioni</h2>
-        {model.settings || <p className="secondary small" style={{ margin: 0 }}>{model.settingsEmpty || 'Non c’è niente da impostare: funziona così com’è.'}</p>}
-      </section>
-      {model.extras}
-      <GuideTroubles troubles={g.troubles.filter((t) => t.only !== 'public')} />
+      {!flowing && !done && (
+        <>
+          <GuideVideo src={def.video || `/guide/${def.key}.mp4`} title={`come si collega ${def.name}`} />
+          <FlowIntro guide={g} onStart={() => start()} resume={entry?.done ? 'Collega di nuovo' : null}
+            extra={g.more && <details className="flow-more"><summary>Cosa fa e cosa non fa, nel dettaglio</summary>{g.more({ base })}</details>} />
+        </>
+      )}
+
+      {done && (
+        <>
+          <DoneHead title={model.doneTitle} summary={model.summary} check={g.check} run={model.run} links={model.links}
+            banner={finished ? 'Fatto: è tutto salvato e attivo.' : null} />
+          {model.settings && (
+            <section className="card ig-settings" aria-labelledby="ig-set-h">
+              <h2 className="ig-h" id="ig-set-h">Impostazioni</h2>
+              {model.settings}
+            </section>
+          )}
+          {model.extras}
+          <GuideTroubles troubles={g.troubles.filter((t) => t.only !== 'public')} />
+          <Review steps={steps} />
+          <Disconnect d={model.disconnect} />
+        </>
+      )}
     </div>
   )
 }
@@ -168,7 +231,8 @@ function useServerValues(client) {
 async function saveClient(client, patch, reload, setToast, ok = 'Salvato') {
   const { error } = await supabase.from('wa_clients').update(patch).eq('id', client.id)
   if (error) { setToast(`Non salvato: ${error.message}`); return false }
-  setToast(ok); reload(); return true
+  if (ok) setToast(ok)
+  reload(); return true
 }
 
 /** "Rispondi su …": the channel in wa_clients.channels, the same switch that was in Impostazioni › Canali. */
@@ -189,6 +253,22 @@ function ChannelSwitch({ client, id, label, reload, setToast }) {
   )
 }
 
+const withChannel = (client, id) => {
+  const list = client.channels || ['web', 'standalone']
+  return list.includes(id) ? list : [...list, id]
+}
+
+/** The real test of a chat channel: the check of the guide, then at least one message that really arrived. */
+async function channelTest(client, kind) {
+  const r = await callFunction('guide', { mode: 'check', client_id: client.id, kind })
+  if (!r.ok) return r
+  const { count } = await supabase.from('wa_conversations').select('id', { count: 'exact', head: true }).eq('client_id', client.id).eq('channel', kind)
+  return count > 0 ? r : { ok: false, code: 'no_message', info: r.info }
+}
+
+/** A step's answer as a small panel, with the fix in words. */
+const StepResult = ({ kind, res }) => <CheckResult check={byKey(kind).guide.check} res={res} />
+
 // ------------------------------------------------------------------ models (one per integration)
 
 function useSiteModel(client, reload, setToast) {
@@ -200,10 +280,14 @@ function useSiteModel(client, reload, setToast) {
     await saveClient(client, { allowed_domains: domains.split('\n').map((x) => x.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean) }, reload, setToast)
     setBusy(false)
   }
+  const host = (client.domain || '').replace(/^https?:\/\//, '').replace(/\/$/, '')
   return {
     loading: false,
-    checkInput: (client.domain || '').replace(/^https?:\/\//, '').replace(/\/$/, ''),
-    run: (url) => callFunction('guide', { mode: 'check', client_id: client.id, kind: 'sito', url }),
+    checkInput: host,
+    run: (url) => callFunction('guide', { mode: 'check', client_id: client.id, kind: 'sito', url: url || host }),
+    doneTitle: 'Il pallino della chat è sul sito',
+    summary: 'Chi visita il sito può scrivere all’assistente da ogni pagina.',
+    links: host ? <a className="btn primary" href={`https://${host}`} target="_blank" rel="noopener">Apri il sito ↗</a> : null,
     settings: (
       <>
         <div className="field">
@@ -215,6 +299,7 @@ function useSiteModel(client, reload, setToast) {
           <button type="button" className="btn primary" disabled={busy || domains === saved} onClick={save}>{busy ? 'Salvo…' : 'Salva'}</button>
           <a className="btn ghost" href={standaloneUrl(client.slug)} target="_blank" rel="noopener">Apri la pagina chat</a>
         </div>
+        <CopyField label="Codice dell’assistente" value={widgetSnippet(client.slug)} long />
         <p className="small secondary" style={{ marginBottom: 0 }}>Colori, nome e posizione del pallino sono in Impostazioni › Aspetto del widget.</p>
       </>
     ),
@@ -222,104 +307,163 @@ function useSiteModel(client, reload, setToast) {
 }
 
 function useTelegramModel(client, reload, setToast) {
-  const [token, setToken] = useState(client.telegram_bot_token || '')
-  const [busy, setBusy] = useState('')
-  const [res, setRes] = useState(null)
   const saved = client.telegram_bot_token || ''
-  const check = byKey('telegram').guide.check
-  const save = async () => {
-    setBusy('save')
-    const t = token.trim()
-    const list = client.channels || ['web', 'standalone']
-    // the first token switches the channel on, as ticking "Telegram" did in the old settings
-    await saveClient(client, { telegram_bot_token: t, ...(!saved && t && !list.includes('telegram') ? { channels: [...list, 'telegram'] } : {}) }, reload, setToast, 'Token salvato')
-    setBusy('')
-  }
-  const connect = async () => {
-    setBusy('connect'); setRes(null)
-    try {
-      const r = await callFunction('guide', { mode: 'telegram_connect', client_id: client.id })
-      setRes(r.ok ? await callFunction('guide', { mode: 'check', client_id: client.id, kind: 'telegram' }) : r)
-    } catch (e) { setRes({ ok: false, code: 'unavailable', detail: e.message }) }
-    setBusy('')
-  }
+  const [bot, setBot] = useState('')
+  useEffect(() => {
+    if (!saved) return
+    callFunction('guide', { mode: 'check', client_id: client.id, kind: 'telegram' }).then((r) => setBot(r.info?.bot?.username || '')).catch(() => {})
+  }, [client.id, saved])
+  const on = (client.channels || []).includes('telegram')
   return {
     loading: false,
+    connected: !!saved && on,
+    startAt: saved ? 'paste' : undefined,
+    values: { bot_url: bot ? `https://t.me/${bot}` : '' },
     run: () => callFunction('guide', { mode: 'check', client_id: client.id, kind: 'telegram' }),
-    slots: {
-      token: (
-        <div className="ig-inline-form">
-          <div className="field" style={{ marginBottom: 0 }}>
-            <label className="label" htmlFor="ig-tg-token">Token del bot</label>
-            <input id="ig-tg-token" className="input mono" autoComplete="off" spellCheck="false" placeholder="123456789:AAF…" value={token} onChange={(e) => setToken(e.target.value)} />
-          </div>
-          <button type="button" className="btn primary" disabled={!!busy || token.trim() === saved} onClick={save}>{busy === 'save' ? 'Salvo…' : 'Salva'}</button>
-        </div>
-      ),
-      connect: (
-        <div className="ig-inline-form">
-          <button type="button" className="btn primary" disabled={!!busy || !saved} onClick={connect}>{busy === 'connect' ? 'Collego…' : 'Collega il bot'}</button>
-          {!saved && <span className="small secondary">Prima salva il token.</span>}
-          <CheckResult check={check} res={res} />
-        </div>
-      ),
+    finalRun: () => channelTest(client, 'telegram'),
+    flow: {
+      token: ({ next }) => <TgToken client={client} saved={saved} reload={reload} setToast={setToast} next={next} />,
+      connect: ({ next }) => <TgConnect client={client} reload={reload} setToast={setToast} next={next} onBot={setBot} />,
     },
-    settings: saved ? (
+    doneTitle: bot ? <>Il bot @{bot} risponde</> : 'Il bot risponde',
+    links: bot ? <a className="btn primary" href={`https://t.me/${bot}`} target="_blank" rel="noopener">Apri il bot ↗</a> : null,
+    settings: (
       <>
         <ChannelSwitch client={client} id="telegram" label="Telegram" reload={reload} setToast={setToast} />
-        <p className="small secondary" style={{ marginBottom: 0 }}>I messaggi vocali si accendono in Impostazioni › Messaggi vocali. Per cambiare bot, incolla il token nuovo al passaggio 4 e premi di nuovo «Collega il bot».</p>
+        <p className="small secondary" style={{ marginBottom: 0 }}>I messaggi vocali si accendono in Impostazioni › Messaggi vocali. Per cambiare bot, scollegalo qui sotto e collegalo di nuovo con il token nuovo.</p>
       </>
-    ) : null,
-    settingsEmpty: 'Le impostazioni compaiono qui quando hai salvato il token del bot.',
-    applyHandoff: (h) => { if (h.bot_token) { setToken(h.bot_token); document.getElementById('ig-tg-token')?.focus() } },
+    ),
+    disconnect: {
+      label: 'Scollega il bot',
+      text: 'L’assistente smette di rispondere su Telegram e il token viene cancellato. Il bot resta tuo su Telegram; le conversazioni restano.',
+      run: async () => {
+        // best effort: Telegram stops sending the bot's messages here (the owner's own bot and token)
+        if (saved) { try { await fetch(`https://api.telegram.org/bot${saved}/deleteWebhook`) } catch { /* offline: nothing */ } }
+        await saveClient(client, { telegram_bot_token: '', channels: (client.channels || []).filter((c) => c !== 'telegram') }, reload, setToast, 'Bot scollegato')
+      },
+    },
+    applyHandoff: (h) => { if (h.bot_token) { sessionStorage.setItem(`tg-handoff:${client.id}`, h.bot_token); return 'paste' } return null },
   }
 }
 
-function useWhatsappModel(client, reload, setToast) {
-  const [id, setId] = useState(client.whatsapp_phone_id || '')
-  const [token, setToken] = useState(client.whatsapp_token || '')
+function TgToken({ client, saved, reload, setToast, next }) {
+  const [token, setToken] = useState(() => sessionStorage.getItem(`tg-handoff:${client.id}`) || saved)
   const [busy, setBusy] = useState(false)
-  const same = id.trim() === (client.whatsapp_phone_id || '') && token.trim() === (client.whatsapp_token || '')
-  const had = !!(client.whatsapp_phone_id && client.whatsapp_token)
-  const save = async () => {
-    setBusy(true)
-    const list = client.channels || ['web', 'standalone']
-    const now = id.trim() && token.trim()
-    await saveClient(client, { whatsapp_phone_id: id.trim(), whatsapp_token: token.trim(), ...(!had && now && !list.includes('whatsapp') ? { channels: [...list, 'whatsapp'] } : {}) }, reload, setToast)
+  const [res, setRes] = useState(null)
+  useEffect(() => { sessionStorage.removeItem(`tg-handoff:${client.id}`) }, [client.id])
+  const t = token.trim()
+  const go = async (e) => {
+    e.preventDefault()
+    if (t === saved && saved) { next(); return }
+    if (!/^\d{4,15}:[A-Za-z0-9_-]{20,80}$/.test(t)) { setRes({ ok: false, code: 'bad_token' }); return }
+    setBusy(true); setRes(null)
+    const okSave = await saveClient(client, { telegram_bot_token: t, channels: withChannel(client, 'telegram') }, reload, setToast, null)
+    if (!okSave) { setBusy(false); return }
+    let r
+    try { r = await callFunction('guide', { mode: 'check', client_id: client.id, kind: 'telegram' }) } catch (err) { r = { ok: false, code: 'unavailable', detail: err.message } }
     setBusy(false)
+    // the token is right when Telegram knows it: the bot is connected at the next step
+    if (r.ok || ['no_webhook', 'other_webhook', 'off', 'errors'].includes(r.code)) next(); else setRes(r)
   }
+  return (
+    <form className="ig-inline-form" onSubmit={go}>
+      <div className="field" style={{ marginBottom: 0 }}>
+        <label className="label" htmlFor="ig-tg-token">Token del bot</label>
+        <input id="ig-tg-token" className="input mono" autoComplete="off" spellCheck="false" placeholder="123456789:AAF…" value={token} onChange={(e) => { setToken(e.target.value); setRes(null) }} />
+      </div>
+      <button type="submit" className="btn primary flow-main-btn" disabled={busy || !t}>{busy ? 'Controllo…' : t === saved && saved ? 'Avanti' : 'Controlla il token'}</button>
+      <StepResult kind="telegram" res={res} />
+    </form>
+  )
+}
+
+function TgConnect({ client, reload, setToast, next, onBot }) {
+  const [busy, setBusy] = useState(false)
+  const [res, setRes] = useState(null)
+  const go = async () => {
+    setBusy(true); setRes(null)
+    let r
+    try {
+      if (!(client.channels || []).includes('telegram')) await saveClient(client, { channels: withChannel(client, 'telegram') }, reload, setToast, null)
+      const c = await callFunction('guide', { mode: 'telegram_connect', client_id: client.id })
+      r = c.ok ? await callFunction('guide', { mode: 'check', client_id: client.id, kind: 'telegram' }) : c
+    } catch (e) { r = { ok: false, code: 'unavailable', detail: e.message } }
+    setBusy(false)
+    if (r.info?.bot?.username) onBot(r.info.bot.username)
+    if (r.ok || r.code === 'errors') next(); else setRes(r)
+  }
+  return (
+    <div className="ig-inline-form">
+      <button type="button" className="btn primary flow-main-btn" disabled={busy} onClick={go}>{busy ? 'Collego…' : 'Collega il bot'}</button>
+      <StepResult kind="telegram" res={res} />
+    </div>
+  )
+}
+
+function useWhatsappModel(client, reload, setToast) {
+  const had = !!(client.whatsapp_phone_id && client.whatsapp_token)
+  const on = (client.channels || []).includes('whatsapp')
   return {
     loading: false,
+    connected: had && on,
+    startAt: had ? 'paste' : undefined,
     run: () => callFunction('guide', { mode: 'check', client_id: client.id, kind: 'whatsapp' }),
-    slots: {
-      creds: (
-        <div className="ig-inline-form">
-          <div className="field" style={{ marginBottom: 0 }}>
-            <label className="label" htmlFor="ig-wa-id">ID numero di telefono</label>
-            <input id="ig-wa-id" className="input mono" autoComplete="off" inputMode="numeric" value={id} onChange={(e) => setId(e.target.value)} />
-          </div>
-          <div className="field" style={{ marginBottom: 0 }}>
-            <label className="label" htmlFor="ig-wa-token">Token permanente</label>
-            <input id="ig-wa-token" className="input mono" autoComplete="off" spellCheck="false" value={token} onChange={(e) => setToken(e.target.value)} />
-          </div>
-          <button type="button" className="btn primary" disabled={busy || same} onClick={save}>{busy ? 'Salvo…' : 'Salva'}</button>
-        </div>
-      ),
-    },
-    settings: had ? (
+    finalRun: () => channelTest(client, 'whatsapp'),
+    flow: { creds: ({ next }) => <WaCreds client={client} reload={reload} setToast={setToast} next={next} /> },
+    doneTitle: 'Il numero WhatsApp risponde',
+    settings: (
       <>
         <ChannelSwitch client={client} id="whatsapp" label="WhatsApp" reload={reload} setToast={setToast} />
-        <p className="small secondary" style={{ marginBottom: 0 }}>Instagram e Messenger, se li accendi, usano la stessa app Meta e lo stesso token. I messaggi vocali si accendono in Impostazioni › Messaggi vocali.</p>
+        <p className="small secondary" style={{ marginBottom: 0 }}>Instagram e Messenger, se li accendi, usano la stessa app su Meta for Developers e lo stesso token. I messaggi vocali si accendono in Impostazioni › Messaggi vocali.</p>
       </>
-    ) : null,
-    settingsEmpty: 'Le impostazioni compaiono qui quando hai salvato ID del numero e token.',
-    applyHandoff: (h) => { if (h.phone_id) setId(h.phone_id); if (h.token) setToken(h.token); document.getElementById('ig-wa-id')?.focus() },
+    ),
+    disconnect: {
+      label: 'Scollega il numero',
+      text: 'L’assistente smette di rispondere su WhatsApp e ID e token vengono cancellati da qui. Il numero e l’app su Meta for Developers restano tuoi; le conversazioni restano.',
+      run: () => saveClient(client, { whatsapp_phone_id: '', whatsapp_token: '', channels: (client.channels || []).filter((c) => c !== 'whatsapp') }, reload, setToast, 'Numero scollegato'),
+    },
+    applyHandoff: (h) => { if (h.phone_id || h.token) { sessionStorage.setItem(`wa-handoff:${client.id}`, JSON.stringify(h)); return 'paste' } return null },
   }
+}
+
+function WaCreds({ client, reload, setToast, next }) {
+  const h = (() => { try { return JSON.parse(sessionStorage.getItem(`wa-handoff:${client.id}`) || '{}') } catch { return {} } })()
+  const [id, setId] = useState(h.phone_id || client.whatsapp_phone_id || '')
+  const [token, setToken] = useState(h.token || client.whatsapp_token || '')
+  const [busy, setBusy] = useState(false)
+  const [res, setRes] = useState(null)
+  useEffect(() => { sessionStorage.removeItem(`wa-handoff:${client.id}`) }, [client.id])
+  const go = async (e) => {
+    e.preventDefault()
+    setBusy(true); setRes(null)
+    const same = id.trim() === (client.whatsapp_phone_id || '') && token.trim() === (client.whatsapp_token || '')
+    if (!same || !(client.channels || []).includes('whatsapp')) {
+      if (!(await saveClient(client, { whatsapp_phone_id: id.trim(), whatsapp_token: token.trim(), channels: withChannel(client, 'whatsapp') }, reload, setToast, null))) { setBusy(false); return }
+    }
+    let r
+    try { r = await callFunction('guide', { mode: 'check', client_id: client.id, kind: 'whatsapp' }) } catch (err) { r = { ok: false, code: 'unavailable', detail: err.message } }
+    setBusy(false)
+    if (r.ok || r.code === 'off') next(); else setRes(r)
+  }
+  return (
+    <form className="ig-inline-form" onSubmit={go}>
+      <div className="field" style={{ marginBottom: 0 }}>
+        <label className="label" htmlFor="ig-wa-id">ID numero di telefono</label>
+        <input id="ig-wa-id" className="input mono" autoComplete="off" inputMode="numeric" value={id} onChange={(e) => { setId(e.target.value); setRes(null) }} />
+      </div>
+      <div className="field" style={{ marginBottom: 0 }}>
+        <label className="label" htmlFor="ig-wa-token">Token permanente</label>
+        <input id="ig-wa-token" className="input mono" autoComplete="off" spellCheck="false" value={token} onChange={(e) => { setToken(e.target.value); setRes(null) }} />
+      </div>
+      <button type="submit" className="btn primary flow-main-btn" disabled={busy || !id.trim() || !token.trim()}>{busy ? 'Controllo…' : 'Controlla e continua'}</button>
+      <StepResult kind="whatsapp" res={res} />
+    </form>
+  )
 }
 
 function useMetaModel(client, reload, setToast, id) {
   const name = id === 'instagram' ? 'Instagram' : 'Messenger'
-  return { loading: false, settings: <ChannelSwitch client={client} id={id} label={name} reload={reload} setToast={setToast} /> }
+  return { loading: false, doneTitle: `${name} è acceso`, settings: <ChannelSwitch client={client} id={id} label={name} reload={reload} setToast={setToast} /> }
 }
 
 // ------------------------------------------------------------------ "Manda la guida al cliente"
@@ -395,7 +539,7 @@ function HandoffNotice({ def, link, apply, onDismiss }) {
         <span className="secondary"> · {fmtDateTime(link.handoff_at)}</span>
         {fields.map((f) => <div key={f.key} className="small">{f.label}: <span className="mono">{mask(f.key, h[f.key])}</span></div>)}
         {h.note && <div className="small">Nota: {h.note}</div>}
-        {!fields.length && <div className="small">Premi «Verifica collegamento» per controllare.</div>}
+        {!fields.length && <div className="small">Apri il percorso guidato per controllare che funzioni.</div>}
       </div>
       <div className="row" style={{ gap: 8 }}>
         {fields.length > 0 && apply && <button type="button" className="btn sm primary" onClick={() => { apply(h); onDismiss() }}>Usa questi dati</button>}

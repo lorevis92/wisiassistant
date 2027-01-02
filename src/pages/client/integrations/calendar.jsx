@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { supabase, callFunction } from '../../../lib/supabase'
 import { fmtDateTime } from '../../../lib/utils'
 import { ConfirmModal } from '../../../components/ui'
@@ -123,11 +124,13 @@ export function useCalendarModel(client, setToast) {
   /** The guide's step 5: save the ID (the rest of the configuration as it is) and check it straight away. */
   async function saveAndCheck() {
     setSlotRes(null)
-    if (!f.calendar_id.trim()) { setSlotRes({ ok: false, code: 'no_id' }); return }
-    if (!(await save(row?.enabled ?? false))) return
+    if (!f.calendar_id.trim()) { setSlotRes({ ok: false, code: 'no_id' }); return null }
+    if (dirty && !(await save(row?.enabled ?? false))) return null
     setBusy('check')
-    try { setSlotRes(await run()) } catch (e) { setSlotRes({ ok: false, code: 'unavailable', detail: e.message }) }
-    setBusy('')
+    let r
+    try { r = await run() } catch (e) { r = { ok: false, code: 'unavailable', detail: e.message } }
+    setSlotRes(r); setBusy('')
+    return r
   }
 
   async function showPreview() {
@@ -145,15 +148,25 @@ export function useCalendarModel(client, setToast) {
   const miss = missing(cfg)
   const linked = !!row?.config?.calendar_id
 
-  const slot = (
-    <div className="ig-inline-form">
+  const slot = ({ next }) => (
+    <form className="ig-inline-form" onSubmit={async (e) => { e.preventDefault(); const r = await saveAndCheck(); if (r?.ok) next() }}>
       <div className="field" style={{ marginBottom: 0 }}>
         <label className="label" htmlFor="act-cal">ID calendario</label>
         <input id="act-cal" className="input mono" placeholder="esempio@group.calendar.google.com" value={f.calendar_id} onChange={(e) => { set('calendar_id', e.target.value); setSlotRes(null) }} />
       </div>
-      <button type="button" className="btn primary" disabled={!!busy || !f.calendar_id.trim()} onClick={saveAndCheck}>{busy === 'check' || busy === 'save' ? 'Verifico…' : 'Salva e verifica'}</button>
+      <button type="submit" className="btn primary flow-main-btn" disabled={!!busy || !f.calendar_id.trim()}>{busy === 'check' || busy === 'save' ? 'Controllo…' : 'Controlla e continua'}</button>
       <CheckResult check={GCAL} res={slotRes} />
-      {slotRes?.ok && slotRes.info?.timezone && slotRes.info.timezone !== f.timezone && <div className="small secondary">Il calendario usa il fuso {slotRes.info.timezone}, l’assistente {f.timezone}: va bene così, gli orari vengono convertiti.</div>}
+    </form>
+  )
+  const rules = ({ next }) => (
+    <div className="ig-inline-form cal-rules">
+      <h3 className="act-h" style={{ marginTop: 0 }}>Servizi</h3>
+      <Services f={f} set={set} />
+      <h3 className="act-h">Orari in cui prendi appuntamenti</h3>
+      <Hours f={f} set={set} />
+      {error && <div className="callout danger small" role="alert">{error}</div>}
+      <button type="button" className="btn primary flow-main-btn" disabled={!!busy}
+        onClick={async () => { setError(''); if (miss.length) { setError(`Manca ${miss.join(', ')}.`); return } if (!dirty || await save(row?.enabled ?? false)) next() }}>{busy === 'save' ? 'Salvo…' : 'Avanti'}</button>
     </div>
   )
 
@@ -172,12 +185,27 @@ export function useCalendarModel(client, setToast) {
     loading: false,
     connected: !!(row?.enabled && row?.config?.calendar_id),
     values: { service_account: info?.service_account || '' },
-    slots: { calendar: slot },
+    startAt: linked ? 'paste' : undefined,
+    flow: { calendar: slot, rules },
     run: (input) => run(input || f.calendar_id),
+    // the last step: the calendar answers and the configuration is complete; then bookings are switched on
+    finalRun: async () => {
+      const m = missing(configFrom(saved))
+      if (m.length) return { ok: false, code: 'incomplete', info: { missing: m } }
+      return run(saved.calendar_id)
+    },
+    finish: async () => { if (!(await save(true, saved))) throw new Error('Non siamo riusciti ad attivare le prenotazioni: riprova.') },
+    doneTitle: 'Le prenotazioni sono attive',
+    summary: <>L’assistente propone gli orari liberi del calendario e scrive gli appuntamenti. <span className="mono">{row?.config?.calendar_id}</span></>,
+    links: <Link className="btn primary" to={`/clients/${client.id}/tests`}>Prova in chat</Link>,
     settings,
-    settingsEmpty: 'Le impostazioni delle prenotazioni (servizi, orari, regole) compaiono qui quando il calendario è collegato.',
     extras,
-    applyHandoff: (h) => { if (h.calendar_id) { set('calendar_id', h.calendar_id); setSlotRes(null); document.getElementById('act-cal')?.focus() } },
+    disconnect: linked ? {
+      label: 'Scollega il calendario',
+      text: 'L’assistente smette di prendere prenotazioni e dimentica l’ID del calendario. Servizi, orari e appuntamenti già presi restano. Per togliere del tutto l’accesso, in Google Calendar smetti di condividere il calendario con l’indirizzo dell’assistente.',
+      run: () => save(false, { ...saved, calendar_id: '' }),
+    } : null,
+    applyHandoff: (h) => { if (!h.calendar_id) return null; set('calendar_id', h.calendar_id); setSlotRes(null); return 'paste' },
   }
 }
 
@@ -195,46 +223,10 @@ function CalendarSettings({ client, f, set, row, miss, dirty, busy, error, info,
         </div>
       </div>
 <h3 className="act-h">Servizi</h3>
-      <div className="act-services">
-        {f.services.map((s, i) => (
-          <div key={s.id} className="act-service">
-            <input className="input" aria-label="Nome del servizio" placeholder="Es. Taglio e piega" value={s.name} onChange={(e) => set('services', f.services.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
-            <label className="act-inline"><input className="input mono" type="number" min="5" step="5" aria-label="Durata in minuti" value={s.minutes} onChange={(e) => set('services', f.services.map((x, j) => (j === i ? { ...x, minutes: e.target.value } : x)))} /> min</label>
-            <input className="input" aria-label="Prezzo (facoltativo)" placeholder="Prezzo (facoltativo)" value={s.price} onChange={(e) => set('services', f.services.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))} />
-            <button type="button" className="btn sm ghost" aria-label={`Togli ${s.name || 'il servizio'}`} disabled={f.services.length === 1} onClick={() => set('services', f.services.filter((_, j) => j !== i))}>Togli</button>
-          </div>
-        ))}
-        <button type="button" className="btn sm" onClick={() => set('services', [...f.services, { id: newId(), name: '', minutes: 30, price: '' }])}>Aggiungi un servizio</button>
-      </div>
+      <Services f={f} set={set} />
 
       <h3 className="act-h">Orari in cui prendi appuntamenti</h3>
-      <div className="act-hours">
-        {DAYS.map(([d, label]) => {
-          const list = f.hours[d] || []
-          const setList = (l) => set('hours', { ...f.hours, [d]: l })
-          return (
-            <div key={d} className="act-day">
-              <label className="row" style={{ gap: 8, minWidth: 130 }}>
-                <input type="checkbox" className="checkbox" checked={list.length > 0} onChange={(e) => setList(e.target.checked ? [['09:00', '13:00']] : [])} />
-                <span>{label}</span>
-              </label>
-              {list.length === 0 ? <span className="secondary small">Chiuso</span> : (
-                <div className="row wrap" style={{ gap: 10 }}>
-                  {list.map(([a, b], k) => (
-                    <span key={k} className="act-iv">
-                      <input className="input mono" type="time" aria-label={`${label}, dalle`} value={a} onChange={(e) => setList(list.map((iv, j) => (j === k ? [e.target.value, iv[1]] : iv)))} />
-                      <span aria-hidden="true">–</span>
-                      <input className="input mono" type="time" aria-label={`${label}, alle`} value={b} onChange={(e) => setList(list.map((iv, j) => (j === k ? [iv[0], e.target.value] : iv)))} />
-                      {k > 0 && <button type="button" className="btn sm ghost" onClick={() => setList(list.filter((_, j) => j !== k))}>Togli</button>}
-                    </span>
-                  ))}
-                  {list.length < 3 && <button type="button" className="btn sm ghost" onClick={() => setList([...list, ['15:00', '19:00']])}>Aggiungi una fascia</button>}
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
+      <Hours f={f} set={set} />
       <div className="field" style={{ marginTop: 12 }}>
         <label className="label" htmlFor="act-closed">Giorni di chiusura (uno per riga, AAAA-MM-GG)</label>
         <textarea id="act-closed" className="textarea mono" style={{ minHeight: 64 }} placeholder="2026-12-25" value={f.closed_dates} onChange={(e) => set('closed_dates', e.target.value)} />
@@ -296,6 +288,55 @@ function CalendarSettings({ client, f, set, row, miss, dirty, busy, error, info,
       )}
       <p className="small secondary" style={{ marginTop: 12 }}>Puoi provarle nella scheda <b>Prova</b>: lì gli orari sono veri, ma le prenotazioni sono simulate e non finiscono nel calendario.</p>
     </>
+  )
+}
+
+
+function Services({ f, set }) {
+  return (
+      <div className="act-services">
+        {f.services.map((s, i) => (
+          <div key={s.id} className="act-service">
+            <input className="input" aria-label="Nome del servizio" placeholder="Es. Taglio e piega" value={s.name} onChange={(e) => set('services', f.services.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+            <label className="act-inline"><input className="input mono" type="number" min="5" step="5" aria-label="Durata in minuti" value={s.minutes} onChange={(e) => set('services', f.services.map((x, j) => (j === i ? { ...x, minutes: e.target.value } : x)))} /> min</label>
+            <input className="input" aria-label="Prezzo (facoltativo)" placeholder="Prezzo (facoltativo)" value={s.price} onChange={(e) => set('services', f.services.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))} />
+            <button type="button" className="btn sm ghost" aria-label={`Togli ${s.name || 'il servizio'}`} disabled={f.services.length === 1} onClick={() => set('services', f.services.filter((_, j) => j !== i))}>Togli</button>
+          </div>
+        ))}
+        <button type="button" className="btn sm" onClick={() => set('services', [...f.services, { id: newId(), name: '', minutes: 30, price: '' }])}>Aggiungi un servizio</button>
+      </div>
+  )
+}
+
+function Hours({ f, set }) {
+  return (
+      <div className="act-hours">
+        {DAYS.map(([d, label]) => {
+          const list = f.hours[d] || []
+          const setList = (l) => set('hours', { ...f.hours, [d]: l })
+          return (
+            <div key={d} className="act-day">
+              <label className="row" style={{ gap: 8, minWidth: 130 }}>
+                <input type="checkbox" className="checkbox" checked={list.length > 0} onChange={(e) => setList(e.target.checked ? [['09:00', '13:00']] : [])} />
+                <span>{label}</span>
+              </label>
+              {list.length === 0 ? <span className="secondary small">Chiuso</span> : (
+                <div className="row wrap" style={{ gap: 10 }}>
+                  {list.map(([a, b], k) => (
+                    <span key={k} className="act-iv">
+                      <input className="input mono" type="time" aria-label={`${label}, dalle`} value={a} onChange={(e) => setList(list.map((iv, j) => (j === k ? [e.target.value, iv[1]] : iv)))} />
+                      <span aria-hidden="true">–</span>
+                      <input className="input mono" type="time" aria-label={`${label}, alle`} value={b} onChange={(e) => setList(list.map((iv, j) => (j === k ? [iv[0], e.target.value] : iv)))} />
+                      {k > 0 && <button type="button" className="btn sm ghost" onClick={() => setList(list.filter((_, j) => j !== k))}>Togli</button>}
+                    </span>
+                  ))}
+                  {list.length < 3 && <button type="button" className="btn sm ghost" onClick={() => setList([...list, ['15:00', '19:00']])}>Aggiungi una fascia</button>}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
   )
 }
 

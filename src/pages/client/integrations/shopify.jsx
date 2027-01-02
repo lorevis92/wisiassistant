@@ -5,17 +5,20 @@ import { shopError, shopifyConnected } from '../../../lib/integrations'
 import { Registry } from './calendar'
 
 /**
- * Integrazioni › Shopify (wa_actions kind 'shopify', no migration: the table of 0036). Three steps:
- *  1. Collega il negozio: address, Client ID and Client secret of the owner's Dev Dashboard app (or an Admin API token
- *     of an older custom app). `actions` shop_connect tries them, reads the shop and its permissions and saves them;
- *     the secret is encrypted on the server and never comes back here.
- *  2. Cosa può fare l'assistente: search and show products (the only capability today), sold-out products, how many
- *     cards. Stato degli ordini and Acquisti in chat are shown as "In arrivo".
- *  3. Salva: switches the assistant's shop on. "Collegato" = switched on with a shop that answered.
- * Then: "Prova una ricerca" (the cards as a visitor sees them), the registry of the searches, Scollega.
+ * Integrazioni › Shopify (wa_actions kind 'shopify', no migration: the table of 0036). In the guided path
+ * (src/lib/integrations, steps 5–7):
+ *  5. connect  address, Client ID and Client secret of the owner's Dev Dashboard app (or an Admin API token of an older
+ *              custom app). `actions` shop_connect tries them, reads the shop and its permissions and saves them; the
+ *              secret is encrypted on the server and never comes back here. Nothing is switched on yet.
+ *  6. caps     sold-out products, how many cards (saved as they are chosen). Stato degli ordini and Acquisti in chat
+ *              are shown as "In arrivo".
+ *  7. the real test: shop_check must find at least one product the assistant can show; then the search is switched
+ *     on. "Collegato" = switched on with a shop that answered.
+ * Then: settings with "Prova una ricerca" (the cards as a visitor sees them), the registry of the searches, Scollega.
  */
 
 const MAX = [1, 2, 3, 4]
+const adminProducts = (shop) => (shop ? `https://admin.shopify.com/store/${String(shop).replace(/\.myshopify\.com$/, '')}/products` : '')
 
 export function useShopifyModel(client, setToast) {
   const [row, setRow] = useState(undefined)
@@ -32,185 +35,166 @@ export function useShopifyModel(client, setToast) {
   if (row === undefined) return { loading: true }
   if (noTable) return { loading: false, blocked: <div className="callout warn">Le azioni non sono ancora attive su questo database: esegui la migrazione <span className="mono">0036_actions.sql</span>.</div> }
 
+  const cfg = row?.config || {}
   const connected = shopifyConnected(row)
+  // the test of the last step and of "Verifica di nuovo": a shop with nothing to show does not count
+  const run = async () => {
+    const r = await callFunction('actions', { mode: 'shop_check', client_id: client.id })
+    if (!r.ok) return r
+    const oos = capOf(cfg).out_of_stock
+    if (!(oos ? r.info?.online : r.info?.available)) return { ok: false, code: 'no_products', info: { ...r.info, out_of_stock: oos, admin: adminProducts(cfg.shop) } }
+    return r
+  }
+  const caps = capOf(cfg)
   return {
     loading: false,
     connected,
-    values: { shopDomain: row?.config?.shop || '' },
-    run: async () => {
-      const r = await callFunction('actions', { mode: 'shop_check', client_id: client.id })
-      return r
+    startAt: cfg.shop ? 'connect' : undefined,
+    values: { shopDomain: cfg.shop || '' },
+    run,
+    finish: async () => {
+      const { data, error } = await supabase.from('wa_actions').update({ enabled: true, config: { ...cfg, capabilities: { ...caps, search: true } }, updated_at: new Date().toISOString() }).eq('id', row.id).select('*').single()
+      if (error) throw new Error(`Non salvato: ${error.message}`)
+      setRow(data)
     },
-    slots: { wizard: <ShopWizard client={client} row={row} setRow={setRow} setToast={setToast} onSaved={refresh} /> },
-    settings: row?.config?.shop ? <ShopSettings client={client} row={row} setRow={setRow} setToast={setToast} onChange={refresh} /> : null,
-    settingsEmpty: 'Le impostazioni compaiono qui quando il negozio è collegato (passaggio 4 della guida).',
+    flow: {
+      connect: ({ next }) => <ShopConnect client={client} row={row} setRow={setRow} next={next} />,
+      caps: ({ next }) => <ShopCaps row={row} setRow={setRow} setToast={setToast} next={next} />,
+    },
+    doneTitle: <>Collegato a «{cfg.shop_name || cfg.shop}»</>,
+    summary: <>L’assistente cerca nel negozio e mostra fino a {caps.max_cards} {caps.max_cards === 1 ? 'prodotto' : 'prodotti'} per risposta{caps.out_of_stock ? ', anche esauriti' : ', solo disponibili'}. <span className="mono">{cfg.shop}</span></>,
+    links: (
+      <>
+        <Link className="btn primary" to={`/clients/${client.id}/tests`}>Prova in chat</Link>
+        {cfg.shop_url && <a className="btn" href={cfg.shop_url} target="_blank" rel="noopener">Apri il negozio ↗</a>}
+      </>
+    ),
+    settings: cfg.shop ? <ShopSettings client={client} row={row} setRow={setRow} setToast={setToast} onChange={refresh} /> : null,
     extras: row ? <Registry client={client} reload={reload} kind="shopify" title="Registro delle ricerche" empty="Ancora niente: qui compare ogni ricerca fatta dall’assistente nel negozio e i prodotti che ha mostrato, con l’esito. Le conversazioni della scheda Prova non vengono registrate." /> : null,
+    disconnect: cfg.shop ? {
+      label: 'Scollega il negozio',
+      text: 'L’assistente smette di cercare nel negozio e le credenziali vengono cancellate. Il registro resta. L’app nel Dev Dashboard resta: se vuoi, disinstallala dal pannello di Shopify.',
+      run: async () => {
+        try { await callFunction('actions', { mode: 'shop_disconnect', client_id: client.id }); setToast('Negozio scollegato: credenziali cancellate'); refresh() }
+        catch (err) { setToast(`Non riuscito: ${err.message}`) }
+      },
+    } : null,
     applyHandoff: (h) => {
-      if (h.shop_domain) sessionStorage.setItem(`shop-handoff:${client.id}`, JSON.stringify({ shop: h.shop_domain, app: h.app_client_id || '' }))
-      document.getElementById('shop-wizard')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      window.dispatchEvent(new Event('shop-handoff'))
+      if (!h.shop_domain) return null
+      sessionStorage.setItem(`shop-handoff:${client.id}`, JSON.stringify({ shop: h.shop_domain, app: h.app_client_id || '' }))
+      return 'connect'
     },
   }
 }
 
-// ------------------------------------------------------------------ the three steps
+// ------------------------------------------------------------------ the two steps inside WiSiAgent
 
-function ShopWizard({ client, row, setRow, setToast, onSaved }) {
+function ShopConnect({ client, row, setRow, next }) {
   const cfg = row?.config || {}
-  const [step, setStep] = useState(cfg.shop ? (row?.enabled ? 0 : 2) : 1) // 0 = done (summary)
-  const [shop, setShop] = useState(cfg.shop || '')
-  const [auth, setAuth] = useState(cfg.auth === 'token' ? 'token' : 'client_credentials')
-  const [appId, setAppId] = useState(cfg.app_client_id || '')
+  const handed = (() => { try { return JSON.parse(sessionStorage.getItem(`shop-handoff:${client.id}`) || 'null') } catch { return null } })()
+  const [edit, setEdit] = useState(!cfg.shop || !!handed)
+  const [shop, setShop] = useState(handed?.shop || cfg.shop || '')
+  const [auth, setAuth] = useState(handed?.app ? 'client_credentials' : cfg.auth === 'token' ? 'token' : 'client_credentials')
+  const [appId, setAppId] = useState(handed?.app || cfg.app_client_id || '')
   const [secret, setSecret] = useState('')
   const [busy, setBusy] = useState(false)
   const [res, setRes] = useState(null)
-  const [cap, setCap] = useState(capOf(cfg))
-  // disconnected from the settings: back to the first step
-  useEffect(() => { if (!cfg.shop) setStep(1) }, [cfg.shop])
-
-  // data the shop owner sent back from the public guide ("Usa questi dati")
-  useEffect(() => {
-    const take = () => {
-      try {
-        const h = JSON.parse(sessionStorage.getItem(`shop-handoff:${client.id}`) || 'null')
-        if (!h) return
-        sessionStorage.removeItem(`shop-handoff:${client.id}`)
-        setStep(1); setShop(h.shop || ''); if (h.app) { setAuth('client_credentials'); setAppId(h.app) }
-        setTimeout(() => document.getElementById('shop-secret')?.focus(), 80)
-      } catch { /* nothing */ }
-    }
-    take()
-    window.addEventListener('shop-handoff', take)
-    return () => window.removeEventListener('shop-handoff', take)
-  }, [client.id])
+  useEffect(() => { sessionStorage.removeItem(`shop-handoff:${client.id}`); if (handed) setTimeout(() => document.getElementById('shop-secret')?.focus(), 80) }, [client.id])
 
   const connect = async (e) => {
     e?.preventDefault()
     setBusy(true); setRes(null)
     try {
       const r = await callFunction('actions', { mode: 'shop_connect', client_id: client.id, shop, auth, app_client_id: appId.trim(), secret: secret.trim() })
+      if (r.ok) { setRow(r.row); setSecret(''); setBusy(false); next(); return }
       setRes(r)
-      if (r.ok) { setRow(r.row); setSecret(''); setStep(2) }
     } catch (err) { setRes({ ok: false, code: 'unavailable', detail: err.message }) }
     setBusy(false)
   }
-  const save = async () => {
-    setBusy(true)
-    const { data, error } = await supabase.from('wa_actions').update({ enabled: cap.search, config: { ...(row.config || {}), capabilities: cap }, updated_at: new Date().toISOString() }).eq('id', row.id).select('*').single()
-    setBusy(false)
-    if (error) { setToast(`Non salvato: ${error.message}`); return }
-    setRow(data); setStep(0); onSaved()
-    setToast(cap.search ? 'Salvato: l’assistente ora cerca nel negozio' : 'Salvato (ricerca dei prodotti spenta)')
-  }
 
-  if (step === 0 && cfg.shop) {
+  if (!edit) {
     return (
-      <div className="ig-inline-form shop-done" id="shop-wizard">
-        <div><b>Collegato a {cfg.shop_name || cfg.shop}</b> <span className="small secondary mono">{cfg.shop}</span></div>
-        <div className="small secondary">L’assistente cerca e mostra i prodotti. Cosa può fare lo cambi nelle Impostazioni qui sotto.</div>
+      <div className="ig-inline-form">
+        <div className="ig-result ok" role="status" style={{ width: '100%' }}>
+          <span className="ig-result-icon" aria-hidden="true">✓</span>
+          <div><b>Negozio collegato: {cfg.shop_name || cfg.shop}</b><div className="small mono">{cfg.shop}</div></div>
+        </div>
         <div className="row wrap" style={{ gap: 8 }}>
-          <Link className="btn sm primary" to={`/clients/${client.id}/tests`}>Prova in chat</Link>
-          <button type="button" className="btn sm" onClick={() => { setStep(1); setRes(null) }}>Cambia negozio o credenziali</button>
+          <button type="button" className="btn primary flow-main-btn" onClick={next}>Avanti</button>
+          <button type="button" className="btn ghost" onClick={() => setEdit(true)}>Cambia negozio o credenziali</button>
         </div>
       </div>
     )
   }
-
+  const canKeep = cfg.shop && cfg.auth === auth
   return (
-    <div className="shop-wizard" id="shop-wizard">
-      <ol className="shop-steps" aria-label="Collegamento in tre passi">
-        {['Collega il negozio', 'Cosa può fare', 'Salva'].map((t, i) => (
-          <li key={t} className={step === i + 1 ? 'on' : step > i + 1 || (step === 0) ? 'done' : ''} aria-current={step === i + 1 ? 'step' : undefined}>
-            <span className="shop-step-n" aria-hidden="true">{step > i + 1 ? '✓' : i + 1}</span>{t}
-          </li>
-        ))}
-      </ol>
-
-      {step === 1 && (
-        <form className="ig-inline-form" onSubmit={connect}>
+    <form className="ig-inline-form" onSubmit={connect}>
+      <div className="field">
+        <label className="label" htmlFor="shop-domain">Indirizzo del negozio</label>
+        <input id="shop-domain" className="input mono" autoComplete="off" spellCheck="false" placeholder="nome-negozio.myshopify.com" value={shop} onChange={(e) => setShop(e.target.value)} />
+        <div className="hint">Finisce con <span className="mono">.myshopify.com</span> (pannello di Shopify › Impostazioni › Domini). Va bene anche l’indirizzo del pannello, admin.shopify.com/store/…</div>
+      </div>
+      {auth === 'client_credentials' ? (
+        <>
           <div className="field">
-            <label className="label" htmlFor="shop-domain">Indirizzo del negozio</label>
-            <input id="shop-domain" className="input mono" autoComplete="off" spellCheck="false" placeholder="nome-negozio.myshopify.com" value={shop} onChange={(e) => setShop(e.target.value)} />
-            <div className="hint">Quello che finisce con <span className="mono">.myshopify.com</span>: lo trovi in Shopify in Impostazioni › Domini. Va bene anche l’indirizzo del pannello (admin.shopify.com/store/…).</div>
+            <label className="label" htmlFor="shop-app">Client ID</label>
+            <input id="shop-app" className="input mono" autoComplete="off" spellCheck="false" value={appId} onChange={(e) => setAppId(e.target.value)} />
           </div>
-          <div className="seg" role="radiogroup" aria-label="Tipo di credenziali">
-            <label><input type="radio" name="shop-auth" checked={auth === 'client_credentials'} onChange={() => setAuth('client_credentials')} /> App del Dev Dashboard <span className="small secondary">(consigliato)</span></label>
-            <label><input type="radio" name="shop-auth" checked={auth === 'token'} onChange={() => setAuth('token')} /> Ho già un token Admin API (shpat_…)</label>
+          <div className="field">
+            <label className="label" htmlFor="shop-secret">Client secret</label>
+            <input id="shop-secret" className="input mono" type="password" autoComplete="new-password" spellCheck="false" placeholder={canKeep ? 'Salvato: lascia vuoto per tenerlo' : ''} value={secret} onChange={(e) => setSecret(e.target.value)} />
+            <div className="hint">Lo cifriamo e lo usa solo il server: da qui non si vede più.</div>
           </div>
-          {auth === 'client_credentials' ? (
-            <>
-              <div className="field">
-                <label className="label" htmlFor="shop-app">Client ID</label>
-                <input id="shop-app" className="input mono" autoComplete="off" spellCheck="false" value={appId} onChange={(e) => setAppId(e.target.value)} />
-              </div>
-              <div className="field">
-                <label className="label" htmlFor="shop-secret">Client secret</label>
-                <input id="shop-secret" className="input mono" type="password" autoComplete="new-password" spellCheck="false" placeholder={cfg.shop && cfg.auth !== 'token' ? 'Salvato: lascia vuoto per tenerlo' : ''} value={secret} onChange={(e) => setSecret(e.target.value)} />
-                <div className="hint">Lo cifriamo e lo usa solo il server: non lo vede più nessuno, nemmeno tu da qui.</div>
-              </div>
-            </>
-          ) : (
-            <div className="field">
-              <label className="label" htmlFor="shop-secret">Token di accesso Admin API</label>
-              <input id="shop-secret" className="input mono" type="password" autoComplete="new-password" spellCheck="false" placeholder={cfg.shop && cfg.auth === 'token' ? 'Salvato: lascia vuoto per tenerlo' : 'shpat_…'} value={secret} onChange={(e) => setSecret(e.target.value)} />
-              <div className="hint">Solo per le app personalizzate create nel pannello di Shopify prima del 2026. Deve avere solo il permesso di lettura dei prodotti.</div>
-            </div>
-          )}
-          <div className="row wrap" style={{ gap: 8 }}>
-            <button type="submit" className="btn primary" disabled={busy || !shop.trim() || (auth === 'client_credentials' && !appId.trim()) || (!secret.trim() && !(cfg.shop && cfg.auth === auth))}>{busy ? 'Collego…' : 'Collega il negozio'}</button>
-            {cfg.shop && <button type="button" className="btn ghost" onClick={() => setStep(row?.enabled ? 0 : 2)}>Annulla</button>}
-          </div>
-          {res && !res.ok && <div className="ig-result ko" role="status"><span className="ig-result-icon" aria-hidden="true">!</span><div><b>Non ancora</b><div>{shopError(res)}</div>{res.detail && <details className="ig-detail"><summary>Dettaglio tecnico</summary><span className="mono">{res.detail}</span></details>}</div></div>}
-        </form>
-      )}
-
-      {step === 2 && (
-        <div className="ig-inline-form">
-          {res?.ok && (
-            <div className="ig-result ok" role="status" style={{ width: '100%' }}>
-              <span className="ig-result-icon" aria-hidden="true">✓</span>
-              <div><b>Negozio collegato: {res.info?.name}</b><div className="small">Permessi dell’app: {(res.info?.scopes || []).join(', ') || 'read_products'}.</div></div>
-            </div>
-          )}
-          {(res?.info?.extra?.length > 0 || (!res && (cfg.scopes || []).some((s) => s !== 'read_products'))) && (
-            <div className="callout warn small" style={{ width: '100%' }}>L’app ha più permessi del necessario ({(res?.info?.extra || (cfg.scopes || []).filter((s) => s !== 'read_products')).join(', ')}). L’assistente usa solo la lettura dei prodotti, ma per sicurezza nel Dev Dashboard lascia solo <span className="mono">read_products</span>, rilascia una nuova versione e collega di nuovo.</div>
-          )}
-          <fieldset className="shop-caps">
-            <legend className="label">Cosa può fare l’assistente</legend>
-            <label className="ig-switch"><input type="checkbox" className="checkbox" checked={cap.search} onChange={(e) => setCap({ ...cap, search: e.target.checked })} />
-              <span><b>Cercare e mostrare i prodotti</b><span className="small secondary">Capisce richieste come «un regalo sotto i 50 euro» e propone pochi prodotti adatti, con foto, prezzo, disponibilità e varianti lette dal negozio in quel momento.</span></span></label>
-            <label className="ig-switch"><input type="checkbox" className="checkbox" checked={cap.out_of_stock} disabled={!cap.search} onChange={(e) => setCap({ ...cap, out_of_stock: e.target.checked })} />
-              <span><b>Mostrare anche i prodotti esauriti</b><span className="small secondary">Spento: propone solo quello che si può comprare adesso.</span></span></label>
-            <div className="field" style={{ maxWidth: 560 }}>
-              <label className="label" htmlFor="shop-max">Prodotti al massimo per risposta</label>
-              <select id="shop-max" className="select" style={{ width: 'auto' }} value={cap.max_cards} disabled={!cap.search} onChange={(e) => setCap({ ...cap, max_cards: Number(e.target.value) })}>
-                {MAX.map((n) => <option key={n} value={n}>{n}</option>)}
-              </select>
-              <div className="hint">Meglio pochi: in chat tre schede si leggono ancora bene.</div>
-            </div>
-            <label className="ig-switch soon" aria-disabled="true"><input type="checkbox" className="checkbox" disabled /><span><b>Stato degli ordini <span className="badge muted">In arrivo</span></b><span className="small secondary">A che punto è un ordine, con numero ed email del cliente.</span></span></label>
-            <label className="ig-switch soon" aria-disabled="true"><input type="checkbox" className="checkbox" disabled /><span><b>Acquisti in chat <span className="badge muted">In arrivo</span></b><span className="small secondary">Il carrello pronto da pagare sul negozio, dopo la conferma del cliente.</span></span></label>
-          </fieldset>
-          <button type="button" className="btn primary" onClick={() => setStep(3)}>Avanti</button>
+        </>
+      ) : (
+        <div className="field">
+          <label className="label" htmlFor="shop-secret">Token di accesso Admin API</label>
+          <input id="shop-secret" className="input mono" type="password" autoComplete="new-password" spellCheck="false" placeholder={canKeep ? 'Salvato: lascia vuoto per tenerlo' : 'shpat_…'} value={secret} onChange={(e) => setSecret(e.target.value)} />
+          <div className="hint">Solo per le app personalizzate create nel pannello di Shopify prima del 2026, con il solo permesso di leggere i prodotti.</div>
         </div>
       )}
+      <button type="submit" className="btn primary flow-main-btn" disabled={busy || !shop.trim() || (auth === 'client_credentials' && !appId.trim()) || (!secret.trim() && !canKeep)}>{busy ? 'Collego…' : 'Collega il negozio'}</button>
+      <button type="button" className="link-btn small" onClick={() => { setAuth(auth === 'token' ? 'client_credentials' : 'token'); setRes(null) }}>
+        {auth === 'token' ? 'Usa Client ID e Client secret (consigliato)' : 'Ho un’app creata prima del 2026, con un token shpat_'}
+      </button>
+      {res && !res.ok && <div className="ig-result ko" role="status"><span className="ig-result-icon" aria-hidden="true">!</span><div><b>Non ancora</b><div>{shopError(res)}</div>{res.detail && <details className="ig-detail"><summary>Dettaglio tecnico</summary><span className="mono">{res.detail}</span></details>}</div></div>}
+    </form>
+  )
+}
 
-      {step === 3 && (
-        <div className="ig-inline-form">
-          <div>
-            <b>Riepilogo</b>
-            <ul className="small shop-summary">
-              <li>Negozio: {cfg.shop_name || cfg.shop} <span className="mono secondary">{cfg.shop}</span></li>
-              <li>{cap.search ? `Cerca e mostra fino a ${cap.max_cards} ${cap.max_cards === 1 ? 'prodotto' : 'prodotti'} per risposta${cap.out_of_stock ? ', anche esauriti' : ', solo disponibili'}` : 'Ricerca dei prodotti spenta'}</li>
-              <li>Solo lettura: l’assistente non modifica niente nel negozio.</li>
-            </ul>
-          </div>
-          <div className="row wrap" style={{ gap: 8 }}>
-            <button type="button" className="btn ghost" onClick={() => setStep(2)}>Indietro</button>
-            <button type="button" className="btn primary" disabled={busy} onClick={save}>{busy ? 'Salvo…' : 'Salva'}</button>
-          </div>
-        </div>
+function ShopCaps({ row, setRow, setToast, next }) {
+  const cfg = row?.config || {}
+  const [cap, setCap] = useState(capOf(cfg))
+  const [busy, setBusy] = useState(false)
+  const extra = (cfg.scopes || []).filter((x) => x !== 'read_products')
+  const go = async () => {
+    setBusy(true)
+    // saved as chosen; the search is switched on by the test of the next step
+    const { data, error } = await supabase.from('wa_actions').update({ config: { ...cfg, capabilities: { ...cap, search: true } }, updated_at: new Date().toISOString() }).eq('id', row.id).select('*').single()
+    setBusy(false)
+    if (error) { setToast(`Non salvato: ${error.message}`); return }
+    setRow(data); next()
+  }
+  return (
+    <div className="ig-inline-form">
+      {extra.length > 0 && (
+        <div className="callout warn small" style={{ width: '100%' }}>L’app ha più permessi del necessario ({extra.join(', ')}). L’assistente usa solo la lettura dei prodotti, ma per sicurezza nel Dev Dashboard, pagina Versions, lascia solo <span className="mono">read_products</span>, premi Release e collega di nuovo.</div>
       )}
+      <fieldset className="shop-caps">
+        <legend className="label">L’assistente cerca e mostra i prodotti</legend>
+        <label className="ig-switch"><input type="checkbox" className="checkbox" checked={cap.out_of_stock} onChange={(e) => setCap({ ...cap, out_of_stock: e.target.checked })} />
+          <span><b>Mostrare anche i prodotti esauriti</b><span className="small secondary">Spento: propone solo quello che si può comprare adesso.</span></span></label>
+        <div className="field" style={{ maxWidth: 560 }}>
+          <label className="label" htmlFor="shop-max">Prodotti al massimo per risposta</label>
+          <select id="shop-max" className="select" style={{ width: 'auto' }} value={cap.max_cards} onChange={(e) => setCap({ ...cap, max_cards: Number(e.target.value) })}>
+            {MAX.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <div className="hint">Meglio pochi: in chat tre schede si leggono ancora bene.</div>
+        </div>
+        <label className="ig-switch soon" aria-disabled="true"><input type="checkbox" className="checkbox" disabled /><span><b>Stato degli ordini <span className="badge muted">In arrivo</span></b><span className="small secondary">A che punto è un ordine, con numero ed email del cliente.</span></span></label>
+        <label className="ig-switch soon" aria-disabled="true"><input type="checkbox" className="checkbox" disabled /><span><b>Acquisti in chat <span className="badge muted">In arrivo</span></b><span className="small secondary">Il carrello pronto da pagare sul negozio, dopo la conferma del cliente.</span></span></label>
+      </fieldset>
+      <button type="button" className="btn primary flow-main-btn" disabled={busy} onClick={go}>{busy ? 'Salvo…' : 'Avanti'}</button>
     </div>
   )
 }
@@ -228,7 +212,6 @@ function ShopSettings({ client, row, setRow, setToast, onChange }) {
   const [q, setQ] = useState('')
   const [max, setMax] = useState('')
   const [found, setFound] = useState(null)
-  const [confirmOff, setConfirmOff] = useState(false)
   useEffect(() => { setCap(capOf(row.config)) }, [row])
   const same = JSON.stringify(cap) === JSON.stringify(capOf(row.config))
   const save = async () => {
@@ -244,12 +227,6 @@ function ShopSettings({ client, row, setRow, setToast, onChange }) {
     try { setFound(await callFunction('actions', { mode: 'shop_search', client_id: client.id, keywords: q, max_price: max ? Number(String(max).replace(',', '.')) : null })) }
     catch (err) { setFound({ ok: false, code: 'unavailable', detail: err.message }) }
     setBusy('')
-  }
-  const disconnect = async () => {
-    setBusy('off')
-    try { await callFunction('actions', { mode: 'shop_disconnect', client_id: client.id }); setToast('Negozio scollegato: credenziali cancellate'); onChange() }
-    catch (err) { setToast(`Non riuscito: ${err.message}`) }
-    setBusy(''); setConfirmOff(false)
   }
   return (
     <>
@@ -279,17 +256,6 @@ function ShopSettings({ client, row, setRow, setToast, onChange }) {
         {found?.ok && found.found > 0 && <ProductCards block={found.block} />}
       </form>
 
-      <div style={{ marginTop: 18 }}>
-        {!confirmOff ? <button type="button" className="btn ghost danger" onClick={() => setConfirmOff(true)}>Scollega il negozio</button> : (
-          <div className="callout warn small">
-            L’assistente smette di cercare nel negozio e le credenziali vengono cancellate. Il registro resta.
-            <div className="row" style={{ gap: 8, marginTop: 8 }}>
-              <button type="button" className="btn sm danger" disabled={busy === 'off'} onClick={disconnect}>{busy === 'off' ? 'Scollego…' : 'Scollega'}</button>
-              <button type="button" className="btn sm ghost" onClick={() => setConfirmOff(false)}>Annulla</button>
-            </div>
-          </div>
-        )}
-      </div>
     </>
   )
 }

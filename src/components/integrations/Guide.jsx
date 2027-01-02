@@ -1,10 +1,9 @@
 import { useEffect, useId, useState } from 'react'
 
 /**
- * The parts of an integration page, the same in the app and on the public guide (/guida/<token>):
- * why it is useful and what you need, the steps with their progress, "Verifica collegamento", problemi frequenti.
- * Content comes from src/lib/integrations (one format for every integration); the app adds its interactive pieces
- * through `slots`.
+ * The small parts of an integration page, the same in the app and on the public guide (/guida/<token>): values to copy,
+ * the tutorial, where a step happens (Sites), the platform tabs, a test's answer, problemi frequenti. The guided path
+ * itself is in Flow.jsx; the content comes from src/lib/integrations (one format for every integration).
  */
 
 export function CopyField({ label, value, long, missing }) {
@@ -42,36 +41,27 @@ export function GuideVideo({ src, title }) {
   )
 }
 
-export function GuideIntro({ guide }) {
+/**
+ * Where a step outside WiSiAgent happens: «Vai su Dev Dashboard di Shopify» with a button that opens it.
+ * site: { name, url } or a list of them (Zapier, Make, n8n).
+ */
+export function Sites({ site, compact }) {
+  const list = (Array.isArray(site) ? site : site ? [site] : []).filter((x) => x?.name)
+  if (!list.length) return null
   return (
-    <div className="ig-intro">
-      <section className="card ig-why">
-        <h2 className="ig-h">Perché è utile</h2>
-        <p>{guide.why}</p>
-        {guide.example && <p className="ig-example"><span className="ig-example-k">Per esempio</span>{guide.example}</p>}
-      </section>
-      <section className="card ig-needs">
-        <h2 className="ig-h">Cosa ti serve prima di iniziare</h2>
-        <ul>{guide.needs.map((n) => <li key={n}>{n}</li>)}</ul>
-      </section>
+    <div className={`flow-site${compact ? ' compact' : ''}`}>
+      <span className="flow-site-k">Vai su</span>
+      <span className="flow-site-names">{list.map((x, i) => <span key={x.name}>{i ? (i === list.length - 1 ? ' o ' : ', ') : ''}<b>{x.name}</b></span>)}</span>
+      {!compact && (
+        <span className="flow-site-btns">
+          {list.filter((x) => x.url).map((x) => <a key={x.name} className="btn sm" href={x.url} target="_blank" rel="noopener">Apri {x.name} ↗</a>)}
+        </span>
+      )}
     </div>
   )
 }
 
-function useStoredSet(key) {
-  const [set, setSet] = useState(() => {
-    try { return new Set(JSON.parse(localStorage.getItem(key) || '[]')) } catch { return new Set() }
-  })
-  const toggle = (id) => setSet((prev) => {
-    const n = new Set(prev)
-    if (n.has(id)) n.delete(id); else n.add(id)
-    try { localStorage.setItem(key, JSON.stringify([...n])) } catch { /* private mode */ }
-    return n
-  })
-  return [set, toggle]
-}
-
-function Tabs({ tabs, label = 'Piattaforma del sito' }) {
+export function Tabs({ tabs, label = 'Piattaforma del sito' }) {
   const [cur, setCur] = useState(tabs[0].id)
   const uid = useId()
   const t = tabs.find((x) => x.id === cur) || tabs[0]
@@ -85,103 +75,13 @@ function Tabs({ tabs, label = 'Piattaforma del sito' }) {
       </div>
       <div className="ig-tabpanel" role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-${t.id}`}>
         <div className="ig-tabtext">
+          <Sites site={t.site} />
           <ol className="ig-substeps">{t.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
           {t.note && <p className="small secondary ig-note">{t.note}</p>}
         </div>
         {t.art && <div className="ig-art">{t.art}</div>}
       </div>
     </div>
-  )
-}
-
-export function GuideSteps({ steps, slots = {}, progressKey, connected, startOpen = true }) {
-  const [done, toggle] = useStoredSet(progressKey)
-  const [open, setOpen] = useState(startOpen)
-  if (!steps.length) return null
-  const isDone = (s) => connected || done.has(s.id)
-  const n = steps.filter(isDone).length
-  const current = steps.find((s) => !isDone(s))?.id
-  return (
-    <section className="card ig-guide" aria-labelledby="ig-guide-h">
-      <div className="ig-guide-head">
-        <div>
-          <h2 className="ig-h" id="ig-guide-h">Guida passo passo</h2>
-          <div className="small secondary">{connected ? 'Collegamento completato.' : n ? `${n} di ${steps.length} passaggi fatti` : `${steps.length} passaggi`}</div>
-        </div>
-        <div className="ig-progress" aria-hidden="true"><div className="progress"><div style={{ width: `${Math.round((n / steps.length) * 100)}%` }} /></div></div>
-        {!startOpen && <button type="button" className="btn sm ghost" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{open ? 'Nascondi la guida' : 'Rivedi la guida'}</button>}
-      </div>
-      {open && (
-        <ol className="ig-steps">
-          {steps.map((s, i) => {
-            const d = isDone(s)
-            return (
-              <li key={s.id} className={`ig-step${d ? ' done' : ''}${s.id === current ? ' current' : ''}`} aria-current={s.id === current ? 'step' : undefined}>
-                <span className="ig-step-n" aria-hidden="true">{d ? '✓' : i + 1}</span>
-                <div className={`ig-step-main${s.art ? ' with-art' : ''}`}>
-                  <div className="ig-step-text">
-                    <h3 className="ig-step-title"><span className="sr-only">Passaggio {i + 1}: </span>{s.title}</h3>
-                    <div className="ig-step-body">{s.body}</div>
-                    {s.copy?.map((c) => <CopyField key={c.label} {...c} />)}
-                    {s.slot && slots[s.slot] && <div className="ig-slot">{slots[s.slot]}</div>}
-                    {!connected && (
-                      <label className="ig-done">
-                        <input type="checkbox" className="checkbox" checked={done.has(s.id)} onChange={() => toggle(s.id)} /> Fatto
-                      </label>
-                    )}
-                  </div>
-                  {s.art && <div className="ig-art">{s.art}</div>}
-                  {s.tabs && <div className="ig-step-wide"><Tabs tabs={s.tabs} label={s.tabsLabel} /></div>}
-                </div>
-              </li>
-            )
-          })}
-        </ol>
-      )}
-    </section>
-  )
-}
-
-/**
- * "Verifica collegamento". run(input) → { ok, code?, info?, detail? }; the integration's texts say what each answer
- * means. check.open: no server check, just open the page (pagina chat).
- */
-export function GuideCheck({ check, run, defaultInput = '', openUrl, extra }) {
-  const [input, setInput] = useState(defaultInput)
-  const [busy, setBusy] = useState(false)
-  const [res, setRes] = useState(null)
-  useEffect(() => { setInput(defaultInput) }, [defaultInput])
-  if (!check) return null
-  const go = async () => {
-    setBusy(true); setRes(null)
-    try { setRes(await run(input.trim())) } catch (e) { setRes({ ok: false, code: 'error', detail: e.message }) }
-    setBusy(false)
-  }
-  return (
-    <section className="card ig-check" aria-labelledby="ig-check-h">
-      <h2 className="ig-h" id="ig-check-h">Verifica collegamento</h2>
-      {check.open ? (
-        <>
-          <p className="secondary">Apri la pagina e fai una domanda: se risponde, è collegata.</p>
-          <a className="btn primary" href={openUrl} target="_blank" rel="noopener">Apri la pagina chat</a>
-        </>
-      ) : (
-        <>
-          <p className="secondary">{check.intro}</p>
-          <div className="ig-check-row">
-            {check.input && (
-              <div className="field ig-check-input">
-                <label className="label" htmlFor="ig-check-url">{check.input.label}</label>
-                <input id="ig-check-url" className="input mono" placeholder={check.input.placeholder} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') go() }} />
-              </div>
-            )}
-            <button type="button" className="btn primary" disabled={busy || !run} onClick={go}>{busy ? 'Verifico…' : 'Verifica collegamento'}</button>
-            {extra}
-          </div>
-          <CheckResult check={check} res={res} />
-        </>
-      )}
-    </section>
   )
 }
 

@@ -182,15 +182,57 @@ export function useApiModel(client, setToast) {
     return { ok: results.every((r) => r.ok), code: results.every((r) => r.ok) ? null : 'failed', info: { results } }
   }
 
+  const live = items.filter((i) => i.enabled !== false)
+  // the last step: the read actions answer with their examples; a write action counts once its real test worked
+  const finalRun = async () => {
+    if (live.some((i) => i.mode === 'read')) return run()
+    const proved = live.filter((i) => i.tested_at)
+    return proved.length ? { ok: true, info: { results: proved.map((i) => ({ name: i.name, ok: true })) } } : { ok: false, code: 'none' }
+  }
+  const wizard = (onDone, onBack) => (
+    <Wizard key={editing.id} client={client} draft={editing} saved={items.find((i) => i.id === editing.id) || null} secretSaved={secrets.list.find((s) => s.name === `auth_${editing.id}`)} secretsOn={secrets.configured}
+      onCancel={() => { setEditing(null); onBack?.() }} onSave={async (d, sec) => { const ok = await saveItem(d, sec); if (ok) onDone?.() }} busy={busy === 'save'} />
+  )
+
   return {
     loading: false,
     connected: apiConnected(row),
+    startAt: items.length ? 'build' : undefined,
     run,
-    slots: { templates: <StartOptions client={client} onStart={start} /> },
-    settings: editing ? (
-      <Wizard key={editing.id} client={client} draft={editing} saved={items.find((i) => i.id === editing.id) || null} secretSaved={secrets.list.find((s) => s.name === `auth_${editing.id}`)} secretsOn={secrets.configured}
-        onCancel={() => setEditing(null)} onSave={saveItem} busy={busy === 'save'} />
-    ) : (
+    finalRun,
+    flow: {
+      templates: ({ next }) => <StartOptions client={client} onStart={(item, extra) => { start(item, extra); next() }} />,
+      build: ({ next, back }) => editing ? wizard(next, back) : (
+        <div className="ig-inline-form">
+          {live.length ? (
+            <>
+              <div className="small">{live.length === 1 ? 'Azione attiva:' : 'Azioni attive:'} {live.map((i) => <b key={i.id}>«{i.name}» </b>)}</div>
+              <div className="row wrap" style={{ gap: 8 }}>
+                <button type="button" className="btn primary flow-main-btn" onClick={next}>Avanti</button>
+                {items.map((i) => <button key={i.id} type="button" className="btn sm" onClick={() => start(i)}>Modifica «{i.name}»</button>)}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="small secondary">{items.length ? 'Nessuna azione è ancora attiva.' : 'Prima scegli da dove partire.'}</div>
+              <div className="row wrap" style={{ gap: 8 }}>
+                {items.map((i) => <button key={i.id} type="button" className="btn sm primary" onClick={() => start(i)}>Completa «{i.name}»</button>)}
+                <button type="button" className="btn sm" onClick={back}>Scegli da dove partire</button>
+              </div>
+            </>
+          )}
+        </div>
+      ),
+    },
+    doneTitle: live.length === 1 ? <>L’azione «{live[0].name}» è attiva</> : `${live.length} azioni attive`,
+    summary: 'L’assistente usa il tuo sistema mentre risponde. Le azioni che modificano qualcosa chiedono sempre conferma al cliente.',
+    links: <Link className="btn primary" to={`/clients/${client.id}/tests`}>Prova in chat</Link>,
+    disconnect: live.length ? {
+      label: 'Spegni tutte le azioni',
+      text: 'L’assistente smette di chiamare il tuo sistema. Le azioni e le chiavi restano salvate: puoi riaccenderle una per una dalle Impostazioni.',
+      run: () => persist(items.map((i) => ({ ...i, enabled: false })), 'Azioni spente'),
+    } : null,
+    settings: editing ? wizard() : (
       <>
         {justSaved && (
           <div className="callout small api-saved" role="status">
@@ -199,7 +241,7 @@ export function useApiModel(client, setToast) {
           </div>
         )}
         {!secrets.configured && <div className="callout warn small" style={{ marginBottom: 12 }}>Le chiavi d’accesso cifrate non sono ancora attive sulla piattaforma (segreto ACTIONS_SECRET_KEY): per ora puoi usare solo sistemi senza chiave.</div>}
-        {!items.length ? <p className="secondary small" style={{ marginTop: 0 }}>Nessuna azione: scegli da dove partire al passaggio 1 della guida.</p> : (
+        {!items.length ? <p className="secondary small" style={{ marginTop: 0 }}>Nessuna azione: premi «Nuova azione».</p> : (
           <ul className="api-list" id="api-list">
             {items.map((i) => (
               <li key={i.id} className="api-item">
@@ -231,7 +273,7 @@ export function useApiModel(client, setToast) {
       </>
     ),
     extras: row ? <Registry client={client} reload={reload} kind="api" title="Registro delle chiamate" empty="Ancora niente: qui compare ogni chiamata fatta dall’assistente, con l’esito e, se qualcosa non va, il motivo." /> : null,
-    applyHandoff: (h) => { if (h.api_url) start({ ...blank(), url: normalizeUrl(h.api_url, { finish: true }), when: '', name: '' }) },
+    applyHandoff: (h) => { if (!h.api_url) return null; start({ ...blank(), url: normalizeUrl(h.api_url, { finish: true }), when: '', name: '' }); return 'build' },
   }
 }
 

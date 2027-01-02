@@ -75,8 +75,9 @@ export function useWebhookModel(client, setToast) {
     }
   }
   async function addQuick() {
-    if (!isHttps(quick)) { setToast('Serve un indirizzo che inizia con https://'); return }
-    if (await persist([...eps, { id: newId(), url: quick.trim(), events: ['contact.created'], enabled: true }], 'Indirizzo aggiunto')) setQuick('')
+    if (!isHttps(quick)) { setToast('Serve un indirizzo che inizia con https://, copiato intero'); return false }
+    if (await persist([...eps, { id: newId(), url: quick.trim(), events: ['contact.created'], enabled: true }], 'Indirizzo aggiunto')) { setQuick(''); return true }
+    return false
   }
 
   if (row === undefined) return { loading: true }
@@ -90,24 +91,60 @@ export function useWebhookModel(client, setToast) {
     return { ok: !!r.ok, code: r.code || (r.ok ? null : 'failed'), info: { results: r.results || [] } }
   }
 
+  // the last step: a real event (not a test, not the Prova tab) that arrived in the last hour
+  const finalRun = async () => {
+    const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+    const { data, error } = await supabase.from('wa_webhook_deliveries').select('status, last_code, last_error, code:last_code').eq('client_id', client.id)
+      .eq('is_test', false).neq('status', 'simulated').gte('created_at', since).order('created_at', { ascending: false }).limit(20)
+    if (error) return { ok: false, code: 'error', detail: error.message }
+    if (!data?.length) return { ok: false, code: 'no_event' }
+    if (data.some((d) => d.status === 'delivered')) return { ok: true }
+    if (data.some((d) => ['pending', 'sending'].includes(d.status))) return { ok: false, code: 'pending' }
+    return { ok: false, code: 'failed', info: { delivery: data[0] } }
+  }
+  const active = eps.filter((e) => e.enabled)
+
   return {
     loading: false,
     connected: !!(row?.enabled && eps.some((e) => e.enabled)),
+    startAt: active.length ? 'add' : undefined,
     run: () => runTest(undefined, undefined),
-    slots: {
-      add: (
+    finalRun,
+    flow: {
+      add: ({ next }) => active.length ? (
         <div className="ig-inline-form">
+          <div className="ig-result ok" role="status" style={{ width: '100%' }}>
+            <span className="ig-result-icon" aria-hidden="true">✓</span>
+            <div><b>{active.length === 1 ? 'Indirizzo aggiunto' : `${active.length} indirizzi attivi`}</b>{active.map((e) => <div key={e.id} className="small mono wh-url">{e.url}</div>)}</div>
+          </div>
+          {keyNotice}
+          <button type="button" className="btn primary flow-main-btn" onClick={next}>Avanti</button>
+        </div>
+      ) : (
+        <form className="ig-inline-form" onSubmit={async (e) => { e.preventDefault(); if (await addQuick()) next() }}>
           <div className="field" style={{ marginBottom: 0 }}>
             <label className="label" htmlFor="wh-quick">Indirizzo del webhook</label>
             <input id="wh-quick" className="input mono" autoComplete="off" spellCheck="false" placeholder="https://hooks.zapier.com/hooks/catch/…" value={quick} onChange={(e) => setQuick(e.target.value)} />
+            {quick.trim() && !isHttps(quick) && <div className="hint" style={{ color: 'var(--danger)' }}>Deve iniziare con https:// ed essere copiato intero.</div>}
           </div>
-          <button type="button" className="btn primary" disabled={!!busy || !quick.trim()} onClick={addQuick}>{busy === 'save' ? 'Aggiungo…' : 'Aggiungi'}</button>
-          {eps.length > 0 && <span className="small secondary">{eps.length === 1 ? 'C’è già un indirizzo' : `Ci sono già ${eps.length} indirizzi`}: li trovi nelle Impostazioni qui sotto.</span>}
-          {keyNotice}
-        </div>
+          <button type="submit" className="btn primary flow-main-btn" disabled={!!busy || !isHttps(quick)}>{busy === 'save' ? 'Aggiungo…' : 'Aggiungi e continua'}</button>
+        </form>
       ),
-      test: <TestEvent eps={eps} run={runTest} />,
+      test: ({ next }) => <>{keyNotice}<TestEvent eps={eps} run={runTest} next={next} /></>,
     },
+    doneTitle: active.length === 1 ? 'Gli eventi arrivano al tuo indirizzo' : `Gli eventi arrivano ai tuoi ${active.length} indirizzi`,
+    summary: active.map((e) => e.name || e.url.replace(/^https:\/\//, '').slice(0, 50)).join(' · '),
+    disconnect: eps.length ? {
+      label: 'Scollega il webhook',
+      text: 'Togliamo tutti gli indirizzi e le loro chiavi di firma: non parte più nessun evento. Lo storico degli invii resta 30 giorni.',
+      run: async () => {
+        const ids = eps.map((e) => e.id)
+        if (await persist([], 'Webhook scollegato')) {
+          for (const id of ids) callFunction('actions', { mode: 'delete_secret', client_id: client.id, action_id: row.id, name: `sign_${id}` }).catch(() => {})
+          loadKeys()
+        }
+      },
+    } : null,
     settings: (
       <>
         {!keys.configured && <div className="callout warn small" style={{ marginBottom: 12 }}>Le chiavi di firma non sono ancora attive sulla piattaforma (segreto ACTIONS_SECRET_KEY): i messaggi partono lo stesso, senza firma.</div>}
@@ -122,9 +159,8 @@ export function useWebhookModel(client, setToast) {
         <Signature />
       </>
     ),
-    settingsEmpty: '',
     extras: row ? <Deliveries client={client} reload={reload} onResent={() => setReload((n) => n + 1)} setToast={setToast} eps={eps} /> : null,
-    applyHandoff: (h) => { if (h.webhook_url) { setQuick(h.webhook_url); document.getElementById('wh-quick')?.focus() } },
+    applyHandoff: (h) => { if (!h.webhook_url) return null; setQuick(h.webhook_url); return 'add' },
   }
 }
 
@@ -143,7 +179,7 @@ function NewKey({ k, ep, onClose }) {
 
 function Endpoints({ eps, setEps, keys, makeKey, remove }) {
   const set = (id, patch) => setEps(eps.map((e) => (e.id === id ? { ...e, ...patch } : e)))
-  if (!eps.length) return <p className="secondary small" style={{ margin: 0 }}>Nessun indirizzo: aggiungine uno al passaggio 2 della guida o qui sotto.</p>
+  if (!eps.length) return <p className="secondary small" style={{ margin: 0 }}>Nessun indirizzo: aggiungine uno qui sotto.</p>
   return (
     <div className="wh-eps">
       {eps.map((e, n) => {
@@ -187,13 +223,13 @@ function Endpoints({ eps, setEps, keys, makeKey, remove }) {
   )
 }
 
-function TestEvent({ eps, run }) {
+function TestEvent({ eps, run, next }) {
   const [ep, setEp] = useState('')
   const [event, setEvent] = useState('contact.created')
   const [busy, setBusy] = useState(false)
   const [res, setRes] = useState(null)
   const active = eps.filter((e) => e.enabled)
-  if (!active.length) return <div className="small secondary">Prima aggiungi un indirizzo al passaggio 2.</div>
+  if (!active.length) return <div className="small secondary">Prima aggiungi un indirizzo: torna al passaggio 2.</div>
   const go = async () => {
     setBusy(true); setRes(null)
     try { setRes(await run(ep || undefined, event)) } catch (e) { setRes({ ok: false, info: { results: [{ ok: false, error: e.message }] } }) }
@@ -211,7 +247,9 @@ function TestEvent({ eps, run }) {
         <select className="select" style={{ width: 'auto' }} aria-label="Evento di prova" value={event} onChange={(e) => setEvent(e.target.value)}>
           {EVENTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
-        <button type="button" className="btn primary" disabled={busy} onClick={go}>{busy ? 'Invio…' : 'Invia un evento di prova'}</button>
+        {res?.ok && next
+          ? <button type="button" className="btn primary flow-main-btn" onClick={next}>Avanti</button>
+          : <button type="button" className={`btn ${next ? 'primary flow-main-btn' : 'primary'}`} disabled={busy} onClick={go}>{busy ? 'Invio…' : res && !res.ok ? 'Invia di nuovo' : 'Invia un evento di prova'}</button>}
       </div>
       {res && (
         <div className={`ig-result ${res.ok ? 'ok' : 'ko'}`} role="status">
