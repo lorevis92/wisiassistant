@@ -17,9 +17,8 @@ import { llm } from './common.ts'
 import { faqVisible } from './faq.ts'
 import { LEGACY_LANG, type Lang } from './langs.ts'
 import { tm } from './mail-texts.ts'
-
-/** The report's language as named in the (Italian) instructions to the model. */
-export const LANG_FOR_MODEL: Record<string, string> = { it: 'italiano', en: 'inglese (britannico)', de: 'tedesco', fr: 'francese', es: 'spagnolo' }
+import { inLanguage, LANG_FOR_MODEL } from './lang-check.ts'
+export { LANG_FOR_MODEL }
 
 export const LOW_DATA = { conversations: 20, days: 7 }
 export type Texts = { intro: string; numbers: string; themes: string; faq: string; quality: string; conclusions: string }
@@ -209,7 +208,10 @@ function prompt(i: Inputs, list: string[], keys: (keyof Texts)[], low: boolean, 
     quality: 'qualità delle risposte e lacune dei contenuti: risposte con fonte, domande senza risposta, rimandi agli uffici, informazioni che gli utenti cercano e non trovano sul sito; tono costruttivo e fattuale',
     conclusions: 'una frase su cosa emerge, poi da 2 a 5 priorità come elenco puntato "- ". Ogni priorità è un’azione sui contenuti (informazione da aggiungere o chiarire sul sito, pagina o documento cercato e non trovato, link da correggere, percorso verso gli uffici poco chiaro, domanda ricorrente senza risposta) e cita tra parentesi l’esempio concreto dei DATI da cui nasce (la domanda, la pagina o il tema). Se nei DATI non c’è nulla di concreto, scrivi meno priorità o nessuna',
   }
-  return `Scrivi i testi per il cliente finale "${name}" sull'uso del suo assistente virtuale nel periodo ${i.label}.
+  const langName = LANG_FOR_MODEL[i.lang || LEGACY_LANG]
+  return `${i.lang && i.lang !== LEGACY_LANG ? `LINGUA DEI TESTI: ${langName.toUpperCase()}. Tutti i valori del JSON vanno scritti in ${langName}, anche se queste istruzioni e i dati sono in italiano.
+
+` : ''}Scrivi i testi per il cliente finale "${name}" sull'uso del suo assistente virtuale nel periodo ${i.label}.
 I testi parlano SOLO del servizio, del sito e dei contenuti di ${name} e di ciò che emerge dalle conversazioni degli utenti.
 
 SEZIONI E DATI DISPONIBILI (sono gli unici a cui puoi fare riferimento):
@@ -229,7 +231,9 @@ Rispondi SOLO con JSON con queste chiavi (Markdown semplice; stringa vuota se no
 {${keys.map((k) => `"${k}": "${spec[k]}"`).join(',\n ')}}
 
 DATI:
-${JSON.stringify(data, null, 1)}`
+${JSON.stringify(data, null, 1)}${i.lang && i.lang !== LEGACY_LANG ? `
+
+Ricorda: scrivi tutti i testi in ${langName}, non in italiano.` : ''}`
 }
 
 const parse = (text: string) => {
@@ -259,7 +263,9 @@ export async function writeTexts(i: Inputs) {
   }
   const issuesOf = (t: Texts) => keys.flatMap((k) => checkText(k, t[k], ctx).map((x) => ({ section: k, ...x })))
 
-  let texts = pick(parse((await llm(model, [{ role: 'user', content: base }], { temperature: 0.3, max_tokens: 2500 })).text))
+  const L = i.lang || LEGACY_LANG
+  // the texts in the report's language, translated when the model answered in Italian anyway (lang-check.ts)
+  let texts = await inLanguage(model, L, pick(parse((await llm(model, [{ role: 'user', content: base }], { temperature: 0.3, max_tokens: 2500 })).text)))
   let issues = issuesOf(texts)
   let regenerated = false
   if (issues.length) {
@@ -269,7 +275,7 @@ export async function writeTexts(i: Inputs) {
 
 ATTENZIONE: una prima versione conteneva frasi non ammesse. Riscrivi tutti i testi rispettando i divieti. Frasi da non ripetere (né in altra forma):
 ${issues.map((x) => `- "${x.sentence}" (${x.why})`).join('\n')}`
-      const again = pick(parse((await llm(model, [{ role: 'user', content: fix }], { temperature: 0.2, max_tokens: 2500 })).text))
+      const again = await inLanguage(model, L, pick(parse((await llm(model, [{ role: 'user', content: fix }], { temperature: 0.2, max_tokens: 2500 })).text)))
       const left = issuesOf(again)
       if (left.length <= issues.length) { texts = again; issues = left }
     } catch (e) { console.warn('report texts regeneration', (e as Error).message) }
@@ -278,7 +284,6 @@ ${issues.map((x) => `- "${x.sentence}" (${x.why})`).join('\n')}`
   const removed = issues.map((x) => ({ section: x.section, sentence: x.sentence, why: x.why }))
   for (const k of keys) texts[k] = removeSentences(texts[k], removed.filter((x) => x.section === k).map((x) => x.sentence))
   if (low && keys.includes('conclusions')) {
-    const L = i.lang || LEGACY_LANG
     const note = tm(L, 'rp_low_note', {
       conv: i.s.conversations === 1 ? tm(L, 'rp_one_conv') : tm(L, 'rp_n_conv', { n: i.s.conversations }),
       days: i.days === 1 ? tm(L, 'rp_one_day') : tm(L, 'rp_n_days', { n: i.days }),

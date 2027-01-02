@@ -21,6 +21,7 @@ import { embed, llm } from './common.ts'
 import { applyReplacements, detectPersonal } from './anonymize.ts'
 import { LEGACY_LANG } from './langs.ts'
 import { tm } from './mail-texts.ts'
+import { inLanguage } from './lang-check.ts'
 
 /** The Italian instructions name the language the titles must be written in. */
 const LANG_NAME: Record<string, string> = { it: 'italiano', en: 'inglese (britannico)', de: 'tedesco', fr: 'francese', es: 'spagnolo' }
@@ -132,6 +133,11 @@ ${groups.map((g) => `${g.id} (${g.size} domande): ${g.samples.map((s) => `"${s}"
   const j = parse(r.text)
   const out: Record<string, { title: string; category: string | null; kind: string }> = {}
   for (const g of j.groups || []) if (g?.id) out[g.id] = { title: clean(g.title).slice(0, 70), category: g.category ? clean(g.category).slice(0, 60) : null, kind: g.kind || 'question' }
+  // titles (and free categories) in the requested language, translated when the model wrote them in Italian; categories
+  // chosen from the report's themes are already in its language and must stay exactly as written
+  const ids = Object.keys(out)
+  const tr = await inLanguage(FAQ_MODEL, lang, Object.fromEntries(ids.flatMap((id) => [[`t_${id}`, out[id].title], ...(!categories.length && out[id].category ? [[`c_${id}`, out[id].category as string]] : [])])))
+  for (const id of ids) { out[id].title = String(tr[`t_${id}`] || out[id].title).slice(0, 70); if (tr[`c_${id}`]) out[id].category = String(tr[`c_${id}`]).slice(0, 60) }
   return { names: out, tokens_in: Number(r.tokens_in) || 0, tokens_out: Number(r.tokens_out) || 0 }
 }
 

@@ -13,7 +13,7 @@ import { buildExample, pickExamples, scoreConversations } from './report-example
 import { buildFaq, faqVisible, logFaqUsage } from './faq.ts'
 import { LEGACY_LANG, localeOf, type Lang } from './langs.ts'
 import { tm } from './mail-texts.ts'
-import { LANG_FOR_MODEL } from './report-text.ts'
+import { inLanguage, LANG_FOR_MODEL } from './lang-check.ts'
 
 const PAGE = 1000
 async function fetchAll(make: (from: number, to: number) => any) {
@@ -183,6 +183,9 @@ ${sample.map((q, i) => `${i}. ${q}`).join('\n')}`,
   }], { temperature: 0, max_tokens: 3000 })
   const j = json(r.text)
   const cats = (j.categories || []).slice(0, 8).map((c: any) => ({ name: String(c.name || '').slice(0, 60), description: String(c.description || '').slice(0, 300), count: 0 }))
+  // names and descriptions in the report's language, translated when the model wrote them in Italian (lang-check.ts)
+  const tr = await inLanguage(model, lang, Object.fromEntries(cats.flatMap((c: any, k: number) => [[`n${k}`, c.name], [`d${k}`, c.description]])))
+  cats.forEach((c: any, k: number) => { c.name = String(tr[`n${k}`] || c.name).slice(0, 60); c.description = String(tr[`d${k}`] || c.description).slice(0, 300) })
   const assign: number[] = Array.isArray(j.assign) ? j.assign : []
   let other = 0, classified = 0
   const byId: Record<string, number> = {} // conversation → category index (for the examples' themes)

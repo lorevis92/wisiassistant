@@ -455,7 +455,7 @@ function SectionsEditor({ report, setText, setTheme, setEdit, setToast, disabled
   const cats = report.content?.themes?.categories || []
   return (
     <div className="col" style={{ gap: 4 }}>
-      <div className="hint" style={{ marginTop: 0 }}>Testi generati dai dati di {report.content?.period?.label || 'questo periodo'}: puoi correggerli prima dell’approvazione. Markdown semplice: **grassetto**, elenchi con “- ”, link [testo](https://…).</div>
+      <div className="hint" style={{ marginTop: 0 }}><b>Lingua del report: {langName(report.content?.lang || 'it')}</b> (testi, titoli, grafici e PDF). Testi generati dai dati di {report.content?.period?.label || 'questo periodo'}: puoi correggerli prima dell’approvazione. Markdown semplice: **grassetto**, elenchi con “- ”, link [testo](https://…).</div>
       <TextCheck check={report.content?.text_check} />
       {TEXTS.map(([k, label, hint]) => (
         <div className="field" key={k}>

@@ -16,7 +16,8 @@
  */
 import { llm } from './common.ts'
 import { applyReplacements, detectPersonal, mergeReplacements, PLACEHOLDER, type Replacement } from './anonymize.ts'
-import { LANG_FOR_MODEL, removeSentences, sentenceProblems } from './report-text.ts'
+import { removeSentences, sentenceProblems } from './report-text.ts'
+import { inLanguage, LANG_FOR_MODEL } from './lang-check.ts'
 import { LEGACY_LANG } from './langs.ts'
 
 export const AUTO_EXAMPLES = 3
@@ -100,7 +101,7 @@ ${anon()}`,
       .filter((p: any) => typeof p?.text === 'string' && p.text.trim().length >= 3 && joined.includes(p.text.trim().toLowerCase())) // only what is really there
       .map((p: any) => ({ original: p.text.trim(), type: PLACEHOLDER[p.type] ? p.type : 'other', placeholder: PLACEHOLDER[p.type] || PLACEHOLDER.other, enabled: true, auto: true }))
     reps = mergeReplacements(reps, extra)
-    summary = applyReplacements(String(j.summary || '').trim(), reps)
+    summary = applyReplacements((await inLanguage(client.model || 'anthropic/claude-sonnet-5-5', lang, { s: String(j.summary || '').trim() })).s, reps)
     const bad = summary.split(/(?<=[.!?])\s+/).filter((s) => sentenceProblems(s, ALL_ON).length)
     summary = removeSentences(summary, bad)
     language = /^[a-z]{2}$/.test(String(j.language || '')) ? String(j.language) : null
