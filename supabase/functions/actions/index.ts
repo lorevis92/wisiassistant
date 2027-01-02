@@ -225,7 +225,7 @@ Deno.serve(async (req) => {
             if (info.password !== undefined && (row.config?.password === true) !== info.password) {
               await sb.from('wa_actions').update({ config: { ...(row.config || {}), password: info.password } }).eq('id', row.id)
             }
-            return json({ ok: true, info: { name: info.name, url: info.url, password: info.password === true, scopes: info.scopes, extra: info.scopes.filter((x) => x !== 'read_products'), seen: products.length, online: products.filter((p) => p.on_sale).length, available: products.filter((p) => p.on_sale && p.available).length, sellable: products.filter((p) => sellable(p, cap)).length } })
+            return json({ ok: true, info: { name: info.name, url: info.url, password: info.password === true, plan: info.plan || '', orders_maybe_off: !info.partner && /trial|inactive|paused|frozen|cancel|prova/i.test(info.plan || ''), scopes: info.scopes, extra: info.scopes.filter((x) => x !== 'read_products'), seen: products.length, online: products.filter((p) => p.on_sale).length, available: products.filter((p) => p.on_sale && p.available).length, sellable: products.filter((p) => sellable(p, cap)).length } })
           }
           const max = Number(b.max_price)
           const { shop, products, alternatives } = await shopifyProvider.search(conn, { keywords: String(b.keywords || '').slice(0, 200), max_price: Number.isFinite(max) && max > 0 ? max : null, limit: 24 })

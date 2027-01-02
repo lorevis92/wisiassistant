@@ -196,13 +196,27 @@ async function passwordProtected(shop: string): Promise<boolean | undefined> {
   }
 }
 
+/**
+ * The shop's plan (Shop.plan: publicDisplayName "Trial", "Inactive", "Paused"…, partnerDevelopment), read apart so
+ * that a shop refusing it does not break the connection. A shop on a free trial or without a plan can show
+ * "This store is not yet configured to accept orders" at the checkout: Shopify gives no field that says it for sure,
+ * so this is only a notice for the owner.
+ */
+async function planOf(conn: ShopConn): Promise<{ plan?: string; partner?: boolean }> {
+  try {
+    const d = await gql(conn, `{ shop { plan { publicDisplayName partnerDevelopment } } }`)
+    const p = d?.shop?.plan
+    return p ? { plan: String(p.publicDisplayName || ''), partner: p.partnerDevelopment === true } : {}
+  } catch { return {} }
+}
+
 export const shopifyProvider: ShopProvider = {
   kind: 'shopify',
   label: 'Shopify',
 
   async info(conn) {
     const d = await gql(conn, `{ ${SHOP} currentAppInstallation { accessScopes { handle } } products(first: 1) { nodes { id } } }`)
-    return { ...shopOf(d, conn), password: await passwordProtected(conn.config?.shop), scopes: (d?.currentAppInstallation?.accessScopes || []).map((s: any) => String(s.handle)) }
+    return { ...shopOf(d, conn), password: await passwordProtected(conn.config?.shop), ...(await planOf(conn)), scopes: (d?.currentAppInstallation?.accessScopes || []).map((s: any) => String(s.handle)) }
   },
 
   async search(conn, q): Promise<Found> {

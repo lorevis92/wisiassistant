@@ -48,7 +48,7 @@ export type Product = {
   variants: ProductVariant[]
 }
 
-export type ShopInfo = { name: string; url: string; currency: string; password?: boolean }
+export type ShopInfo = { name: string; url: string; currency: string; password?: boolean; plan?: string; partner?: boolean }
 
 export type Search = { keywords?: string; max_price?: number | null; min_price?: number | null; limit?: number }
 /**
