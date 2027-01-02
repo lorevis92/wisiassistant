@@ -1,4 +1,15 @@
 # Vercel deploys only the Vite frontend (+ widget/). The crawler runs on Railway/Render,
 # Edge Functions and migrations are deployed to Supabase.
 crawler/
-supabase/
+
+# Supabase stays out, except the text files the app imports (languages, email / report texts, portal texts):
+# without them `npm run build` fails on Vercel ("Could not resolve ../../supabase/functions/_shared/langs.ts").
+# A new file of _shared imported by src/ must be added here too.
+supabase/*
+!supabase/functions/
+supabase/functions/*
+!supabase/functions/_shared/
+supabase/functions/_shared/*
+!supabase/functions/_shared/langs.ts
+!supabase/functions/_shared/mail-texts.ts
+!supabase/functions/_shared/portal-texts.ts
