@@ -28,11 +28,27 @@ export default function ChatThread({ messages, showTime = true, showWhy = false 
 
 const STATE = { pending: 'In attesa di conferma', done: 'Confermato', cancelled: 'Annullato', expired: 'Scaduto', failed: 'Non riuscito' }
 
-/** What the visitor saw under an answer (actions, migration 0036): choices, cards, the summary to confirm and its outcome. */
+/** What the visitor saw under an answer (actions, migration 0036): choices, cards, products, the summary to confirm and its outcome. */
 function MessageBlocks({ blocks }) {
   return (
     <div className="msg-blocks">
       {blocks.map((b, i) => {
+        if (b.type === 'products') {
+          return (
+            <div key={i} className="msg-products">
+              {(b.items || []).map((p) => (
+                <a key={p.id || p.url} className="msg-product" href={p.url} target="_blank" rel="noopener">
+                  {p.image ? <img src={p.image} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="msg-product-ph" aria-hidden="true" />}
+                  <span className="msg-product-text">
+                    <b>{p.title}</b>
+                    <span className="small">{p.price}{p.was ? <s className="secondary"> {p.was}</s> : null} · {p.stock}</span>
+                    {(p.options || []).map((o) => <span key={o.name} className="small secondary">{o.name}: {o.values.map((x) => x.v).join(', ')}</span>)}
+                  </span>
+                </a>
+              ))}
+            </div>
+          )
+        }
         if (b.type === 'choices') return <div key={i} className="msg-choices">{(b.items || []).map((c) => <span key={c.label}>{c.label}</span>)}</div>
         if (b.type === 'card' || b.type === 'confirm') {
           return (

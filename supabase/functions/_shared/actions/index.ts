@@ -4,13 +4,15 @@ import { notifyOwnerMail, nt, type OwnerNotice } from './mail.ts'
 import { type After, type Block, cleanAfter, cleanBlocks, hasButtons } from './blocks.ts'
 import { bookingAction } from './booking.ts'
 import { apiAction } from './api.ts'
+import { commerceAction } from './commerce/action.ts'
+import { shopifyProvider } from './commerce/shopify.ts'
 import { emit } from './events.ts'
 
 /**
  * AZIONI: what the assistant can DO during a conversation, through the model's tool calling.
  *
  * Generic on purpose: an action is an ActionDef (below) registered in ACTIONS, configured per assistant in wa_actions
- * (migration 0036) from Impostazioni › Azioni. Today: 'booking' (Google Calendar). Designed for what comes next
+ * (migration 0036) from Integrazioni. Today: 'booking' (Google Calendar), 'api', 'shopify' (products, commerce/). Designed for what comes next
  * (webhooks and custom APIs, Shopify / WooCommerce products and orders, Stripe payments, refunds approved by the owner,
  * files and photos): each brings its tools, its part of the prompt, its execution, and reuses all the rest:
  *
@@ -69,7 +71,7 @@ export interface ActionDef {
 }
 
 /** Actions that give the assistant tools. 'webhook' rows (events.ts) are not here: they add no tools and no prompt. */
-export const ACTIONS: Record<string, ActionDef> = { booking: bookingAction, api: apiAction }
+export const ACTIONS: Record<string, ActionDef> = { booking: bookingAction, api: apiAction, shopify: commerceAction(shopifyProvider) }
 
 const PENDING_MINUTES = 30
 

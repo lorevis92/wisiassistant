@@ -322,6 +322,23 @@ function styles(w, mode) {
 .bcard.ok{border-color:color-mix(in srgb,var(--c) 55%,var(--line))}
 .bcard.ok b::before{content:'✓ ';color:var(--c)}
 .bcard.muted{opacity:.85}
+.prods{display:flex;flex-direction:column;gap:8px}
+.prod{display:grid;grid-template-columns:88px 1fr;gap:12px;border:1px solid var(--line);border-radius:16px;padding:10px;background:var(--bg);color:var(--ink);font-size:14px;line-height:1.4}
+.prod .ph{width:88px;height:88px;border-radius:11px;background:var(--soft);overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.prod .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.prod .inf{min-width:0;display:flex;flex-direction:column;gap:3px}
+.prod .nm{font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.prod .pr{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;font-variant-numeric:tabular-nums}
+.prod .pr b{font-weight:650}
+.prod .pr s{color:var(--muted);font-size:12.5px}
+.prod .st{font-size:12.5px;color:var(--ink2)}
+.prod .st::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:1px;background:var(--c)}
+.prod.out .st::before{background:var(--muted)}
+.prod .op{font-size:12.5px;color:var(--ink2);overflow-wrap:anywhere}
+.prod .op i{font-style:normal;color:var(--muted);text-decoration:line-through}
+.prod .go{grid-column:1/-1;display:block;text-align:center;padding:9px 12px;border-radius:999px;background:var(--cg);color:var(--on);font-weight:600;font-size:14px;text-decoration:none}
+.prod .go:hover{filter:brightness(1.05)}
+.prod .go:focus-visible{outline:2px solid var(--c);outline-offset:2px}
 .bconfirm .acts{display:flex;gap:8px;margin-top:10px}
 .bconfirm .acts button{flex:1;padding:9px 12px;border-radius:999px;font-weight:600;font-size:14px;border:1px solid var(--line);background:var(--soft);color:var(--ink)}
 .bconfirm .acts .yes{background:var(--cg);color:var(--on);border-color:transparent}
@@ -885,6 +902,28 @@ export function mountChat(host, opts) {
         const d = document.createElement('div')
         d.className = `bcard ${blk.tone || ''}`
         d.innerHTML = `<b>${esc(blk.title)}</b><ul>${(blk.lines || []).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
+        box.appendChild(d)
+      } else if (blk.type === 'products' && Array.isArray(blk.items) && blk.items.length) {
+        // product cards of a connected shop: photo, name, price (read from the shop at that moment), availability,
+        // variants and the product page, opened in a new tab
+        const d = document.createElement('div')
+        d.className = 'prods'
+        d.setAttribute('role', 'list')
+        for (const p of blk.items) {
+          if (!/^https:\/\//.test(p.url || '')) continue
+          const c = document.createElement('div')
+          c.className = `prod${p.available === false ? ' out' : ''}`
+          c.setAttribute('role', 'listitem')
+          const img = /^https:\/\//.test(p.image || '') ? `<img src="${esc(p.image)}" alt="${esc(p.alt || p.title)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 8h14l-1.2 11.5H6.2z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/></svg>'
+          const opts = (p.options || []).map((o) => `<div class="op">${esc(o.name)}: ${(o.values || []).map((x) => (x.ok ? esc(x.v) : `<i>${esc(x.v)}</i>`)).join(', ')}</div>`).join('')
+          c.innerHTML = `<div class="ph">${img}</div><div class="inf"><div class="nm">${esc(p.title)}</div><div class="pr"><b>${esc(p.price)}</b>${p.was ? `<s>${esc(p.was)}</s>` : ''}</div><div class="st">${esc(p.stock)}</div>${opts}</div>`
+          const a = document.createElement('a')
+          a.className = 'go'; a.href = p.url; a.target = '_blank'; a.rel = 'noopener'
+          a.textContent = `${p.button || 'Vedi il prodotto'} ↗`
+          a.setAttribute('aria-label', `${p.button || 'Vedi il prodotto'}: ${p.title}`)
+          c.appendChild(a)
+          d.appendChild(c)
+        }
         box.appendChild(d)
       } else if (blk.type === 'confirm') {
         if (shownLater(m, blk.run_id)) continue // the same summary is shown again further down: only that copy stays

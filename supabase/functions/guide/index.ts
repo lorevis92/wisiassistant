@@ -17,13 +17,15 @@ import { serviceAccount } from '../_shared/actions/gcal.ts'
  * Deploy: supabase functions deploy guide --no-verify-jwt
  */
 
-const SHARE = new Set(['sito', 'telegram', 'whatsapp', 'google-calendar', 'webhook', 'api'])
+const SHARE = new Set(['sito', 'telegram', 'whatsapp', 'google-calendar', 'webhook', 'api', 'shopify'])
 const HANDOFF: Record<string, Record<string, RegExp>> = {
   'google-calendar': { calendar_id: /^[^\s<>"']{3,300}$/ },
   telegram: { bot_token: /^\d{4,15}:[A-Za-z0-9_-]{20,80}$/ },
   whatsapp: { phone_id: /^\d{5,40}$/, token: /^[A-Za-z0-9_\-.|]{20,1000}$/ },
   sito: {},
   webhook: { webhook_url: /^https:\/\/[^\s<>"']{4,500}$/ },
+  // the shop's address and the app's Client ID only: the Client secret is typed in the app, never sent through here
+  shopify: { shop_domain: /^[A-Za-z0-9][A-Za-z0-9.-]{0,80}(\.myshopify\.com)?$/, app_client_id: /^[A-Za-z0-9_-]{8,200}$/ },
   api: { api_url: /^https:\/\/[^\s<>"']{4,500}$/, docs_url: /^https?:\/\/[^\s<>"']{4,500}$/ },
 }
 const verifyToken = () => Deno.env.get('META_VERIFY_TOKEN') || 'wisi-assistant'

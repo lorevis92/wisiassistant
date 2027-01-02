@@ -761,6 +761,133 @@ export function apiError(r) {
   return 'connessione non riuscita'
 }
 
+// ------------------------------------------------------------------ Shopify
+
+/** Connected = switched on, with a shop that answered when it was connected (actions shop_connect). */
+export const shopifyConnected = (row) => !!row?.enabled && !!row?.config?.shop && row.config?.capabilities?.search !== false
+
+/** A Shopify answer (connect, check, test search) in words. */
+export function shopError(r) {
+  const c = String(r?.code || '')
+  return ({
+    bad_shop: 'L’indirizzo del negozio non è giusto: serve quello che finisce con .myshopify.com (in Shopify: Impostazioni › Domini).',
+    missing: 'Mancano dei dati: indirizzo del negozio, Client ID e Client secret.',
+    bad_token: 'Il token non sembra un token Admin API: inizia con shpat_ ed è lungo. Copialo di nuovo, intero.',
+    auth: 'Shopify non accetta le credenziali: ricopia Client ID e Client secret dalle Impostazioni dell’app e controlla che l’app sia installata sul negozio.',
+    not_permitted: 'L’app non è dello stesso negozio: va creata dal Dev Dashboard aperto dal pannello di questo negozio, non da un altro account (per esempio quello di un’agenzia).',
+    scope: 'L’app non ha il permesso di leggere i prodotti: nella versione dell’app aggiungi read_products, premi Rilascia e collega di nuovo.',
+    not_found: 'Non troviamo il negozio: controlla l’indirizzo .myshopify.com.',
+    timeout: 'Shopify non ha risposto entro 8 secondi: riprova tra poco.',
+    rate: 'Shopify ha ricevuto troppe richieste in poco tempo: riprova tra un minuto.',
+    secrets_off: 'Le credenziali cifrate non sono ancora attive sulla piattaforma (segreto ACTIONS_SECRET_KEY).',
+    none: 'Il negozio non è ancora collegato: completa il passaggio 5.',
+    unavailable: 'Shopify non risponde in questo momento: riprova tra poco.',
+  })[c] || 'Il collegamento non è riuscito: riprova tra poco.'
+}
+
+const DEV = 'dev.shopify.com/dashboard'
+const shopify = {
+  key: 'shopify', group: 'azioni', name: 'Shopify', tint: '#5E8E3E', shareable: true, shareWhat: 'il negozio',
+  tagline: 'L’assistente cerca i prodotti del negozio e li mostra in chat, con prezzo e disponibilità del momento.',
+  status: (s) => (shopifyConnected(s.actions?.shopify) ? 'connected' : 'todo'),
+  guide: {
+    why: 'Quando un cliente chiede «avete una borsa nera?» o «un regalo sotto i 50 euro», l’assistente cerca nel negozio in quel momento e propone pochi prodotti adatti, con foto, prezzo, disponibilità e varianti. Un pulsante apre la pagina del prodotto, dove si compra come sempre. Prezzi e disponibilità li legge dal negozio: non li inventa mai.',
+    example: 'Una cliente scrive «cerco un regalo per mia mamma, sui 40 euro». L’assistente le mostra una candela profumata, un foulard e una tazza dipinta a mano, tutti disponibili e sotto i 40 euro; lei apre il foulard e lo compra.',
+    needs: [
+      'Un negozio Shopify (va bene anche un negozio di prova gratuito) e l’accesso come titolare, o con il permesso «Sviluppatore di app»',
+      'Dieci minuti, la prima volta',
+    ],
+    steps: (v, mode) => [
+      {
+        id: 'dash', title: 'Apri il Dev Dashboard dal tuo negozio',
+        body: <>Accedi al pannello di Shopify del negozio. In alto a destra premi sul {b('nome del negozio')} e poi su {b('Dev Dashboard')}. In alternativa: {b('Impostazioni › App › Sviluppa app')}. Si apre <code className="ig-code">{DEV}</code>. È importante partire da qui: l’app deve essere dello stesso negozio.</>,
+        art: (
+          <Art label="Il pannello di Shopify: menu del negozio con la voce Dev Dashboard">
+            <Win url="admin.shopify.com/store/il-tuo-negozio" side={<Side items={['Home', 'Ordini', 'Prodotti', 'Clienti', 'Negozio online', 'Impostazioni']} />}>
+              <Menu items={['Il tuo negozio', 'Gestisci account', { t: 'Dev Dashboard', hl: true }, 'Esci']} />
+            </Win>
+          </Art>
+        ),
+      },
+      {
+        id: 'create', title: 'Crea l’app dell’assistente',
+        body: <>Nel Dev Dashboard apri {b('App')} e premi {b('Crea app')}, poi {b('Inizia dal Dev Dashboard')}. Dai un nome che riconosci, per esempio «Assistente», e premi {b('Crea')}. Non serve scrivere codice: l’app serve solo a dare all’assistente una chiave di lettura.</>,
+      },
+      {
+        id: 'scope', title: 'Dai solo il permesso di leggere i prodotti',
+        body: <>Si apre la pagina {b('Versioni')}. Nel campo {b('URL app')} incolla l’indirizzo qui sotto. In {b('Ambiti')} (Scopes) scrivi <code className="ig-code">read_products</code> e nient’altro: l’assistente può solo leggere i prodotti, non vede ordini né clienti e non modifica niente. Lascia vuoti gli indirizzi di reindirizzamento e premi {b('Rilascia')}.</>,
+        copy: [{ label: 'URL app', value: 'https://www.wisiagent.com' }, { label: 'Ambiti', value: 'read_products' }],
+        art: (
+          <Art label="La versione dell’app: URL app e l’ambito read_products, poi Rilascia">
+            <Win url={DEV}>
+              <H>Crea una versione</H>
+              <Field label="URL app" value="https://www.wisiagent.com" mono />
+              <Field label="Ambiti" value="read_products" mono hl />
+              <Row end><Btn primary hl>Rilascia</Btn></Row>
+            </Win>
+          </Art>
+        ),
+      },
+      {
+        id: 'install', title: 'Installa l’app sul negozio',
+        body: <>Torna alla pagina dell’app. Nel riquadro {b('Installazioni')} premi {b('Installa app')}, scegli il tuo negozio e conferma con {b('Installa')}. Shopify ti mostra il permesso che chiede l’app: «Leggere i prodotti». Se l’app non è installata, il collegamento non funziona.</>,
+      },
+      mode === 'app'
+        ? {
+            id: 'connect', title: 'Collega il negozio, scegli cosa può fare, salva',
+            body: <>Nell’app apri {b('Impostazioni')}: nel riquadro {b('Credenziali')} trovi {b('Client ID')} e {b('Client secret')}. Copiali qui sotto con l’indirizzo del negozio e premi {b('Collega il negozio')}. Poi scegli cosa può fare l’assistente e premi {b('Salva')}. Se hai già un’app personalizzata creata prima del 2026, puoi usare il suo token Admin API (shpat_…).</>,
+            slot: 'wizard',
+          }
+        : {
+            id: 'send', title: 'Manda l’indirizzo e il Client ID a chi gestisce l’assistente',
+            body: <>Nell’app apri {b('Impostazioni › Credenziali')}. Copia il {b('Client ID')} e l’indirizzo del negozio (finisce con .myshopify.com) nel modulo in fondo alla pagina. Il {b('Client secret')} non scriverlo qui e non mandarlo per email: inseritelo insieme, a voce o in una videochiamata.</>,
+          },
+      {
+        id: 'try', title: 'Provalo in chat',
+        body: <>Apri la scheda {b('Prova')} e scrivi come un cliente: «avete qualcosa da regalare sotto i 30 euro?». Sotto la risposta compaiono le schede dei prodotti. Su Telegram e WhatsApp, dove le schede non si possono mostrare, arrivano come testo con il link. Ogni ricerca è nel registro in fondo a questa pagina.</>,
+        art: (
+          <Art label="La chat: l’assistente propone due prodotti sotto i 30 euro con foto, prezzo e pulsante">
+            <Phone title="Assistente" sub="online">
+              <Bubble me>Un regalo sotto i 30 euro?</Bubble>
+              <Bubble>Ecco due idee, entrambe disponibili:</Bubble>
+              <Bubble hl>Candela al fico · 24,00 € · Disponibile · Vedi il prodotto ↗</Bubble>
+              <Bubble hl>Tazza dipinta · 18,50 € · Disponibile · Vedi il prodotto ↗</Bubble>
+            </Phone>
+          </Art>
+        ),
+      },
+    ],
+    check: {
+      intro: 'Leggiamo il negozio con le credenziali salvate e contiamo i prodotti che l’assistente può mostrare.',
+      ok: (i) => <>Funziona: «{i?.name}» risponde. Tra gli ultimi {i?.seen} prodotti attivi, {i?.online} sono in vendita sul negozio online e {i?.available} sono disponibili.{i?.extra?.length ? ` Attenzione: l’app ha anche i permessi ${i.extra.join(', ')}, che non servono.` : ''}</>,
+      codes: {
+        none: 'Il negozio non è ancora collegato: completa il passaggio 5.',
+        auth: shopError({ code: 'auth' }), scope: shopError({ code: 'scope' }), not_permitted: shopError({ code: 'not_permitted' }),
+        not_found: shopError({ code: 'not_found' }), bad_shop: shopError({ code: 'bad_shop' }), timeout: shopError({ code: 'timeout' }),
+        rate: shopError({ code: 'rate' }), unavailable: shopError({ code: 'unavailable' }),
+        error: 'La verifica non è riuscita: riprova tra poco.',
+      },
+    },
+    troubles: [
+      { q: 'Non trovo la voce Dev Dashboard o «Sviluppa app»', a: 'Serve l’accesso come titolare del negozio, oppure un collaboratore con il permesso «Sviluppatore di app». Chiedi al titolare di dartelo in Impostazioni › Utenti, o di seguire lui questi passaggi.' },
+      { q: 'Dice che le credenziali non sono valide', a: 'Ricopia Client ID e Client secret dalle Impostazioni dell’app (il secret si mostra con l’icona a forma di occhio). Controlla anche che l’app sia installata sul negozio: passaggio 4.' },
+      { q: 'Dice che l’app non è dello stesso negozio', a: 'Shopify lascia usare questo collegamento solo alle app della stessa organizzazione del negozio. Se l’app l’ha creata un’agenzia dal suo account, rifalla partendo dal pannello del negozio (passaggio 1).' },
+      { q: 'Dice che manca il permesso di leggere i prodotti', a: 'Nella pagina Versioni dell’app aggiungi read_products negli Ambiti e premi Rilascia. Se Shopify lo chiede, approva l’aggiornamento nel negozio. Poi premi di nuovo «Collega il negozio».' },
+      { q: 'Un prodotto non compare mai', a: 'L’assistente mostra solo i prodotti attivi e in vendita sul canale Negozio online. Gli esauriti compaiono solo se hai acceso «Mostrare anche i prodotti esauriti». Se il nome è molto diverso da come lo cerca un cliente, aggiungi tag o una categoria al prodotto.' },
+      { q: 'Il prezzo in chat è diverso da quello sul sito', a: 'L’assistente legge il prezzo del prodotto in quel momento, nella valuta principale del negozio. Sconti automatici al carrello, codici sconto e prezzi di altri mercati o valute li vede solo il checkout.' },
+      { q: 'Cosa succede se Shopify non risponde?', a: 'L’assistente lo dice al cliente, non dà prezzi né disponibilità e propone di riprovare o di guardare sul sito. Il motivo preciso è nel registro qui sotto.' },
+      { q: 'Ho un’app personalizzata vecchia, con un token shpat_', a: 'Le app create nel pannello di Shopify prima del 2026 continuano a funzionare: al passaggio 5 scegli «Ho già un token Admin API». Controlla che abbia solo il permesso di lettura dei prodotti.' },
+    ],
+    handoff: {
+      intro: 'Incolla l’indirizzo del negozio e il Client ID dell’app. Il Client secret non scriverlo qui.',
+      fields: [
+        { key: 'shop_domain', label: 'Indirizzo del negozio', placeholder: 'nome-negozio.myshopify.com', pattern: /^[A-Za-z0-9][A-Za-z0-9.-]{0,80}(\.myshopify\.com)?$/, bad: 'Serve l’indirizzo che finisce con .myshopify.com.' },
+        { key: 'app_client_id', label: 'Client ID', placeholder: 'es. 3f9a…', pattern: /^[A-Za-z0-9_-]{8,200}$/, bad: 'Copia il Client ID intero, senza spazi.' },
+      ],
+    },
+  },
+}
+
 // ------------------------------------------------------------------ in arrivo
 
 const soon = (key, group, name, tagline) => ({ key, group, name, tagline, soon: true, status: () => 'soon' })
@@ -783,8 +910,7 @@ export const INTEGRATIONS = [
   site, pageChat, telegram, whatsapp, metaChannel('instagram', 'Instagram'), metaChannel('messenger', 'Messenger'),
   soon('email', 'canali', 'Email', 'Risposte alle email che arrivano alla tua casella.'),
   calendar,
-  webhook, api,
-  soon('shopify', 'azioni', 'Shopify', 'Prodotti, disponibilità e stato degli ordini del tuo negozio.'),
+  webhook, api, shopify,
   soon('woocommerce', 'azioni', 'WooCommerce', 'Prodotti e ordini del negozio WordPress.'),
   soon('stripe', 'azioni', 'Stripe', 'Link di pagamento per caparre e servizi, direttamente in chat.'),
   soon('rimborsi', 'azioni', 'Rimborsi', 'Richieste di rimborso che partono solo dopo la tua approvazione.'),

@@ -4,6 +4,8 @@
  * renders them), stored in wa_messages.blocks. Reusable by every action:
  *  - choices  { items: [{ label, value }] }                    quick replies: a tap sends `value` as the visitor's message
  *  - card     { title, lines[], tone?: 'ok' | 'muted' | 'warn' } an information card (a booking, an order…)
+ *  - products { shop, items: [{ id, title, url, image, alt, price, was, stock, available, options, button }] } product cards
+ *             of a connected shop (commerce/action.ts): strings already in the visitor's language, read from the shop
  *  - confirm  { run_id, title, lines[], confirm, cancel, status, after? } the summary to confirm before anything real
  *             happens; status: pending | done | cancelled | failed | expired. Once done it becomes the receipt:
  *             after = { label ("Confermato"), code, code_label ("Codice AB12"), actions: follow-up choices (Sposta, Cancella) }
@@ -12,8 +14,16 @@
  */
 export type Choice = { label: string; value: string }
 export type After = { label?: string; code?: string; code_label?: string; actions?: Choice[] }
+export type ProductItem = {
+  id: string; title: string; url: string; image: string | null; alt: string
+  price: string; was: string; stock: string; available: boolean
+  options: { name: string; values: { v: string; ok: boolean }[] }[]
+  button: string
+}
+export type ProductsBlock = { type: 'products'; shop: string; items: ProductItem[] }
 export type Block =
   | { type: 'choices'; items: Choice[] }
+  | ProductsBlock
   | { type: 'card'; title: string; lines: string[]; tone?: 'ok' | 'muted' | 'warn' }
   | { type: 'confirm'; run_id: string; title: string; lines: string[]; confirm: string; cancel: string; status: 'pending' | 'done' | 'cancelled' | 'failed' | 'expired'; after?: After }
 
@@ -71,6 +81,7 @@ const REPLY_YES_NO: Record<string, string> = {
   fr: 'Réponds « oui » pour confirmer ou « non » pour annuler.',
   es: 'Responde «sí» para confirmar o «no» para cancelar.',
 }
+const WAS: Record<string, string> = { it: 'invece di', en: 'was', de: 'statt', fr: 'au lieu de', es: 'antes' }
 const STATUS_WORD: Record<string, Record<string, string>> = {
   it: { done: 'confermato', cancelled: 'annullato', failed: 'non riuscito', expired: 'scaduto', pending: 'in attesa di conferma' },
   en: { done: 'confirmed', cancelled: 'cancelled', failed: 'failed', expired: 'expired', pending: 'waiting for confirmation' },
@@ -84,6 +95,10 @@ export function blocksToText(blocks: Block[] | null | undefined, lang = 'it', fo
   for (const b of blocks) {
     if (b.type === 'choices' && b.items?.length) out.push(b.items.map((c, i) => `${i + 1}. ${c.label}`).join('\n'))
     else if (b.type === 'card') out.push([`**${b.title}**`, ...(b.lines || [])].join('\n'))
+    else if (b.type === 'products' && b.items?.length) {
+      if (forModel) out.push(`[Schede prodotto mostrate all'utente, con i dati letti dal negozio in quel momento: ${b.items.map((p) => `${p.title} (${p.price}${p.was ? `, prima ${p.was}` : ''}, ${p.stock})`).join('; ')}]`)
+      else out.push(b.items.map((p) => [`**${p.title}**`, [p.was ? `${p.price} (${WAS[l] || WAS.it} ${p.was})` : p.price, p.stock].filter(Boolean).join(' · '), ...p.options.map((o) => `${o.name}: ${o.values.filter((x) => x.ok).map((x) => x.v).join(', ')}`), p.url].filter(Boolean).join('\n')).join('\n\n'))
+    }
     else if (b.type === 'confirm') {
       const head = [`**${b.title}**`, ...(b.lines || []).map((x) => `- ${x}`)].join('\n')
       const outcome = b.status !== 'pending' && b.after ? [b.after.label, b.after.code_label].filter(Boolean).join(' · ') : ''
@@ -100,6 +115,15 @@ export function cleanBlocks(blocks: any[]): Block[] {
   return (blocks || []).slice(0, 4).map((b: any) => {
     if (b?.type === 'choices') return { type: 'choices', items: (b.items || []).slice(0, 10).map((c: any) => ({ label: s(c.label, 60), value: s(c.value, 300) })).filter((c: Choice) => c.label && c.value) }
     if (b?.type === 'card') return { type: 'card', title: s(b.title, 120), lines: (b.lines || []).slice(0, 10).map((x: unknown) => s(x, 200)), ...(b.tone ? { tone: b.tone } : {}) }
+    if (b?.type === 'products') {
+      const https = (u: unknown) => (/^https:\/\/[^\s<>"']+$/.test(String(u || '')) ? String(u).slice(0, 600) : null)
+      const items = (b.items || []).slice(0, 4).map((p: any) => ({
+        id: s(p.id, 80), title: s(p.title, 120), url: https(p.url), image: https(p.image), alt: s(p.alt || p.title, 160),
+        price: s(p.price, 40), was: s(p.was, 40), stock: s(p.stock, 60), available: p.available !== false, button: s(p.button, 40),
+        options: (p.options || []).slice(0, 2).map((o: any) => ({ name: s(o.name, 40), values: (o.values || []).slice(0, 10).map((x: any) => ({ v: s(x.v, 40), ok: x.ok !== false })) })),
+      })).filter((p: any) => p.title && p.url)
+      return items.length ? { type: 'products', shop: s(b.shop, 80), items } : null
+    }
     if (b?.type === 'confirm') return { type: 'confirm', run_id: s(b.run_id, 40), title: s(b.title, 120), lines: (b.lines || []).slice(0, 10).map((x: unknown) => s(x, 200)), confirm: s(b.confirm, 40), cancel: s(b.cancel, 40), status: b.status || 'pending', ...(b.after ? { after: cleanAfter(b.after) } : {}) }
     return null
   }).filter(Boolean) as Block[]

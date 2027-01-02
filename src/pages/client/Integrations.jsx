@@ -10,6 +10,7 @@ import { GuideVideo, GuideIntro, GuideSteps, GuideCheck, GuideTroubles, CheckRes
 import { useCalendarModel } from './integrations/calendar'
 import { useWebhookModel } from './integrations/webhook'
 import { useApiModel } from './integrations/api'
+import { useShopifyModel } from './integrations/shopify'
 
 /**
  * Integrazioni: everything that connects the assistant to the outside world, apart from its own settings.
@@ -103,6 +104,7 @@ const MODELS = {
   'google-calendar': (client, reload, setToast) => useCalendarModel(client, setToast),
   webhook: (client, reload, setToast) => useWebhookModel(client, setToast),
   api: (client, reload, setToast) => useApiModel(client, setToast),
+  shopify: (client, reload, setToast) => useShopifyModel(client, setToast),
 }
 
 function Detail({ def, client, reload, summary }) {

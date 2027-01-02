@@ -9,6 +9,9 @@ import { accountLang } from '../_shared/langs.ts'
 import { assistantLang, tm } from '../_shared/mail-texts.ts'
 import { EVENTS, endpointsOf, payloadOf, redeliver, retryDue, rotateKey, sampleData, sendTest } from '../_shared/actions/events.ts'
 import { draftFromText, itemsOf, sayWith, testItem, type ApiItem } from '../_shared/actions/api.ts'
+import { exchange, forgetToken, normalizeShop, shopifyProvider } from '../_shared/actions/commerce/shopify.ts'
+import { connOf, productsBlock } from '../_shared/actions/commerce/action.ts'
+import { ShopError } from '../_shared/actions/commerce/types.ts'
 
 /**
  * Impostazioni › Azioni (members with access to the client). The configuration itself is saved by the app in
@@ -33,6 +36,13 @@ import { draftFromText, itemsOf, sayWith, testItem, type ApiItem } from '../_sha
  *                                                                  of Prova, again at every tick (no call to the system)
  *  - api_draft      { client_id, text, goal }                  → "Incolla e ci pensiamo noi": a draft of the guided form
  *                                                                  (keys are removed before the model reads the text)
+ *  - shop_connect   { client_id, shop, auth: 'client_credentials' | 'token', app_client_id?, secret? } → Shopify: tries
+ *                                                                  the credentials, reads the shop and its permissions,
+ *                                                                  saves them (secret encrypted) in wa_actions 'shopify'
+ *                                                                  (switched on only by the app's "Salva")
+ *  - shop_check     { client_id }                              → reads the shop with the saved credentials
+ *  - shop_search    { client_id, keywords?, max_price? }       → a search as the assistant would do it, with its cards
+ *  - shop_disconnect { client_id }                             → switches off and deletes the credentials (registry kept)
  *  - set_secret     { client_id, action_id, name, value }      → stores an encrypted credential (API keys of the actions)
  *  - delete_secret  { client_id, action_id, name }
  * Deploy: supabase functions deploy actions
@@ -161,6 +171,74 @@ Deno.serve(async (req) => {
         if (text.length < 10) return err('Incolla un esempio di chiamata o un pezzo di documentazione')
         try { return json(await draftFromText(client, text, String(b.goal || ''))) }
         catch (e) { console.error('api draft', (e as Error).message); return json({ ok: false, code: 'model' }) }
+      }
+      case 'shop_connect': {
+        const shop = normalizeShop(String(b.shop || ''))
+        if (!shop) return json({ ok: false, code: 'bad_shop' })
+        if (!secretsConfigured()) return json({ ok: false, code: 'secrets_off' })
+        const auth = b.auth === 'token' ? 'token' : 'client_credentials'
+        const appId = String(b.app_client_id || '').trim().slice(0, 200)
+        const before = await action('shopify')
+        const sameShop = before?.config?.shop === shop && before?.config?.auth === auth && (auth === 'token' || before?.config?.app_client_id === appId)
+        // the secret typed now, or the saved one when only the shop is checked again
+        let secret = String(b.secret || '').trim().slice(0, 4000)
+        const secretName = auth === 'token' ? 'access_token' : 'client_secret'
+        if (!secret && sameShop && before) secret = (await connOf(sb, before).secret()) || ''
+        if (!secret || (auth === 'client_credentials' && !appId)) return json({ ok: false, code: 'missing' })
+        if (auth === 'token' && !/^shp(at|ca|pa)_[A-Za-z0-9]{16,}$/.test(secret)) return json({ ok: false, code: 'bad_token' })
+        try {
+          if (auth === 'client_credentials') await exchange(shop, appId, secret) // clear words for a wrong id or secret
+          const tempId = `check:${client.id}`
+          forgetToken(tempId)
+          const info = await shopifyProvider.info({ actionId: tempId, config: { shop, auth, app_client_id: appId }, secret: async () => secret })
+          forgetToken(tempId)
+          if (!info.scopes.includes('read_products') && info.scopes.length) return json({ ok: false, code: 'scope', info: { scopes: info.scopes } })
+          const config = {
+            ...(before?.config || {}), shop, auth, app_client_id: auth === 'token' ? null : appId,
+            shop_name: info.name, shop_url: info.url, currency: info.currency, scopes: info.scopes, connected_at: new Date().toISOString(),
+          }
+          const { data: row, error } = await sb.from('wa_actions').upsert({ client_id: client.id, kind: 'shopify', enabled: !!before?.enabled, config, updated_at: new Date().toISOString() }, { onConflict: 'client_id,kind' }).select('*').single()
+          if (error) throw new Error(error.message)
+          await saveSecret(sb, row.id, secretName, secret)
+          await sb.from('wa_action_secrets').delete().eq('action_id', row.id).eq('name', auth === 'token' ? 'client_secret' : 'access_token')
+          forgetToken(row.id)
+          const extra = info.scopes.filter((x) => x !== 'read_products')
+          return json({ ok: true, info: { name: info.name, url: info.url, currency: info.currency, scopes: info.scopes, extra }, row })
+        } catch (e) {
+          if (e instanceof ShopError) return json({ ok: false, code: e.code, detail: e.message })
+          throw e
+        }
+      }
+      case 'shop_check':
+      case 'shop_search': {
+        const row = await action('shopify')
+        if (!row?.config?.shop) return json({ ok: false, code: 'none' })
+        const conn = connOf(sb, row)
+        try {
+          if (b.mode === 'shop_check') {
+            const info = await shopifyProvider.info(conn)
+            if (!info.scopes.includes('read_products') && info.scopes.length) return json({ ok: false, code: 'scope', info: { scopes: info.scopes } })
+            const { products } = await shopifyProvider.search(conn, { limit: 30 })
+            const online = products.filter((p) => p.url)
+            return json({ ok: true, info: { name: info.name, url: info.url, scopes: info.scopes, extra: info.scopes.filter((x) => x !== 'read_products'), seen: products.length, online: online.length, available: online.filter((p) => p.available).length } })
+          }
+          const max = Number(b.max_price)
+          const { shop, products } = await shopifyProvider.search(conn, { keywords: String(b.keywords || '').slice(0, 200), max_price: Number.isFinite(max) && max > 0 ? max : null, limit: 24 })
+          const out = products.filter((p) => p.url && (row.config?.capabilities?.out_of_stock === true || p.available)).slice(0, 4)
+          return json({ ok: true, block: productsBlock(out, shop, 'it'), found: out.length })
+        } catch (e) {
+          if (e instanceof ShopError) return json({ ok: false, code: e.code, detail: e.message })
+          throw e
+        }
+      }
+      case 'shop_disconnect': {
+        const row = await action('shopify')
+        if (!row) return json({ ok: true })
+        await sb.from('wa_action_secrets').delete().eq('action_id', row.id)
+        const { shop: _s, app_client_id: _a, scopes: _sc, connected_at: _c, ...keep } = row.config || {}
+        await sb.from('wa_actions').update({ enabled: false, config: keep, updated_at: new Date().toISOString() }).eq('id', row.id)
+        forgetToken(row.id)
+        return json({ ok: true })
       }
       case 'set_secret':
       case 'delete_secret': {

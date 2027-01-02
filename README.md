@@ -431,6 +431,34 @@ nel bucket `wa-avatars`. Così compaiono tra le scelte di tutti e tre i posti, s
 - **Colori molto chiari:** nel PDF e nelle email vengono scuriti quanto basta per barre e filetti (contrasto 1,5:1 col
   bianco), e il testo resta nero. I report già generati non cambiano.
 
+## Shopify: i prodotti del negozio in chat (nessuna migrazione)
+
+Integrazioni › Shopify. L'assistente cerca nei prodotti del negozio e li mostra in chat come schede (foto, nome, prezzo,
+disponibilità, varianti, pulsante «Vedi il prodotto»). Su Telegram, WhatsApp e gli altri canali senza schede arrivano
+come testo con il link.
+
+- **Collegamento, in tre passi** (`src/pages/client/integrations/shopify.jsx`): 1) indirizzo `.myshopify.com`, Client ID
+  e Client secret, 2) cosa può fare l'assistente, 3) Salva. La guida passo passo, anche da mandare al cliente, è in
+  `src/lib/integrations/index.jsx`.
+- **Metodo di Shopify** (dal 1° gennaio 2026 le app personalizzate si creano nel Dev Dashboard): il titolare crea
+  un'app sul proprio negozio, le dà solo `read_products`, la rilascia e la installa. Il server scambia Client ID e
+  Client secret con un token di 24 ore (client credentials grant) e lo tiene solo in memoria. Chi ha ancora un'app
+  personalizzata creata prima del 2026 può incollare il suo token Admin API (`shpat_…`). API GraphQL Admin, versione
+  in `SHOPIFY_API_VERSION` (default `2026-10`).
+- **Credenziali:** cifrate in `wa_action_secrets` (`client_secret` o `access_token`); non tornano mai al browser.
+- **Prezzi veri:** `shopify_search` legge il negozio in quel momento e dà al modello pochi candidati;
+  `shopify_show` rilegge i prodotti scelti e crea le schede (al massimo 1–4, di default 3). Se Shopify non risponde,
+  l'assistente lo dice e non dà prezzi né disponibilità. Si mostrano solo i prodotti attivi e in vendita sul negozio
+  online; gli esauriti solo se il titolare lo sceglie.
+- **Registro:** ogni ricerca e ogni gruppo di schede mostrate finisce in `wa_action_runs` (kind `shopify`), visibile in
+  fondo alla pagina. Le conversazioni della scheda Prova non vengono registrate, ma le ricerche sono vere. Limiti: 40
+  ricerche al minuto per assistente e 24 per conversazione ogni 10 minuti.
+- **Struttura per dopo** (`supabase/functions/_shared/actions/commerce/`): `types.ts` (prodotto, `ShopProvider`,
+  capacità), `action.ts` (strumenti, prompt, schede, registro: uguale per ogni piattaforma), `shopify.ts` (il
+  fornitore). WooCommerce sarà un altro fornitore; lo stato degli ordini (`orderStatus`) e gli acquisti in chat
+  (`createCheckout`, con la conferma del cliente) sono metodi facoltativi, già descritti ma non ancora usati.
+  Nell'app compaiono come «In arrivo».
+
 ## Webhook e API personalizzata (migrazione 0038)
 
 Due integrazioni nel gruppo Azioni, costruite sul sistema della 0036.
@@ -488,7 +516,7 @@ Due integrazioni nel gruppo Azioni, costruite sul sistema della 0036.
 
 Ogni assistente ha una sezione **Integrazioni**, separata dalle Impostazioni: tutto quello che lo collega al mondo esterno. Le Impostazioni tengono solo l'assistente stesso (cosa sa, come parla, come appare, lingue, voce, report).
 
-- **Catalogo:** schede con icona, nome, a cosa serve e stato (Collegato, Da collegare, In arrivo). Canali: Sul tuo sito, Pagina chat, Telegram, WhatsApp; Instagram e Messenger hanno la loro scheda solo dove sono già accesi (usano l'app Meta di WhatsApp), altrimenti "In arrivo" come Email. Azioni: Google Calendar; webhook e API, Shopify, WooCommerce, Stripe, rimborsi, file e foto "In arrivo".
+- **Catalogo:** schede con icona, nome, a cosa serve e stato (Collegato, Da collegare, In arrivo). Canali: Sul tuo sito, Pagina chat, Telegram, WhatsApp; Instagram e Messenger hanno la loro scheda solo dove sono già accesi (usano l'app Meta di WhatsApp), altrimenti "In arrivo" come Email. Azioni: Google Calendar, webhook, API personalizzata, Shopify; WooCommerce, Stripe, rimborsi, file e foto "In arrivo".
 - **Pagina di ogni integrazione:** perché è utile (con un esempio), cosa serve, guida passo passo con schermate disegnate, pulsanti "Copia" e avanzamento (i passaggi segnati "Fatto" restano nel browser), "Verifica collegamento" con i problemi frequenti, le impostazioni, "Manda la guida al cliente".
 - **Formato comune:** ogni integrazione è una voce di `INTEGRATIONS` in `src/lib/integrations/index.jsx` (testi, passaggi, verifiche, problemi frequenti, dati che il cliente può rimandare); la pagina dell'app aggiunge le parti interattive con un "model" in `src/pages/client/Integrations.jsx` (Google Calendar: `src/pages/client/integrations/calendar.jsx`). Disegni: `src/components/integrations/Art.jsx`; parti della pagina: `Guide.jsx`. Aggiungere un'integrazione = una voce nuova più, se serve, il suo model.
 - **Verifiche:** sito (la funzione legge la pagina, solo sui domini dell'assistente, e cerca il codice con il suo slug); Telegram (token, webhook collegato a questo assistente, errori di consegna nelle ultime 24 ore) con il pulsante "Collega il bot", che registra il webhook come faceva il comando del README; WhatsApp (ID del numero e token con Meta); Google Calendar (lettura e scrittura, funzione `actions`).
