@@ -824,9 +824,9 @@ export function shopError(r) {
     bad_shop: 'L’indirizzo del negozio non è giusto: serve quello che finisce con .myshopify.com (in Shopify: Impostazioni › Domini).',
     missing: 'Mancano dei dati: indirizzo del negozio, Client ID e Client secret.',
     bad_token: 'Il token non sembra un token Admin API: inizia con shpat_ ed è lungo. Copialo di nuovo, intero.',
-    auth: 'Shopify non accetta le credenziali: ricopiale dal Dev Dashboard (Apps › la tua app › Settings › Credentials) e controlla che l’app sia installata sul negozio (passaggio 4).',
+    auth: 'Shopify non accetta le credenziali: ricopiale dal Dev Dashboard (App › la tua app › Impostazioni › Credenziali) e controlla che l’app sia installata sul negozio (passaggio 4).',
     not_permitted: 'L’app non è dello stesso negozio: va creata dal Dev Dashboard aperto dal pannello di questo negozio, non da un altro account (per esempio quello di un’agenzia).',
-    scope: 'L’app non ha il permesso di leggere i prodotti: nel Dev Dashboard, pagina Versions dell’app, aggiungi read_products negli Scopes, premi Release e collega di nuovo.',
+    scope: 'L’app non ha il permesso di leggere i prodotti: nel Dev Dashboard, pagina Versioni (Versions) dell’app, aggiungi read_products negli Ambiti (Scopes), premi Rilascia (Release) e collega di nuovo.',
     not_found: 'Non troviamo il negozio: controlla l’indirizzo .myshopify.com.',
     timeout: 'Shopify non ha risposto entro 8 secondi: riprova tra poco.',
     rate: 'Shopify ha ricevuto troppe richieste in poco tempo: riprova tra un minuto.',
@@ -862,42 +862,42 @@ const shopify = {
       },
       {
         id: 'create', title: 'Crea l’app dell’assistente', site: { name: 'Dev Dashboard di Shopify', url: `https://${DEV}` },
-        body: <>A sinistra apri {b('Apps')} e premi {b('Create app')}, in alto a destra. Scegli {b('Start from Dev Dashboard')}, scrivi un nome (per esempio «Assistente») e premi {b('Create')}. Non serve scrivere codice.</>,
+        body: <>A sinistra apri {b('App')} (Apps) e premi {b('Crea un’app')} (Create app), in alto a destra. Scegli {b('Inizia dal Dev Dashboard')} (Start from Dev Dashboard), scrivi un nome (per esempio «Assistente») e premi {b('Crea')} (Create). Non serve scrivere codice.</>,
         art: (
           <Art label="Dev Dashboard: Apps nel menu a sinistra e il pulsante Create app">
-            <Win url={DEV} side={<Side items={['Home', { t: 'Apps', hl: true }, 'Stores']} />}>
-              <Row end><Btn primary hl>Create app</Btn></Row>
-              <H>Apps</H>
-              <Field label="Start from Dev Dashboard" value="Assistente" hl />
-              <Row end><Btn primary>Create</Btn></Row>
+            <Win url={DEV} side={<Side items={['Home', { t: 'App', hl: true }, 'Negozi']} />}>
+              <Row end><Btn primary hl>Crea un’app</Btn></Row>
+              <H>App</H>
+              <Field label="Inizia dal Dev Dashboard" value="Assistente" hl />
+              <Row end><Btn primary>Crea</Btn></Row>
             </Win>
           </Art>
         ),
       },
       {
         id: 'scope', title: 'Dai solo il permesso di leggere i prodotti', site: { name: 'Dev Dashboard di Shopify', url: `https://${DEV}` },
-        body: <>Si apre la pagina {b('Versions')}. In {b('App URL')} incolla l’indirizzo qui sotto e in {b('Scopes')} scrivi <code className="ig-code">read_products</code>, nient’altro. Lascia vuoto {b('Allowed redirection URL(s)')} e premi {b('Release')}. L’assistente potrà solo leggere i prodotti: niente ordini, niente clienti, nessuna modifica.</>,
-        copy: [{ label: 'App URL', value: 'https://www.wisiagent.com' }, { label: 'Scopes', value: 'read_products' }],
+        body: <>Si apre la pagina {b('Versioni')} (Versions). In {b('URL dell’app')} (App URL) incolla l’indirizzo qui sotto e in {b('Ambiti')} (Scopes) scrivi <code className="ig-code">read_products</code>, nient’altro. Lascia vuoto {b('URL di reindirizzamento consentiti')} (Allowed redirection URLs) e premi {b('Rilascia')} (Release). L’assistente potrà solo leggere i prodotti: niente ordini, niente clienti, nessuna modifica.</>,
+        copy: [{ label: 'URL dell’app (App URL)', value: 'https://www.wisiagent.com' }, { label: 'Ambiti (Scopes)', value: 'read_products' }],
         art: (
-          <Art label="La pagina Versions: App URL, Scopes con read_products, poi Release">
-            <Win url={DEV} side={<Side items={['Overview', { t: 'Versions', hl: true }, 'Settings']} />}>
-              <Field label="App URL" value="https://www.wisiagent.com" mono />
-              <Field label="Scopes" value="read_products" mono hl />
-              <Field label="Allowed redirection URL(s)" value=" " />
-              <Row end><Btn primary hl>Release</Btn></Row>
+          <Art label="La pagina Versioni: URL dell’app, Ambiti con read_products, poi Rilascia">
+            <Win url={DEV} side={<Side items={['Panoramica', { t: 'Versioni', hl: true }, 'Impostazioni']} />}>
+              <Field label="URL dell’app" value="https://www.wisiagent.com" mono />
+              <Field label="Ambiti" value="read_products" mono hl />
+              <Field label="URL di reindirizzamento consentiti" value=" " />
+              <Row end><Btn primary hl>Rilascia</Btn></Row>
             </Win>
           </Art>
         ),
       },
       {
         id: 'install', title: 'Installa l’app sul negozio', site: { name: 'Dev Dashboard di Shopify', url: `https://${DEV}` },
-        body: <>Nel Dev Dashboard torna alla pagina dell’app «Assistente». Nel riquadro {b('Installs')} premi {b('Install app')}, scegli il tuo negozio e premi {b('Install')}. Shopify mostra il permesso che chiede: leggere i prodotti.</>,
+        body: <>Nel Dev Dashboard torna alla pagina dell’app «Assistente». Nel riquadro {b('Installazioni')} (Installs) premi {b('Installa app')} (Install app), scegli il tuo negozio e premi {b('Installa')} (Install). Shopify mostra il permesso che chiede: leggere i prodotti.</>,
         art: (
-          <Art label="La pagina dell’app: riquadro Installs con il pulsante Install app">
-            <Win url={DEV} side={<Side items={[{ t: 'Overview', hl: true }, 'Versions', 'Settings']} />}>
+          <Art label="La pagina dell’app: riquadro Installazioni con il pulsante Installa app">
+            <Win url={DEV} side={<Side items={[{ t: 'Panoramica', hl: true }, 'Versioni', 'Impostazioni']} />}>
               <H>Assistente</H>
-              <Field label="Installs" value="Nessuna installazione" />
-              <Row end><Btn primary hl>Install app</Btn></Row>
+              <Field label="Installazioni" value="Nessuna installazione" />
+              <Row end><Btn primary hl>Installa app</Btn></Row>
             </Win>
           </Art>
         ),
@@ -905,11 +905,11 @@ const shopify = {
       mode === 'app'
         ? {
             id: 'connect', title: 'Copia le credenziali e collega il negozio', site: { name: 'Dev Dashboard di Shopify', url: `https://${DEV}` },
-            body: <>Nel Dev Dashboard apri {b('Apps › Assistente')} (il nome della tua app) {b('› Settings')}. Nel riquadro {b('Credentials')} copia {b('Client ID')} e {b('Client secret')} (il secret si vede con l’icona dell’occhio). Non sono nelle Impostazioni del negozio.</>,
+            body: <>Nel Dev Dashboard apri {b('App › Assistente')} (il nome della tua app) {b('› Impostazioni')} (Settings). Nel riquadro {b('Credenziali')} (Credentials) copia {b('Client ID')} e {b('Client secret')} (il secret si vede con l’icona dell’occhio). Non sono nelle Impostazioni del negozio.</>,
             art: (
-              <Art label="Dev Dashboard, Settings dell’app: il riquadro Credentials con Client ID e Client secret">
-                <Win url={DEV} side={<Side items={['Overview', 'Versions', { t: 'Settings', hl: true }]} />}>
-                  <H>Credentials</H>
+              <Art label="Dev Dashboard, Impostazioni dell’app: il riquadro Credenziali con Client ID e Client secret">
+                <Win url={DEV} side={<Side items={['Panoramica', 'Versioni', { t: 'Impostazioni', hl: true }]} />}>
+                  <H>Credenziali</H>
                   <Field label="Client ID" value="3f9a2c…e71b" mono hl />
                   <Field label="Client secret" value="•••••••••••• 👁" mono hl />
                 </Win>
@@ -919,11 +919,11 @@ const shopify = {
           }
         : {
             id: 'send', title: 'Manda l’indirizzo e il Client ID', site: { name: 'Dev Dashboard di Shopify', url: `https://${DEV}` },
-            body: <>Nel Dev Dashboard apri {b('Apps › Assistente')} (il nome della tua app) {b('› Settings')}: nel riquadro {b('Credentials')} c’è il {b('Client ID')}. Mandalo con l’indirizzo del negozio (finisce con .myshopify.com). Il {b('Client secret')} non scriverlo qui e non mandarlo per email: inseritelo insieme, a voce o in videochiamata.</>,
+            body: <>Nel Dev Dashboard apri {b('App › Assistente')} (il nome della tua app) {b('› Impostazioni')} (Settings): nel riquadro {b('Credenziali')} (Credentials) c’è il {b('Client ID')}. Mandalo con l’indirizzo del negozio (finisce con .myshopify.com). Il {b('Client secret')} non scriverlo qui e non mandarlo per email: inseritelo insieme, a voce o in videochiamata.</>,
             art: (
-              <Art label="Dev Dashboard, Settings dell’app: il riquadro Credentials con il Client ID">
-                <Win url={DEV} side={<Side items={['Overview', 'Versions', { t: 'Settings', hl: true }]} />}>
-                  <H>Credentials</H>
+              <Art label="Dev Dashboard, Impostazioni dell’app: il riquadro Credenziali con il Client ID">
+                <Win url={DEV} side={<Side items={['Panoramica', 'Versioni', { t: 'Impostazioni', hl: true }]} />}>
+                  <H>Credenziali</H>
                   <Field label="Client ID" value="3f9a2c…e71b" mono hl />
                   <Field label="Client secret" value="••••••••••••" mono />
                 </Win>
@@ -951,10 +951,10 @@ const shopify = {
     ],
     check: {
       intro: 'Leggiamo il negozio con le credenziali salvate e contiamo i prodotti che l’assistente può mostrare.',
-      ok: (i) => <>Funziona: «{i?.name}» risponde. Tra gli ultimi {i?.seen} prodotti attivi, {i?.online} sono in vendita sul negozio online e {i?.available} sono disponibili.{i?.extra?.length ? ` Attenzione: l’app ha anche i permessi ${i.extra.join(', ')}, che non servono.` : ''}</>,
+      ok: (i) => <>Funziona: «{i?.name}» risponde. {i?.online} {i?.online === 1 ? 'prodotto è' : 'prodotti sono'} in vendita sul Negozio online, {i?.available} con disponibilità: l’assistente li può mostrare in chat.{i?.password ? ' Avviso: il negozio è protetto da password. I prodotti si vedono lo stesso in chat, ma chi apre la pagina del prodotto trova la richiesta della password finché non apri il negozio (pannello di Shopify › Negozio online › Preferenze).' : ''}{i?.extra?.length ? ` Attenzione: l’app ha anche i permessi ${i.extra.join(', ')}, che non servono.` : ''}</>,
       codes: {
         none: 'Il negozio non è ancora collegato: torna al passaggio 5.',
-        no_products: (i) => <>Il negozio risponde, ma {i?.seen ? `nessuno dei ${i.seen} prodotti attivi è in vendita sul Negozio online${i?.out_of_stock ? '' : ' e disponibile'}` : 'non ha prodotti attivi'}: l’assistente non avrebbe niente da mostrare. In Shopify apri {b('Prodotti')}, scegli un prodotto, metti lo stato {b('Attivo')}, in {b('Canali di vendita')} spunta {b('Negozio online')} e controlla che la quantità non sia 0. Salva e riprova.{i?.admin && <> <a href={i.admin} target="_blank" rel="noopener">Apri i prodotti in Shopify ↗</a></>}</>,
+        no_products: (i) => <>Il negozio risponde, ma {i?.online ? `nessuno dei ${i.online} prodotti pubblicati sul Negozio online è disponibile` : 'nessun prodotto attivo è pubblicato sul Negozio online'}: l’assistente non avrebbe niente da mostrare. In Shopify apri {b('Prodotti')}, scegli un prodotto, metti lo stato {b('Attivo')}, in {b('Canali di vendita')} spunta {b('Negozio online')} e controlla che la quantità non sia 0. Salva e riprova.{i?.admin && <> <a href={i.admin} target="_blank" rel="noopener">Apri i prodotti in Shopify ↗</a></>}</>,
         auth: shopError({ code: 'auth' }), scope: shopError({ code: 'scope' }), not_permitted: shopError({ code: 'not_permitted' }),
         not_found: shopError({ code: 'not_found' }), bad_shop: shopError({ code: 'bad_shop' }), timeout: shopError({ code: 'timeout' }),
         rate: shopError({ code: 'rate' }), unavailable: shopError({ code: 'unavailable' }),
@@ -963,9 +963,9 @@ const shopify = {
     },
     troubles: [
       { q: 'Non trovo la voce Dev Dashboard o «Sviluppa app»', a: 'Serve l’accesso come titolare del negozio, oppure un collaboratore con il permesso «Sviluppatore di app». Chiedi al titolare di dartelo in Impostazioni › Utenti, o di seguire lui questi passaggi.' },
-      { q: 'Dice che le credenziali non sono valide', a: 'Ricopia Client ID e Client secret dal Dev Dashboard: Apps › la tua app › Settings › Credentials (il secret si mostra con l’icona a forma di occhio). Controlla anche che l’app sia installata sul negozio.' },
+      { q: 'Dice che le credenziali non sono valide', a: 'Ricopia Client ID e Client secret dal Dev Dashboard: App › la tua app › Impostazioni (Settings) › Credenziali (Credentials) (il secret si mostra con l’icona a forma di occhio). Controlla anche che l’app sia installata sul negozio.' },
       { q: 'Dice che l’app non è dello stesso negozio', a: 'Shopify lascia usare questo collegamento solo alle app della stessa organizzazione del negozio. Se l’app l’ha creata un’agenzia dal suo account, rifalla partendo dal pannello del negozio (passaggio 1).' },
-      { q: 'Dice che manca il permesso di leggere i prodotti', a: 'Nel Dev Dashboard, pagina Versions dell’app, aggiungi read_products negli Scopes e premi Release. Se Shopify lo chiede, approva l’aggiornamento nel pannello del negozio. Poi collega di nuovo.' },
+      { q: 'Dice che manca il permesso di leggere i prodotti', a: 'Nel Dev Dashboard, pagina Versioni (Versions) dell’app, aggiungi read_products negli Ambiti (Scopes) e premi Rilascia (Release). Se Shopify lo chiede, approva l’aggiornamento nel pannello del negozio. Poi collega di nuovo.' },
       { q: 'Un prodotto non compare mai', a: 'L’assistente mostra solo i prodotti attivi e in vendita sul canale Negozio online. Gli esauriti compaiono solo se hai acceso «Mostrare anche i prodotti esauriti» nelle Impostazioni. Se il nome è molto diverso da come lo cerca un cliente, aggiungi tag o una categoria al prodotto.' },
       { q: 'Il prezzo in chat è diverso da quello sul sito', a: 'L’assistente legge il prezzo del prodotto in quel momento, nella valuta principale del negozio. Sconti automatici al carrello, codici sconto e prezzi di altri mercati o valute li vede solo il checkout.' },
       { q: 'Cosa succede se Shopify non risponde?', a: 'L’assistente lo dice al cliente, non dà prezzi né disponibilità e propone di riprovare o di guardare sul sito. Il motivo preciso è nel registro qui sotto.' },

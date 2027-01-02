@@ -42,7 +42,9 @@ export function useShopifyModel(client, setToast) {
     const r = await callFunction('actions', { mode: 'shop_check', client_id: client.id })
     if (!r.ok) return r
     const oos = capOf(cfg).out_of_stock
-    if (!(oos ? r.info?.online : r.info?.available)) return { ok: false, code: 'no_products', info: { ...r.info, out_of_stock: oos, admin: adminProducts(cfg.shop) } }
+    // the server counts with the same rule as the chat (published on the Online Store, with stock unless sold-out is on)
+    const n = r.info?.sellable ?? (oos ? r.info?.online : r.info?.available)
+    if (!n) return { ok: false, code: 'no_products', info: { ...r.info, out_of_stock: oos, admin: adminProducts(cfg.shop) } }
     return r
   }
   const caps = capOf(cfg)
@@ -62,7 +64,7 @@ export function useShopifyModel(client, setToast) {
       caps: ({ next }) => <ShopCaps row={row} setRow={setRow} setToast={setToast} next={next} />,
     },
     doneTitle: <>Collegato a «{cfg.shop_name || cfg.shop}»</>,
-    summary: <>L’assistente cerca nel negozio e mostra fino a {caps.max_cards} {caps.max_cards === 1 ? 'prodotto' : 'prodotti'} per risposta{caps.out_of_stock ? ', anche esauriti' : ', solo disponibili'}. <span className="mono">{cfg.shop}</span></>,
+    summary: <>{cfg.password && <span className="shop-pw">Il negozio è protetto da password: i clienti vedono i prodotti in chat, ma aprendo la pagina del prodotto Shopify chiede la password finché non apri il negozio (pannello di Shopify › Negozio online › Preferenze). </span>}L’assistente cerca nel negozio e mostra fino a {caps.max_cards} {caps.max_cards === 1 ? 'prodotto' : 'prodotti'} per risposta{caps.out_of_stock ? ', anche esauriti' : ', solo disponibili'}. <span className="mono">{cfg.shop}</span></>,
     links: (
       <>
         <Link className="btn primary" to={`/clients/${client.id}/tests`}>Prova in chat</Link>
@@ -178,7 +180,7 @@ function ShopCaps({ row, setRow, setToast, next }) {
   return (
     <div className="ig-inline-form">
       {extra.length > 0 && (
-        <div className="callout warn small" style={{ width: '100%' }}>L’app ha più permessi del necessario ({extra.join(', ')}). L’assistente usa solo la lettura dei prodotti, ma per sicurezza nel Dev Dashboard, pagina Versions, lascia solo <span className="mono">read_products</span>, premi Release e collega di nuovo.</div>
+        <div className="callout warn small" style={{ width: '100%' }}>L’app ha più permessi del necessario ({extra.join(', ')}). L’assistente usa solo la lettura dei prodotti, ma per sicurezza nel Dev Dashboard, pagina Versioni (Versions), lascia solo <span className="mono">read_products</span>, premi Rilascia (Release) e collega di nuovo.</div>
       )}
       <fieldset className="shop-caps">
         <legend className="label">L’assistente cerca e mostra i prodotti</legend>

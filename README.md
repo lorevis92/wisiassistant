@@ -441,6 +441,16 @@ come testo con il link.
   Dev Dashboard, poi in WiSiAgent 5) Client ID e Client secret (Dev Dashboard › Apps › la tua app › Settings ›
   Credentials), 6) cosa può fare, 7) la prova: almeno un prodotto in vendita, altrimenti spiega come pubblicarlo.
   Passata la prova la ricerca si accende (`src/pages/client/integrations/shopify.jsx`).
+- **In vendita = pubblicato sul Negozio online** (`publishedAt`, con il solo `read_products`), non «ha un indirizzo»:
+  `onlineStoreUrl` resta vuoto finché il negozio è protetto da password (tutti i negozi di prova). Senza indirizzo, la
+  pagina del prodotto è `https://<dominio del negozio>/products/<handle>`. La stessa regola (`sellable` in
+  `commerce/types.ts`) vale per la chat, «Prova una ricerca» e la verifica. Il negozio protetto da password è solo un
+  avviso per il titolare.
+- **Ricerca** (`commerce/terms.ts`): le domande generiche («cosa vendete?») danno il catalogo; le parole diventano radici
+  con sinonimi («maglia» trova «Maglietta», «felpe» trova «Felpa», «t-shirt» le magliette). Se la ricerca di Shopify
+  trova poco, le stesse parole si cercano tra gli ultimi 50 prodotti; se non c'è niente, l'assistente lo dice e propone
+  un'alternativa vera del negozio. Con un negozio collegato, prodotti e prezzi vengono solo dal negozio e l'assistente
+  cerca sempre prima di rispondere; i contenuti del sito servono per il resto.
 - **Metodo di Shopify** (dal 1° gennaio 2026 le app personalizzate si creano nel Dev Dashboard): il titolare crea
   un'app sul proprio negozio, le dà solo `read_products`, la rilascia e la installa. Il server scambia Client ID e
   Client secret con un token di 24 ore (client credentials grant) e lo tiene solo in memoria. Chi ha ancora un'app

@@ -1,6 +1,7 @@
 // deno-lint-ignore-file no-explicit-any
 import { NetError, safeFetch } from '../../net.ts'
-import { type Money, type Product, type Search, ShopError, type ShopConn, type ShopInfo, type ShopProvider } from './types.ts'
+import { type Found, type Money, type Product, type Search, ShopError, type ShopConn, type ShopInfo, type ShopProvider } from './types.ts'
+import { matches, score, termsOf } from './terms.ts'
 
 /**
  * SHOPIFY, read only (permission read_products). How the shop is connected, as Shopify asks since 1 January 2026
@@ -13,6 +14,10 @@ import { type Money, type Product, type Search, ShopError, type ShopConn, type S
  *  - shops that already have a custom app made in the Shopify admin before 2026 can paste its Admin API token
  *    (shpat_…) instead: config.auth 'token', secret `access_token`.
  * The token works only for shops of the same Shopify organisation as the app: that is why the app is the owner's own.
+ *
+ * On sale = active and published on the Online Store (publishedAt, readable with read_products). Not onlineStoreUrl:
+ * Shopify leaves it empty while the shop is protected by a password, as every development store is; the product page
+ * is then built from the shop's domain and the handle (https://<domain>/products/<handle>).
  *
  * config: { shop: 'negozio.myshopify.com', auth: 'client_credentials' | 'token', app_client_id, shop_name, shop_url,
  *           currency, scopes[], connected_at, capabilities }
@@ -108,7 +113,7 @@ async function gql(conn: ShopConn, query: string, variables: Record<string, unkn
   return j.data
 }
 
-const PRODUCT = `id title handle status vendor productType tags onlineStoreUrl description(truncateAt: 240)
+const PRODUCT = `id title handle status publishedAt vendor productType tags onlineStoreUrl description(truncateAt: 240)
   featuredMedia { preview { image { url(transform: { maxWidth: 480, maxHeight: 480 }) altText } } }
   priceRangeV2 { minVariantPrice { amount currencyCode } maxVariantPrice { amount currencyCode } }
   variants(first: 20) { nodes { id title price compareAtPrice availableForSale selectedOptions { name value } } }`
@@ -120,7 +125,8 @@ const money = (m: any, currency?: string): Money | null => {
   if (!Number.isFinite(amount)) return null
   return { amount, currency: String((typeof m === 'object' && m.currencyCode) || currency || '') }
 }
-function toProduct(p: any, currency: string): Product {
+function toProduct(p: any, shop: ShopInfo): Product {
+  const currency = shop.currency
   const variants = (p?.variants?.nodes || []).map((v: any) => ({
     id: String(v.id), title: String(v.title || ''), price: money(v.price, currency), compare_at: money(v.compareAtPrice, currency),
     available: v.availableForSale === true, options: (v.selectedOptions || []).map((o: any) => ({ name: String(o.name || ''), value: String(o.value || '') })),
@@ -131,7 +137,9 @@ function toProduct(p: any, currency: string): Product {
   const was = cheapest.map((v: any) => v.compare_at).filter((c: any) => c && min && c.amount > min.amount).sort((a: any, b: any) => b.amount - a.amount)[0] || null
   const img = p?.featuredMedia?.preview?.image
   return {
-    id: String(p.id), title: String(p.title || ''), url: p.onlineStoreUrl ? String(p.onlineStoreUrl) : null,
+    id: String(p.id), title: String(p.title || ''),
+    url: p.onlineStoreUrl ? String(p.onlineStoreUrl) : p.handle ? `${shop.url.replace(/\/+$/, '')}/products/${encodeURIComponent(String(p.handle))}` : shop.url,
+    on_sale: p.status === 'ACTIVE' && !!p.publishedAt,
     image: img?.url && /^https:\/\//.test(img.url) ? String(img.url) : null, image_alt: img?.altText ? String(img.altText) : null,
     description: String(p.description || '').replace(/\s+/g, ' ').trim(), type: String(p.productType || ''), vendor: String(p.vendor || ''),
     tags: Array.isArray(p.tags) ? p.tags.map(String).slice(0, 12) : [],
@@ -145,13 +153,42 @@ const shopOf = (d: any, conn: ShopConn): ShopInfo => ({
   currency: String(d?.shop?.currencyCode || conn.config?.currency || 'EUR'),
 })
 
-/** Search terms for Shopify's product search: words joined by OR (relevance puts the best match first), price limits. */
+/**
+ * Shopify's search terms: each stem as a prefix ("felp*" finds Felpa and Felpe) joined by OR, with its synonyms
+ * (terms.ts), only active products published on the Online Store, price limits. No product words: every product.
+ */
 export function searchQuery(q: Search) {
-  const words = String(q.keywords || '').replace(/[()":\\*]/g, ' ').split(/\s+/).map((w) => w.trim()).filter((w) => w.length > 1 && !/^(or|and|not)$/i.test(w)).slice(0, 8)
-  const parts = [words.length ? `(${words.join(' OR ')})` : '', 'status:active']
+  const t = termsOf(String(q.keywords || '').replace(/[()":\\*]/g, ' '))
+  const parts = [t.stems.length ? `(${t.stems.map((x) => `${x}*`).join(' OR ')})` : '', 'status:active', 'published_status:online_store_channel']
   if (q.max_price != null && Number.isFinite(q.max_price) && q.max_price > 0) parts.push(`price:<=${Number(q.max_price)}`)
   if (q.min_price != null && Number.isFinite(q.min_price) && q.min_price > 0) parts.push(`price:>=${Number(q.min_price)}`)
-  return { query: parts.filter(Boolean).join(' '), relevance: words.length > 0 }
+  return { query: parts.filter(Boolean).join(' '), relevance: t.stems.length > 0, terms: t }
+}
+
+const inPrice = (p: Product, q: Search) => {
+  const v = p.price_min?.amount
+  if (v == null) return true
+  if (q.max_price && v > q.max_price) return false
+  if (q.min_price && (p.price_max?.amount ?? v) < q.min_price) return false
+  return true
+}
+/** A failure of the search itself (syntax, a filter the shop does not know): the local matching takes over. */
+const soft = (e: unknown) => e instanceof ShopError && e.code === 'unavailable'
+
+/**
+ * Whether the online store asks for a password (every development store, and shops not yet opened): the storefront
+ * sends visitors to /password. Only a notice for the owner: the products are shown in chat all the same. undefined =
+ * could not tell.
+ */
+async function passwordProtected(shop: string): Promise<boolean | undefined> {
+  if (!normalizeShop(shop)) return undefined
+  try {
+    const r = await safeFetch(`https://${shop}/`, { headers: { accept: 'text/html' }, timeoutMs: 5_000, maxBytes: 512 * 1024 })
+    return /^\/password\/?$/.test(new URL(r.url).pathname) || /form_type"?\s*value="storefront_password"/.test(r.text)
+  } catch (e) {
+    // a full home page (too big for the small password page) is an open store
+    return e instanceof NetError && e.code === 'too_big' ? false : undefined
+  }
 }
 
 export const shopifyProvider: ShopProvider = {
@@ -160,15 +197,35 @@ export const shopifyProvider: ShopProvider = {
 
   async info(conn) {
     const d = await gql(conn, `{ ${SHOP} currentAppInstallation { accessScopes { handle } } products(first: 1) { nodes { id } } }`)
-    return { ...shopOf(d, conn), scopes: (d?.currentAppInstallation?.accessScopes || []).map((s: any) => String(s.handle)) }
+    return { ...shopOf(d, conn), password: await passwordProtected(conn.config?.shop), scopes: (d?.currentAppInstallation?.accessScopes || []).map((s: any) => String(s.handle)) }
   },
 
-  async search(conn, q) {
-    const { query, relevance } = searchQuery(q)
+  async search(conn, q): Promise<Found> {
+    const { query, relevance, terms } = searchQuery(q)
     const n = Math.min(Math.max(Number(q.limit) || 20, 1), 30)
-    const d = await gql(conn, `query($q: String!, $n: Int!) { ${SHOP} products(first: $n, query: $q, sortKey: ${relevance ? 'RELEVANCE' : 'UPDATED_AT'}${relevance ? '' : ', reverse: true'}) { nodes { ${PRODUCT} } } }`, { q: query, n })
-    const shop = shopOf(d, conn)
-    return { shop, products: (d?.products?.nodes || []).map((p: any) => toProduct(p, shop.currency)) }
+    const read = async (qq: string, rel: boolean, count: number) => {
+      const d = await gql(conn, `query($q: String!, $n: Int!) { ${SHOP} products(first: $n, query: $q, sortKey: ${rel ? 'RELEVANCE' : 'UPDATED_AT'}${rel ? '' : ', reverse: true'}) { nodes { ${PRODUCT} } } }`, { q: qq, n: count })
+      const shop = shopOf(d, conn)
+      return { shop, products: (d?.products?.nodes || []).map((p: any) => toProduct(p, shop)).filter((p: Product) => p.on_sale) as Product[] }
+    }
+    // the most recent active products, published or not (the rule is applied here): the catalogue of a small shop
+    const recent = () => read('status:active', false, 50)
+
+    let shop: ShopInfo | null = null
+    let found: Product[] = []
+    try { const r = await read(query, relevance, n); shop = r.shop; found = r.products } catch (e) { if (!soft(e)) throw e }
+    if (!relevance) {
+      if (found.length) return { shop: shop!, products: found, matched: 'all' }
+      const r = await recent() // a shop that does not know the published_status filter
+      return { shop: r.shop, products: r.products.filter((p) => inPrice(p, q)).slice(0, n), matched: 'all' }
+    }
+    if (found.length >= 3) return { shop: shop!, products: found, matched: 'shop' }
+    // too little from Shopify's own search: the same words matched here, on the shop's recent products
+    const r = await recent()
+    const local = r.products.filter((p) => inPrice(p, q) && matches(p, terms) && !found.some((f) => f.id === p.id)).sort((a, b) => score(b, terms) - score(a, terms))
+    const all = [...found, ...local].slice(0, n)
+    if (all.length) return { shop: shop || r.shop, products: all, matched: found.length ? 'shop' : 'local' }
+    return { shop: shop || r.shop, products: [], alternatives: r.products.filter((p) => inPrice(p, q)).slice(0, 6), matched: 'none' }
   },
 
   async byIds(conn, ids) {
@@ -176,6 +233,6 @@ export const shopifyProvider: ShopProvider = {
     if (!list.length) return { shop: shopOf(null, conn), products: [] }
     const d = await gql(conn, `query($ids: [ID!]!) { ${SHOP} nodes(ids: $ids) { ... on Product { ${PRODUCT} } } }`, { ids: list })
     const shop = shopOf(d, conn)
-    return { shop, products: (d?.nodes || []).filter((p: any) => p?.id && p.status === 'ACTIVE').map((p: any) => toProduct(p, shop.currency)) }
+    return { shop, products: (d?.nodes || []).filter((p: any) => p?.id && p.status === 'ACTIVE').map((p: any) => toProduct(p, shop)) }
   },
 }

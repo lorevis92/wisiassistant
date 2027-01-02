@@ -5,7 +5,7 @@ import type { ProductsBlock } from '../blocks.ts'
 import { hasButtons } from '../blocks.ts'
 import { readSecret } from '../secrets.ts'
 import { langOf } from '../texts.ts'
-import { capabilitiesOf, type Money, type Product, ShopError, type ShopConn, type ShopInfo, type ShopProvider } from './types.ts'
+import { capabilitiesOf, type Money, type Product, sellable, ShopError, type ShopConn, type ShopInfo, type ShopProvider } from './types.ts'
 
 /**
  * The assistant's part of a connected shop, the same for every platform (ShopProvider):
@@ -125,11 +125,11 @@ export function commerceAction(provider: ShopProvider): ActionDef {
       return [
         {
           name: SEARCH,
-          description: `Cerca ADESSO nei prodotti del negozio online (prezzi e disponibilità di questo momento). Usalo ogni volta che l'utente cerca un prodotto, chiede un consiglio o un regalo, un prezzo o se qualcosa è disponibile. Restituisce dei candidati: poi scegli i più adatti e mostrali con ${SHOW}.`,
+          description: `Cerca ADESSO nei prodotti del negozio online (prezzi e disponibilità di questo momento). Usalo SEMPRE, prima di rispondere, quando l'utente chiede cosa vendete, se avete un prodotto, un consiglio o un regalo, un prezzo, una taglia o se qualcosa è disponibile. Restituisce dei candidati: poi scegli i più adatti e mostrali con ${SHOW}.`,
           parameters: {
             type: 'object',
             properties: {
-              keywords: { type: 'string', description: 'Parole da prodotto, come le scriverebbe il negozio nei nomi e nelle categorie (es. "candela profumata", "grembiule cucina"). Per un regalo generico metti qualche tipo di prodotto adatto, oppure lascia vuoto e usa solo il budget.' },
+              keywords: { type: 'string', description: 'Parole da prodotto, come le scriverebbe il negozio nei nomi e nelle categorie (es. "felpa", "maglietta", "candela profumata"). Vuoto per le domande generiche («cosa vendete?», «fammi vedere i prodotti»): restituisce il catalogo. Per un regalo generico metti qualche tipo di prodotto adatto, oppure lascia vuoto e usa solo il budget.' },
               max_price: { type: 'number', description: 'Prezzo massimo, se l\'utente ha un budget ("sotto i 50 euro" → 50)' },
               min_price: { type: 'number', description: 'Prezzo minimo, se indicato' },
               language: { type: 'string', description: 'Lingua dell\'utente (it, en, de, fr, es…)' },
@@ -138,7 +138,7 @@ export function commerceAction(provider: ShopProvider): ActionDef {
         },
         {
           name: SHOW,
-          description: `Mostra all'utente le schede dei prodotti scelti (foto, nome, prezzo, disponibilità, varianti e link alla pagina), rilette adesso dal negozio. Al massimo ${cap.max_cards}, i più adatti alla richiesta, nell'ordine in cui li consigli. Usa solo id restituiti da ${SEARCH}.`,
+          description: `Mostra all'utente le schede dei prodotti scelti (foto, nome, prezzo, disponibilità, varianti e link alla pagina), rilette adesso dal negozio. Al massimo ${cap.max_cards}, i più adatti alla richiesta, nell'ordine in cui li consigli. Usa solo id restituiti da ${SEARCH} (anche tra le alternative).`,
           parameters: {
             type: 'object',
             properties: {
@@ -159,11 +159,13 @@ export function commerceAction(provider: ShopProvider): ActionDef {
         ? 'le schede (foto, prezzo, disponibilità, varianti e il pulsante per aprire la pagina) compaiono da sole sotto il tuo messaggio'
         : 'in questo canale le schede arrivano da sole come testo con nome, prezzo, disponibilità e link, sotto il tuo messaggio'
       return `NEGOZIO ONLINE collegato${cfg.shop_name ? ` («${cfg.shop_name}»` : ' ('}${cfg.shop_url ? `, ${cfg.shop_url}` : ''}): puoi cercare e mostrare i prodotti con ${SEARCH} e ${SHOW}.
+- Prodotti, prezzi, sconti, taglie e disponibilità vengono SOLO dal negozio, attraverso questi strumenti: questa regola vale più del CONTESTO. I contenuti del sito e dei documenti servono per tutto il resto (spedizioni, resi, orari, chi siete…), non per dire quali prodotti ci sono o quanto costano, anche se ne parlano: potrebbero essere vecchi.
+- Per domande come «cosa vendete?», «avete una felpa?», «quanto costa la maglietta?» chiama SEMPRE ${SEARCH} PRIMA di rispondere, anche se il CONTESTO sembra già rispondere o non dice niente. Per le domande generiche lascia vuoto keywords.
 - Quando l'utente cerca un prodotto, un'idea o un regalo, chiedi al massimo una cosa se manca davvero (per chi, budget), poi usa ${SEARCH}. Traduci la richiesta in parole da prodotto e metti il budget in max_price. Esempio: «un regalo sotto i 50 euro per chi ama cucinare» → keywords "grembiule coltello spezie tagliere", max_price 50.
 - Dai candidati scegli solo quelli davvero adatti (${cap.max_cards === 1 ? 'uno solo' : `al massimo ${cap.max_cards}`}) e mostrali con ${SHOW}: ${cards}. Niente elenchi lunghi: meglio pochi prodotti giusti.${cap.out_of_stock ? '' : ' Proponi solo prodotti disponibili.'}
 - Nel testo scrivi una o due frasi su perché li consigli. Non ripetere prezzo e varianti di ogni scheda e non scrivere link: ci sono già nelle schede.
 - Prezzi, sconti, disponibilità e varianti: SOLO quelli restituiti adesso dagli strumenti. Non inventarli, non stimarli e non riusare quelli di messaggi precedenti senza rileggerli. Se il negozio non risponde, dillo.
-- Se non trovi niente di adatto, dillo e chiedi una preferenza (budget, stile, per chi) o proponi un'alternativa vicina.
+- Se il negozio non ha quello che cerca, dillo chiaramente e proponi un'alternativa tra i prodotti del negozio restituiti (alternatives), mostrandola con ${SHOW}. Non proporre mai prodotti che non sono nel negozio.
 - Non vedi gli ordini e non puoi completare acquisti in chat: per comprare l'utente apre la pagina del prodotto.`
     },
 
@@ -179,10 +181,20 @@ export function commerceAction(provider: ShopProvider): ActionDef {
         const q = { keywords: String(args?.keywords || '').slice(0, 200), max_price: num(args?.max_price), min_price: num(args?.min_price), limit: 24 }
         const lines = [q.keywords ? `Cercato: ${q.keywords}` : 'Cercato: tutti i prodotti', q.max_price ? `Fino a ${q.max_price}` : '', q.min_price ? `Da ${q.min_price}` : '']
         try {
-          const { shop, products } = await provider.search(conn, q)
-          const usable = products.filter((p) => p.url && (cap.out_of_stock || p.available))
-          log(ctx, row, 'search', true, 'Ricerca prodotti', [...lines, `${usable.length} prodotti trovati`], q, { found: usable.length }, null)
-          if (!usable.length) return { result: { ok: true, products: [], note: 'Nessun prodotto del negozio corrisponde. Dillo all\'utente e chiedi una preferenza o prova parole diverse (una nuova ricerca).' } }
+          const { shop, products, alternatives } = await provider.search(conn, q)
+          const usable = products.filter((p) => sellable(p, cap))
+          const others = (alternatives || []).filter((p) => sellable(p, cap))
+          log(ctx, row, 'search', true, 'Ricerca prodotti', [...lines, usable.length ? `${usable.length} prodotti trovati` : `Nessun prodotto trovato${others.length ? `, ${others.length} alternative` : ''}`], q, { found: usable.length, alternatives: others.length }, null)
+          if (!usable.length) {
+            return {
+              result: {
+                ok: true, products: [], alternatives: others.slice(0, 6).map((p) => candidate(p, lang)),
+                note: others.length
+                  ? `${DATA_NOTE} Il negozio non ha prodotti che corrispondono a «${q.keywords}». Dillo all'utente con chiarezza, poi proponi l'alternativa più vicina tra alternatives (massimo ${cap.max_cards}) mostrandola con ${SHOW}, oppure chiedi una preferenza.`
+                  : 'Il negozio non ha prodotti in vendita che corrispondono. Dillo all\'utente e chiedi una preferenza. Non proporre prodotti che non sono nel negozio.',
+              },
+            }
+          }
           return { result: { ok: true, shop: shop.name, currency: shop.currency, products: usable.slice(0, 10).map((p) => candidate(p, lang)), note: `${DATA_NOTE} Ora scegli i più adatti (massimo ${cap.max_cards}) e chiama ${SHOW}.` } }
         } catch (e) {
           const err = e instanceof ShopError ? `${e.code}: ${e.message}` : (e as Error).message
@@ -197,7 +209,7 @@ export function commerceAction(provider: ShopProvider): ActionDef {
         try {
           const { shop, products } = await provider.byIds(conn, ids)
           const byId = new Map<string, Product>(products.map((p) => [p.id, p]))
-          const shown: Product[] = ids.map((id) => byId.get(id)).filter((p): p is Product => !!p && !!p.url && (cap.out_of_stock || p.available))
+          const shown: Product[] = ids.map((id) => byId.get(id)).filter((p): p is Product => !!p && sellable(p, cap))
           log(ctx, row, 'show', true, 'Prodotti mostrati', shown.map((p) => `${p.title} · ${priceText(p, 'it')} · ${stockText(p, 'it')}`), { ids }, { shown: shown.length }, null)
           if (!shown.length) return { result: { ok: false, reason: 'not_available_now', note: 'Questi prodotti non sono più disponibili o non sono in vendita online in questo momento: dillo e proponi di cercare un\'alternativa.' } }
           return {

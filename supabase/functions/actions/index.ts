@@ -11,7 +11,7 @@ import { EVENTS, endpointsOf, payloadOf, redeliver, retryDue, rotateKey, sampleD
 import { draftFromText, itemsOf, sayWith, testItem, type ApiItem } from '../_shared/actions/api.ts'
 import { exchange, forgetToken, normalizeShop, shopifyProvider } from '../_shared/actions/commerce/shopify.ts'
 import { connOf, productsBlock } from '../_shared/actions/commerce/action.ts'
-import { ShopError } from '../_shared/actions/commerce/types.ts'
+import { capabilitiesOf, sellable, ShopError } from '../_shared/actions/commerce/types.ts'
 
 /**
  * Impostazioni › Azioni (members with access to the client). The configuration itself is saved by the app in
@@ -195,7 +195,7 @@ Deno.serve(async (req) => {
           if (!info.scopes.includes('read_products') && info.scopes.length) return json({ ok: false, code: 'scope', info: { scopes: info.scopes } })
           const config = {
             ...(before?.config || {}), shop, auth, app_client_id: auth === 'token' ? null : appId,
-            shop_name: info.name, shop_url: info.url, currency: info.currency, scopes: info.scopes, connected_at: new Date().toISOString(),
+            shop_name: info.name, shop_url: info.url, currency: info.currency, scopes: info.scopes, password: info.password === true, connected_at: new Date().toISOString(),
           }
           const { data: row, error } = await sb.from('wa_actions').upsert({ client_id: client.id, kind: 'shopify', enabled: !!before?.enabled, config, updated_at: new Date().toISOString() }, { onConflict: 'client_id,kind' }).select('*').single()
           if (error) throw new Error(error.message)
@@ -218,14 +218,21 @@ Deno.serve(async (req) => {
           if (b.mode === 'shop_check') {
             const info = await shopifyProvider.info(conn)
             if (!info.scopes.includes('read_products') && info.scopes.length) return json({ ok: false, code: 'scope', info: { scopes: info.scopes } })
+            // the same rule as the chat (commerce/types.ts sellable): published on the Online Store, with stock
             const { products } = await shopifyProvider.search(conn, { limit: 30 })
-            const online = products.filter((p) => p.url)
-            return json({ ok: true, info: { name: info.name, url: info.url, scopes: info.scopes, extra: info.scopes.filter((x) => x !== 'read_products'), seen: products.length, online: online.length, available: online.filter((p) => p.available).length } })
+            const cap = capabilitiesOf(row.config)
+            // the notice in the app follows the shop: opened (or closed again) since it was connected
+            if (info.password !== undefined && (row.config?.password === true) !== info.password) {
+              await sb.from('wa_actions').update({ config: { ...(row.config || {}), password: info.password } }).eq('id', row.id)
+            }
+            return json({ ok: true, info: { name: info.name, url: info.url, password: info.password === true, scopes: info.scopes, extra: info.scopes.filter((x) => x !== 'read_products'), seen: products.length, online: products.filter((p) => p.on_sale).length, available: products.filter((p) => p.on_sale && p.available).length, sellable: products.filter((p) => sellable(p, cap)).length } })
           }
           const max = Number(b.max_price)
-          const { shop, products } = await shopifyProvider.search(conn, { keywords: String(b.keywords || '').slice(0, 200), max_price: Number.isFinite(max) && max > 0 ? max : null, limit: 24 })
-          const out = products.filter((p) => p.url && (row.config?.capabilities?.out_of_stock === true || p.available)).slice(0, 4)
-          return json({ ok: true, block: productsBlock(out, shop, 'it'), found: out.length })
+          const { shop, products, alternatives } = await shopifyProvider.search(conn, { keywords: String(b.keywords || '').slice(0, 200), max_price: Number.isFinite(max) && max > 0 ? max : null, limit: 24 })
+          const cap = capabilitiesOf(row.config)
+          const out = products.filter((p) => sellable(p, cap)).slice(0, 4)
+          const alt = out.length ? [] : (alternatives || []).filter((p) => sellable(p, cap)).slice(0, 4)
+          return json({ ok: true, block: productsBlock(out.length ? out : alt, shop, 'it'), found: out.length, alternatives: alt.length })
         } catch (e) {
           if (e instanceof ShopError) return json({ ok: false, code: e.code, detail: e.message })
           throw e
