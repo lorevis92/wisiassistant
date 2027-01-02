@@ -9,3 +9,4 @@ crawler/__pycache__
 crawler/.venv
 supabase/.temp
 supabase/.email-backups
+deno.lock
