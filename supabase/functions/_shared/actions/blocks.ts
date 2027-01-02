@@ -24,11 +24,15 @@ export type ProductItem = {
 }
 export type ProductsBlock = { type: 'products'; shop: string; items: ProductItem[]; cart?: boolean }
 export type CartLine = { id: string; title: string; variant: string; qty: number; price: string; total: string; image: string | null; available: boolean }
+export type OrderFormBlock = { type: 'order_form' }
+export type OrderRefBlock = { type: 'order_ref'; check_id: string }
 export type CartBlock = { type: 'cart'; title: string; count: number; items: CartLine[]; total: string; note: string; button: string; empty: string; out: string; checkout_url?: string }
 export type Block =
   | { type: 'choices'; items: Choice[] }
   | ProductsBlock
   | CartBlock
+  | OrderFormBlock
+  | OrderRefBlock
   | { type: 'card'; title: string; lines: string[]; tone?: 'ok' | 'muted' | 'warn' }
   | { type: 'confirm'; run_id: string; title: string; lines: string[]; confirm: string; cancel: string; status: 'pending' | 'done' | 'cancelled' | 'failed' | 'expired'; after?: After }
 
@@ -104,6 +108,8 @@ export function blocksToText(blocks: Block[] | null | undefined, lang = 'it', fo
       if (forModel) out.push(`[Schede prodotto mostrate all'utente, con i dati letti dal negozio in quel momento: ${b.items.map((p) => `${p.title} (${p.price}${p.was ? `, prima ${p.was}` : ''}, ${p.stock})`).join('; ')}]`)
       else out.push(b.items.map((p) => [`**${p.title}**`, [p.was ? `${p.price} (${WAS[l] || WAS.it} ${p.was})` : p.price, p.stock].filter(Boolean).join(' · '), ...p.options.map((o) => `${o.name}: ${o.values.filter((x) => x.ok).map((x) => x.v).join(', ')}`), p.url].filter(Boolean).join('\n')).join('\n\n'))
     }
+    else if (b.type === 'order_form') { if (forModel) out.push('[Riquadro sicuro per verificare l\'ordine mostrato al cliente: email, numero e codice non sono visibili all\'assistente]') }
+    else if (b.type === 'order_ref') { if (forModel) out.push('[Scheda dell\'ordine mostrata al cliente verificato: i dettagli non sono visibili all\'assistente; per lo stato usa lo strumento dell\'ordine]') }
     else if (b.type === 'cart') {
       const rows = (b.items || []).map((l) => `${l.qty} × ${l.title}${l.variant ? ` (${l.variant})` : ''}${l.available ? ` · ${l.total}` : ` · ${b.out}`}`)
       if (forModel) out.push(`[Carrello mostrato all'utente: ${rows.join('; ') || 'vuoto'}${b.total ? `; totale ${b.total}` : ''}${b.checkout_url ? '; con il link alla cassa' : ''}]`)
@@ -134,6 +140,8 @@ export function cleanBlocks(blocks: any[]): Block[] {
       })).filter((p: any) => p.title && p.url)
       return items.length ? { type: 'products', shop: s(b.shop, 80), items, ...(b.cart ? { cart: true } : {}) } : null
     }
+    if (b?.type === 'order_form') return { type: 'order_form' }
+    if (b?.type === 'order_ref') return /^[0-9a-f-]{36}$/i.test(String(b.check_id || '')) ? { type: 'order_ref', check_id: String(b.check_id) } : null
     if (b?.type === 'cart') {
       const https = (u: unknown) => (/^https:\/\/[^\s<>"']+$/.test(String(u || '')) ? String(u).slice(0, 2000) : null)
       const items = (b.items || []).slice(0, 20).map((l: any) => ({

@@ -64,7 +64,7 @@ export function useShopifyModel(client, setToast) {
       caps: ({ next }) => <ShopCaps row={row} setRow={setRow} setToast={setToast} next={next} />,
     },
     doneTitle: <>Collegato a «{cfg.shop_name || cfg.shop}»</>,
-    summary: <>{cfg.password && <span className="shop-pw">Il negozio è protetto da password: i clienti vedono i prodotti in chat, ma aprendo la pagina del prodotto Shopify chiede la password finché non apri il negozio (pannello di Shopify › Negozio online › Preferenze). </span>}L’assistente cerca nel negozio e mostra fino a {caps.max_cards} {caps.max_cards === 1 ? 'prodotto' : 'prodotti'} per risposta{caps.out_of_stock ? ', anche esauriti' : ', solo disponibili'}.{caps.cart ? ' Acquisti in chat accesi: il cliente riempie il carrello in chat e paga sulla cassa di Shopify.' : ''} <span className="mono">{cfg.shop}</span></>,
+    summary: <>{cfg.password && <span className="shop-pw">Il negozio è protetto da password: i clienti vedono i prodotti in chat, ma aprendo la pagina del prodotto Shopify chiede la password finché non apri il negozio (pannello di Shopify › Negozio online › Preferenze). </span>}L’assistente cerca nel negozio e mostra fino a {caps.max_cards} {caps.max_cards === 1 ? 'prodotto' : 'prodotti'} per risposta{caps.out_of_stock ? ', anche esauriti' : ', solo disponibili'}.{caps.cart ? ' Acquisti in chat accesi: il cliente riempie il carrello in chat e paga sulla cassa di Shopify.' : ''}{caps.orders ? ' Stato degli ordini acceso: il cliente vede il suo ordine dopo un codice via email.' : ''} <span className="mono">{cfg.shop}</span></>,
     links: (
       <>
         <Link className="btn primary" to={`/clients/${client.id}/tests`}>Prova in chat</Link>
@@ -193,7 +193,7 @@ function ShopCaps({ row, setRow, setToast, next }) {
           </select>
           <div className="hint">Meglio pochi: in chat tre schede si leggono ancora bene.</div>
         </div>
-        <label className="ig-switch soon" aria-disabled="true"><input type="checkbox" className="checkbox" disabled /><span><b>Stato degli ordini <span className="badge muted">In arrivo</span></b><span className="small secondary">A che punto è un ordine, con numero ed email del cliente.</span></span></label>
+        <label className="ig-switch soon" aria-disabled="true"><input type="checkbox" className="checkbox" disabled /><span><b>Stato degli ordini</b><span className="small secondary">Si accende dopo il collegamento, dalle impostazioni: serve un permesso in più sull’app.</span></span></label>
         <CartSwitch cap={cap} setCap={setCap} cfg={cfg} />
       </fieldset>
       <button type="button" className="btn primary flow-main-btn" disabled={busy} onClick={go}>{busy ? 'Salvo…' : 'Avanti'}</button>
@@ -203,7 +203,7 @@ function ShopCaps({ row, setRow, setToast, next }) {
 
 const capOf = (cfg) => {
   const c = cfg?.capabilities || {}
-  return { search: c.search !== false, out_of_stock: c.out_of_stock === true, max_cards: MAX.includes(Number(c.max_cards)) ? Number(c.max_cards) : 3, cart: c.cart === true }
+  return { search: c.search !== false, out_of_stock: c.out_of_stock === true, max_cards: MAX.includes(Number(c.max_cards)) ? Number(c.max_cards) : 3, cart: c.cart === true, orders: c.orders === true }
 }
 
 /** Acquisti in chat: the cart filled in the chat, paid on Shopify's checkout (commerce/cart.ts). */
@@ -262,6 +262,7 @@ function ShopSettings({ client, row, setRow, setToast, onChange }) {
       </div>
       <CartSwitch cap={cap} setCap={setCap} cfg={row.config} disabled={!cap.search} />
       <button type="button" className="btn primary" disabled={!!busy || same} onClick={save}>{busy === 'save' ? 'Salvo…' : 'Salva'}</button>
+      <OrdersSetup client={client} row={row} setRow={setRow} setToast={setToast} onChange={onChange} />
 
       <form className="ig-inline-form" style={{ marginTop: 18 }} onSubmit={search}>
         <b>Prova una ricerca</b>
@@ -296,6 +297,84 @@ export function ProductCards({ block }) {
           <a className="btn sm primary shop-card-go" href={p.url} target="_blank" rel="noopener">{p.button} ↗</a>
         </div>
       ))}
+    </div>
+  )
+}
+
+/**
+ * Stato degli ordini: off at first. Switching it on goes through a guided path, one step at a time, that adds the
+ * permissions to the app already created and checks them (actions function, shop_orders_check).
+ */
+const ORDER_STEPS = [
+  { t: 'Aggiungi il permesso di leggere gli ordini', b: <>Nel <a href="https://dev.shopify.com/dashboard" target="_blank" rel="noopener">Dev Dashboard ↗</a> apri la tua app › <b>Versioni</b> (Versions). In <b>Ambiti</b> (Scopes) lascia <span className="mono">read_products</span> e aggiungi <span className="mono">read_orders</span>. Solo se vuoi anche gli ordini più vecchi di 60 giorni aggiungi <span className="mono">read_all_orders</span>. Premi <b>Rilascia</b> (Release).</> },
+  { t: 'Chiedi l’accesso all’email degli ordini', b: <>Sempre nell’app apri <b>Impostazioni</b> (Settings) › <b>Richieste di accesso</b> (Access requests) › <b>Dati protetti dei clienti</b> (Protected customer data access) › <b>Gestisci</b> (Manage). Richiedi il livello 1 e, nel livello 2, il campo <b>Email</b>. Per le app del tuo negozio Shopify lo concede subito. Serve solo a confrontare l’email che scrive il cliente: l’assistente non la vede.</> },
+  { t: 'Aggiorna l’installazione', b: <>Nella pagina dell’app, riquadro <b>Installazioni</b> (Installs): se Shopify chiede di aggiornare o di approvare i nuovi permessi, fallo sul tuo negozio. Se non chiede niente, vai avanti.</> },
+]
+
+function OrdersSetup({ client, row, setRow, setToast, onChange }) {
+  const on = row.config?.capabilities?.orders === true
+  const [step, setStep] = useState(-1) // -1 closed; 0..2 the steps; 3 the check
+  const [res, setRes] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const saveOrders = async (value) => {
+    setBusy(true)
+    const cfg = row.config || {}
+    const { data, error } = await supabase.from('wa_actions').update({ config: { ...cfg, capabilities: { ...(cfg.capabilities || {}), orders: value } }, updated_at: new Date().toISOString() }).eq('id', row.id).select('*').single()
+    setBusy(false)
+    if (error) { setToast(`Non salvato: ${error.message}`); return false }
+    setRow(data); onChange(); setToast(value ? 'Stato degli ordini acceso' : 'Stato degli ordini spento')
+    return true
+  }
+  const check = async () => {
+    setBusy(true); setRes(null)
+    try { setRes(await callFunction('actions', { mode: 'shop_orders_check', client_id: client.id })) }
+    catch (err) { setRes({ ok: false, code: 'unavailable', detail: err.message }) }
+    setBusy(false)
+  }
+  const a = res?.access
+  return (
+    <div className="ig-inline-form" style={{ marginTop: 18 }}>
+      <label className="ig-switch"><input type="checkbox" className="checkbox" checked={on || step >= 0} disabled={busy} onChange={async (e) => {
+        if (e.target.checked) { setStep(0); setRes(null) } else if (on) await saveOrders(false); else setStep(-1)
+      }} />
+        <span><b>Stato degli ordini</b><span className="small secondary">{on
+          ? 'Acceso: il cliente chiede «dov’è il mio pacco?», conferma chi è con un codice via email e vede il suo ordine in chat.'
+          : 'Spento. Per accenderlo serve un permesso in più sull’app: ti guidiamo un passo alla volta.'}</span></span></label>
+
+      {!on && step >= 0 && step < ORDER_STEPS.length && (
+        <div className="callout" style={{ width: "100%", display: "block" }}>
+          <div className="small secondary">Passo {step + 1} di {ORDER_STEPS.length + 1}</div>
+          <b>{ORDER_STEPS[step].t}</b>
+          <div className="small" style={{ marginTop: 6 }}>{ORDER_STEPS[step].b}</div>
+          <div className="row wrap" style={{ gap: 8, marginTop: 12 }}>
+            <button type="button" className="btn" onClick={() => setStep(step - 1)}>{step ? 'Indietro' : 'Annulla'}</button>
+            <button type="button" className="btn primary" onClick={() => { const n = step + 1; setStep(n); if (n === ORDER_STEPS.length) check() }}>L’ho fatto</button>
+          </div>
+        </div>
+      )}
+
+      {!on && step === ORDER_STEPS.length && (
+        <div className="callout" style={{ width: "100%", display: "block" }}>
+          <div className="small secondary">Passo {ORDER_STEPS.length + 1} di {ORDER_STEPS.length + 1}</div>
+          <b>Controlliamo che funzioni</b>
+          {busy && <div className="small secondary" style={{ marginTop: 6 }}>Controllo i permessi dell’app…</div>}
+          {res && !res.ok && !a && <div className="ig-result ko" role="status"><span className="ig-result-icon" aria-hidden="true">!</span><div><b>Non ancora</b><div>{shopError(res)}</div></div></div>}
+          {a && !a.read_orders && <div className="ig-result ko" role="status"><span className="ig-result-icon" aria-hidden="true">!</span><div><b>Manca read_orders</b><div>L’app non ha ancora il permesso di leggere gli ordini. Torna al passo 1, controlla di aver premuto Rilascia (Release) e, se Shopify lo chiede, aggiorna l’installazione (passo 3).</div></div></div>}
+          {a?.read_orders && a.email === 'missing' && <div className="ig-result ko" role="status"><span className="ig-result-icon" aria-hidden="true">!</span><div><b>Manca l’accesso all’email degli ordini</b><div>Shopify non ci dà l’email degli ordini, quindi non possiamo confermare chi chiede. Torna al passo 2 e richiedi l’accesso ai dati protetti dei clienti (livello 1 e campo Email del livello 2). Su alcuni piani di prova Shopify non lo concede.</div></div></div>}
+          {a?.read_orders && a.email !== 'missing' && (
+            <div className="ig-result ok" role="status"><span className="ig-result-icon" aria-hidden="true">✓</span><div><b>Permessi a posto</b><div>
+              L’app legge gli ordini {a.read_all_orders ? 'di sempre' : 'degli ultimi 60 giorni'}.
+              {a.email === 'unknown' && ' Non ci sono ancora ordini per controllare l’accesso alle email: lo vedrai con il primo ordine vero.'}
+              {!res.email_configured && ' Attenzione: l’invio delle email non è configurato, quindi i codici non partirebbero.'}
+            </div></div></div>
+          )}
+          <div className="row wrap" style={{ gap: 8, marginTop: 12 }}>
+            <button type="button" className="btn" disabled={busy} onClick={() => setStep(0)}>Rivedi i passi</button>
+            <button type="button" className="btn" disabled={busy} onClick={check}>Controlla di nuovo</button>
+            {a?.read_orders && a.email !== 'missing' && <button type="button" className="btn primary" disabled={busy} onClick={async () => { if (await saveOrders(true)) setStep(-1) }}>Accendi lo stato degli ordini</button>}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

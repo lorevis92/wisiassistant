@@ -48,6 +48,14 @@ export type Product = {
   variants: ProductVariant[]
 }
 
+export type OrderLine = { title: string; variant: string; qty: number; image: string | null }
+export type Order = {
+  name: string; created_at: string; cancelled: boolean
+  financial: string; fulfillment: string          // the platform's own status codes
+  shipment: { status: string; carrier: string; url: string | null; eta: string | null } | null
+  total: Money | null; lines: OrderLine[]
+}
+
 export type ShopInfo = { name: string; url: string; currency: string; password?: boolean; plan?: string; partner?: boolean }
 
 export type Search = { keywords?: string; max_price?: number | null; min_price?: number | null; limit?: number }
@@ -73,16 +81,23 @@ export interface ShopProvider {
   byIds(conn: ShopConn, ids: string[]): Promise<{ shop: ShopInfo; products: Product[] }>
   /** the link that opens the shop's checkout with these variants already in the cart */
   cartUrl?(conn: ShopConn, lines: { variant_id: string; qty: number }[]): string
-  // later (see above): orderStatus?(conn, { order, email })
+  /**
+   * Stato degli ordini (commerce/orders.ts): the order with this number whose email is this one, or null. The email is
+   * compared here, on our server, and goes nowhere else. Only orders the app can read (read_orders: the last 60 days;
+   * with read_all_orders, older ones too).
+   */
+  findOrder?(conn: ShopConn, number: string, email: string): Promise<string | null>
+  /** the order as the customer may see it: no address, no payment details, no email */
+  readOrder?(conn: ShopConn, ref: string): Promise<Order | null>
 }
 
 /** What the owner chose in step 2 ("Cosa può fare l'assistente"). */
-export type Capabilities = { search: boolean; out_of_stock: boolean; max_cards: number; orders: false; cart: boolean }
+export type Capabilities = { search: boolean; out_of_stock: boolean; max_cards: number; orders: boolean; cart: boolean }
 export function capabilitiesOf(config: any): Capabilities {
   const c = config?.capabilities || {}
   const n = Number(c.max_cards)
   // Acquisti in chat: only with the search on (the cart is filled from the products the assistant shows)
-  return { search: c.search !== false, out_of_stock: c.out_of_stock === true, max_cards: n >= 1 && n <= 4 ? Math.round(n) : 3, orders: false, cart: c.search !== false && c.cart === true }
+  return { search: c.search !== false, out_of_stock: c.out_of_stock === true, max_cards: n >= 1 && n <= 4 ? Math.round(n) : 3, orders: c.orders === true, cart: c.search !== false && c.cart === true }
 }
 
 /**

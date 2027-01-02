@@ -210,6 +210,29 @@ async function planOf(conn: ShopConn): Promise<{ plan?: string; partner?: boolea
   } catch { return {} }
 }
 
+/**
+ * What the app may read for Stato degli ordini (the check of the guided steps in the app): read_orders (last 60
+ * days), read_all_orders (older ones, optional) and the protected customer data that gives the order's email
+ * (without it Shopify answers null). A new token first, so permissions added a minute ago count.
+ */
+export async function ordersAccess(conn: ShopConn) {
+  forgetToken(conn.actionId)
+  const d = await gql(conn, `{ currentAppInstallation { accessScopes { handle } } }`)
+  const scopes: string[] = (d?.currentAppInstallation?.accessScopes || []).map((s: any) => String(s.handle))
+  const out = { scopes, read_orders: scopes.includes('read_orders') || scopes.includes('write_orders'), read_all_orders: scopes.includes('read_all_orders'), orders: 0, email: 'unknown' as 'ok' | 'missing' | 'unknown', detail: '' }
+  if (!out.read_orders) return out
+  try {
+    const o = await gql(conn, `{ orders(first: 5, sortKey: CREATED_AT, reverse: true) { nodes { id email } } }`)
+    const nodes = o?.orders?.nodes || []
+    out.orders = nodes.length
+    if (nodes.length) out.email = nodes.some((n: any) => n?.email) ? 'ok' : 'missing'
+  } catch (e) {
+    out.detail = (e as Error).message.slice(0, 300)
+    out.email = /protected customer data|not approved|customer object/i.test(out.detail) ? 'missing' : 'unknown'
+  }
+  return out
+}
+
 export const shopifyProvider: ShopProvider = {
   kind: 'shopify',
   label: 'Shopify',
@@ -253,6 +276,41 @@ export const shopifyProvider: ShopProvider = {
     const d = await gql(conn, `query($ids: [ID!]!) { ${SHOP} nodes(ids: $ids) { ... on Product { ${PRODUCT_FULL} } } }`, { ids: list })
     const shop = shopOf(d, conn)
     return { shop, products: (d?.nodes || []).filter((p: any) => p?.id && p.status === 'ACTIVE').map((p: any) => toProduct(p, shop)) }
+  },
+
+  async findOrder(conn, number, email) {
+    const raw = String(number || '').trim().replace(/\s+/g, '').slice(0, 40)
+    const mail = String(email || '').trim().toLowerCase()
+    if (!raw || !mail) return null
+    const bare = raw.replace(/^#/, '')
+    const names = [...new Set([raw, `#${bare}`, bare])]
+    const q = names.map((n) => `name:${JSON.stringify(n)}`).join(' OR ')
+    const d = await gql(conn, `query($q: String!) { orders(first: 5, query: $q, sortKey: CREATED_AT, reverse: true) { nodes { id name email } } }`, { q })
+    const same = (a: string) => String(a || '').trim().replace(/^#/, '').toLowerCase() === bare.toLowerCase()
+    const hit = (d?.orders?.nodes || []).find((o: any) => same(o.name) && String(o.email || '').trim().toLowerCase() === mail)
+    return hit ? String(hit.id) : null
+  },
+
+  async readOrder(conn, ref) {
+    if (!/^gid:\/\/shopify\/Order\/\d+$/.test(ref)) return null
+    const d = await gql(conn, `query($id: ID!) { order(id: $id) {
+      name createdAt cancelledAt displayFinancialStatus displayFulfillmentStatus
+      totalPriceSet { presentmentMoney { amount currencyCode } }
+      lineItems(first: 20) { nodes { title variantTitle quantity image { url(transform: { maxWidth: 160, maxHeight: 160 }) } } }
+      fulfillments(first: 5) { status displayStatus estimatedDeliveryAt createdAt trackingInfo(first: 3) { company url } }
+    } }`, { id: ref })
+    const o = d?.order
+    if (!o) return null
+    const fs = [...(o.fulfillments || [])].filter((f: any) => f && f.status !== 'CANCELLED' && f.status !== 'ERROR').sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    const f = fs[0]
+    const t = (f?.trackingInfo || []).find((x: any) => x?.url || x?.company) || null
+    return {
+      name: String(o.name || ''), created_at: String(o.createdAt || ''), cancelled: !!o.cancelledAt,
+      financial: String(o.displayFinancialStatus || ''), fulfillment: String(o.displayFulfillmentStatus || ''),
+      shipment: f ? { status: String(f.displayStatus || f.status || ''), carrier: String(t?.company || ''), url: t?.url && /^https:\/\//.test(t.url) ? String(t.url) : null, eta: f.estimatedDeliveryAt ? String(f.estimatedDeliveryAt) : null } : null,
+      total: money(o.totalPriceSet?.presentmentMoney),
+      lines: (o.lineItems?.nodes || []).map((l: any) => ({ title: String(l.title || ''), variant: /^default title$/i.test(String(l.variantTitle || '')) ? '' : String(l.variantTitle || ''), qty: Number(l.quantity) || 1, image: l.image?.url && /^https:\/\//.test(l.image.url) ? String(l.image.url) : null })),
+    }
   },
 
   /**

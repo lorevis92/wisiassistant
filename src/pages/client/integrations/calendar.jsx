@@ -437,7 +437,7 @@ export function Bookings({ client, reload, onChange, setToast }) {
   )
 }
 
-const OPS = { book: 'Prenotazione', reschedule: 'Spostamento', cancel: 'Cancellazione', contact: 'Richiesta di contatto', read: 'Lettura', call: 'Operazione', search: 'Ricerca prodotti', show: 'Prodotti mostrati', checkout: 'Carrello alla cassa' }
+const OPS = { book: 'Prenotazione', reschedule: 'Spostamento', cancel: 'Cancellazione', contact: 'Richiesta di contatto', read: 'Lettura', call: 'Operazione', search: 'Ricerca prodotti', show: 'Prodotti mostrati', checkout: 'Carrello alla cassa', order_code: 'Stato ordine: codice chiesto', order_view: 'Stato ordine mostrato' }
 const STATUS = {
   pending: ['In attesa di conferma', 'yellow'], running: ['In corso', 'blue'], done: ['Fatta', 'green'], failed: ['Non riuscita', 'red'],
   cancelled: ['Annullata dal cliente', 'muted'], expired: ['Scaduta senza conferma', 'muted'], superseded: ['Sostituita da un’altra richiesta', 'muted'],

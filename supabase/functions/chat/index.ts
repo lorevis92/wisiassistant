@@ -6,6 +6,7 @@ import { runMessage, saveBot } from '../_shared/rag.ts'
 import { decide, langOf } from '../_shared/actions/index.ts'
 import { addToCart, cartBlock, checkout, findCart, logCheckout, optionGroups, refreshCart, setQty, totalOf, validKey, variantLabel } from '../_shared/actions/commerce/cart.ts'
 import { connOf, fmtMoney } from '../_shared/actions/commerce/action.ts'
+import { orderCard, shownText, startCheck, verifiedCheck, verifyCheck } from '../_shared/actions/commerce/orders.ts'
 import { SHOP_KINDS, SHOP_PROVIDERS } from '../_shared/actions/commerce/providers.ts'
 import { capabilitiesOf, type Money } from '../_shared/actions/commerce/types.ts'
 import { getFeatures, withFeatures } from '../_shared/features.ts'
@@ -29,6 +30,8 @@ import { maxBytesFor, rateKey, transcribe, voiceGate, voiceSettings, VoiceError 
  *  - cart        { client_slug, cart_key, conversation_id?, op, product_id?, variant_id?, qty?, language?, test? }
  *                 Acquisti in chat (commerce/cart.ts): op get | product (detail with photos and variants) | add | set |
  *                 checkout → { cart: cart block, product?, changes?, checkout_url? }
+ *  - order       { client_slug, conversation_id, op: start {email, number} | verify {check_id, code} | card {check_id} }
+ *                 Stato degli ordini (commerce/orders.ts): the secure box; these values never reach the model or a message
  *                 the visitor pressed Conferma / Annulla on a confirm block (actions, migration 0036): the button's label
  *                 is stored as the visitor's message, the request is decided (only once, see actions/index.ts decide)
  *                 and the reply comes back as { user_message_id, message: { id, role, content, blocks }, run: { id, status, after? } }
@@ -69,6 +72,7 @@ Deno.serve(async (req) => {
       case 'end': return await modeEnd(sb, body)
       case 'action': return await modeAction(sb, body)
       case 'cart': return await modeCart(sb, body, req)
+      case 'order': return await modeOrder(sb, body, req)
       case 'test': {
         // test questions (client page → Prova): same retrieval + answer as the chat, nothing stored
         const denied = await requireClientAccess(req, body.client_id)
@@ -176,6 +180,52 @@ async function modeConfig(sb: any, b: any) {
   const { data: shops } = await sb.from('wa_actions').select('kind,config').eq('client_id', c.id).eq('enabled', true).in('kind', SHOP_KINDS)
   const cart = (shops || []).some((r: any) => capabilitiesOf(r.config).cart && r.config?.shop)
   return json({ name: c.name, widget, language: c.language, features, ...(cart ? { cart: true } : {}) })
+}
+
+/**
+ * Stato degli ordini: the secure box of the chat. Email, order number and code arrive here only, are checked here and
+ * are never written in a message, the registry or a log. Every failure gives the same answer.
+ */
+async function modeOrder(sb: any, b: any, req: Request) {
+  const client = await loadClient(sb, b.client_slug)
+  const isTest = b.test === true
+  if (isTest) { const denied = await requireClientAccess(req, client.id); if (denied) return denied }
+  else if (!originAllowed(client, b.channel || 'web', b.origin)) return err(`Dominio non autorizzato: ${hostOf(b.origin) || '(sconosciuto)'}`, 403)
+  const conv = await loadConversation(sb, { ...b, client_slug: client.slug })
+  if (!conv || conv.client_id !== client.id) return err('Conversazione non trovata', 404)
+  const { data: rows } = await sb.from('wa_actions').select('*').eq('client_id', client.id).eq('enabled', true).in('kind', SHOP_KINDS)
+  const row = (rows || []).find((r: any) => capabilitiesOf(r.config).orders && r.config?.shop)
+  if (!row) return err('Stato degli ordini non attivo', 404)
+  const { data: allowed } = await sb.rpc('wa_check_rate_limit', { p_key: `${client.id}:order:${conv.id}`, p_limit: 30 })
+  if (allowed === false) return json({ ok: false, reason: 'too_many' })
+  const provider = SHOP_PROVIDERS[row.kind]
+  const lang = langOf(b.language, client)
+  const c = { sb, client, row, provider, conn: connOf(sb, row), convId: conv.id, isTest }
+  const op = String(b.op || '')
+  if (op === 'start') return json(await startCheck(c, String(b.email || ''), String(b.number || ''), lang))
+  if (op === 'verify') {
+    const r = await verifyCheck(c, String(b.check_id || ''), String(b.code || ''))
+    if (!r.ok) return json(r)
+    // the card goes into the conversation as a reference only: the details are read again when shown
+    const id = crypto.randomUUID()
+    const blocks = [{ type: 'order_ref', check_id: String(b.check_id) }]
+    const content = shownText(lang)
+    await saveBot(sb, { id, conversation_id: conv.id, role: 'assistant', content, blocks })
+    return json({ ok: true, message: { id, role: 'assistant', content, blocks } })
+  }
+  if (op === 'card') {
+    const ok = await verifiedCheck(sb, client.id, conv.id, String(b.check_id || ''))
+    if (!ok) return json({ ok: false, reason: 'expired' })
+    try {
+      const o = await provider.readOrder!(c.conn, ok.order_ref)
+      if (!o) return json({ ok: false, reason: 'unavailable' })
+      return json({ ok: true, card: orderCard(o, lang, String(client.timezone || 'Europe/Rome')) })
+    } catch (e) {
+      console.error('order card', (e as Error).message)
+      return json({ ok: false, reason: 'unavailable' })
+    }
+  }
+  return err('Operazione sconosciuta')
 }
 
 /**

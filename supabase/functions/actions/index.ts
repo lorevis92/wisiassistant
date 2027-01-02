@@ -9,7 +9,7 @@ import { accountLang } from '../_shared/langs.ts'
 import { assistantLang, tm } from '../_shared/mail-texts.ts'
 import { EVENTS, endpointsOf, payloadOf, redeliver, retryDue, rotateKey, sampleData, sendTest } from '../_shared/actions/events.ts'
 import { draftFromText, itemsOf, sayWith, testItem, type ApiItem } from '../_shared/actions/api.ts'
-import { exchange, forgetToken, normalizeShop, shopifyProvider } from '../_shared/actions/commerce/shopify.ts'
+import { exchange, forgetToken, normalizeShop, ordersAccess, shopifyProvider } from '../_shared/actions/commerce/shopify.ts'
 import { connOf, productsBlock } from '../_shared/actions/commerce/action.ts'
 import { capabilitiesOf, sellable, ShopError } from '../_shared/actions/commerce/types.ts'
 
@@ -42,6 +42,8 @@ import { capabilitiesOf, sellable, ShopError } from '../_shared/actions/commerce
  *                                                                  (switched on only by the app's "Salva")
  *  - shop_check     { client_id }                              → reads the shop with the saved credentials
  *  - shop_search    { client_id, keywords?, max_price? }       → a search as the assistant would do it, with its cards
+ *  - shop_orders_check { client_id }                           → Stato degli ordini: read_orders, read_all_orders and the
+ *                                                                order email (protected customer data) really granted
  *  - shop_disconnect { client_id }                             → switches off and deletes the credentials (registry kept)
  *  - set_secret     { client_id, action_id, name, value }      → stores an encrypted credential (API keys of the actions)
  *  - delete_secret  { client_id, action_id, name }
@@ -209,6 +211,17 @@ Deno.serve(async (req) => {
           throw e
         }
       }
+      case 'shop_orders_check': {
+        const row = await action('shopify')
+        if (!row?.config?.shop) return json({ ok: false, code: 'none' })
+        try {
+          const a = await ordersAccess(connOf(sb, row))
+          return json({ ok: a.read_orders && a.email !== 'missing', access: a, email_configured: emailStatus().configured })
+        } catch (e) {
+          if (e instanceof ShopError) return json({ ok: false, code: e.code, detail: e.message })
+          throw e
+        }
+      }
       case 'shop_check':
       case 'shop_search': {
         const row = await action('shopify')
@@ -225,7 +238,7 @@ Deno.serve(async (req) => {
             if (info.password !== undefined && (row.config?.password === true) !== info.password) {
               await sb.from('wa_actions').update({ config: { ...(row.config || {}), password: info.password } }).eq('id', row.id)
             }
-            return json({ ok: true, info: { name: info.name, url: info.url, password: info.password === true, plan: info.plan || '', orders_maybe_off: !info.partner && /trial|inactive|paused|frozen|cancel|prova/i.test(info.plan || ''), scopes: info.scopes, extra: info.scopes.filter((x) => x !== 'read_products'), seen: products.length, online: products.filter((p) => p.on_sale).length, available: products.filter((p) => p.on_sale && p.available).length, sellable: products.filter((p) => sellable(p, cap)).length } })
+            return json({ ok: true, info: { name: info.name, url: info.url, password: info.password === true, plan: info.plan || '', orders_maybe_off: !info.partner && /trial|inactive|paused|frozen|cancel|prova/i.test(info.plan || ''), scopes: info.scopes, extra: info.scopes.filter((x) => !['read_products', ...(capabilitiesOf(row.config).orders ? ['read_orders', 'read_all_orders'] : [])].includes(x)), seen: products.length, online: products.filter((p) => p.on_sale).length, available: products.filter((p) => p.on_sale && p.available).length, sellable: products.filter((p) => sellable(p, cap)).length } })
           }
           const max = Number(b.max_price)
           const { shop, products, alternatives } = await shopifyProvider.search(conn, { keywords: String(b.keywords || '').slice(0, 200), max_price: Number.isFinite(max) && max > 0 ? max : null, limit: 24 })

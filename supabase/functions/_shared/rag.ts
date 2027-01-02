@@ -5,6 +5,7 @@ import { deliverToChannel } from './channels.ts'
 import { handoffEnabled } from './policy.ts'
 import { answerQuestion } from './answer.ts'
 import { getFeatures, withFeatures } from './features.ts'
+import { hidePrivate } from './actions/commerce/orders.ts'
 import { langOf, pendingConfirmBlock, pendingReply, prepareActions, t } from './actions/index.ts'
 import { emit as emitEvent } from './actions/events.ts'
 import { blocksToText, buttonTalkFilter, hasButtons, mentionsButtons, stripButtonTalk } from './actions/blocks.ts'
@@ -41,7 +42,8 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
   if (!content) throw new Error('Messaggio vuoto')
 
   // embedding of the question right away: it does not depend on the database
-  const embedding = T.time('embedding', embed([content]).then((v) => v[0]))
+  // emails and codes are never needed to find the answer: they stay out of the embedding (Stato degli ordini)
+  const embedding = T.time('embedding', embed([hidePrivate(content)]).then((v) => v[0]))
   embedding.catch(() => {}) // awaited later; avoids an unhandled rejection if the operator path returns first
 
   const setupStart = performance.now()
@@ -160,9 +162,14 @@ export async function runMessage(sb: any, rawClient: any, b: any, opts: RunOpts 
   // now, or still waiting from earlier and shown again) or times to choose. Elsewhere a sentence such as "premi Conferma"
   // is dropped, sentence by sentence while the answer streams, and from the stored text.
   const buttons = hasButtons(conv.channel || b.channel)
-  const pressable = () => buttons && !!actions && (actions.pending || actions.ctx.blocks.some((x: any) => (x.type === 'confirm' && x.status === 'pending') || x.type === 'choices' || x.type === 'cart'))
+  const pressable = () => buttons && !!actions && (actions.pending || actions.ctx.blocks.some((x: any) => (x.type === 'confirm' && x.status === 'pending') || x.type === 'choices' || x.type === 'cart' || x.type === 'order_form'))
   const filter = buttonTalkFilter((t) => emit('delta', { text: t }), pressable)
-  const { answer: rawAnswer, result, confident: kbConfident, retrieval, sources, interrupted, toolsUsed, blocks } = await answerQuestion(sb, client, content, history, {
+  // Stato degli ordini on: emails, order numbers and codes the visitor wrote in the chat are hidden from the model
+  // (they belong in the secure box, commerce/orders.ts); the stored message stays as the visitor wrote it
+  const privateOn = !!actions?.tools?.some((t: any) => /_order$/.test(t.name))
+  const modelQ = privateOn ? hidePrivate(content) : content
+  const modelHist = privateOn ? history.map((h: any) => (h.role === 'user' ? { ...h, content: hidePrivate(h.content) } : h)) : history
+  const { answer: rawAnswer, result, confident: kbConfident, retrieval, sources, interrupted, toolsUsed, blocks } = await answerQuestion(sb, client, modelQ, modelHist, {
     timer: T, embedding, actions,
     onDelta: actions ? filter.push : (t) => emit('delta', { text: t }),
   })

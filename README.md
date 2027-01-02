@@ -479,6 +479,22 @@ come testo con il link.
   - nel registro: «Carrello alla cassa» (operation `checkout`) con righe e totale.
   - negozio con password: il permalink non la supera. Per provare: inserire prima la password del negozio nello stesso
     browser, poi il gateway di prova di Shopify (Impostazioni › Pagamenti, «Bogus»), carta `1`.
+- **Stato degli ordini** (interruttore nelle impostazioni, spento all'inizio, `capabilities.orders`; migrazione 0044,
+  tabella `wa_order_checks`; `commerce/orders.ts`):
+  - strumento `shopify_order` senza dati personali: mostra nella chat un riquadro sicuro (blocco `order_form`). Email,
+    numero d'ordine e codice vanno solo alla funzione chat (modalità `order`), mai in un messaggio né al modello; con
+    la funzione accesa, rag.ts nasconde al modello anche email, numeri d'ordine e codici scritti in chat.
+  - se email e numero sono dello stesso ordine parte un codice di 6 cifre (10 minuti, 5 tentativi; 3 invii per
+    conversazione in 15 minuti, 3 per email l'ora, 60 per assistente l'ora) con nome e aspetto del cliente. La risposta
+    è sempre la stessa: se non c'è corrispondenza si salva comunque una verifica impossibile da superare.
+  - verificato: nella conversazione resta solo il riferimento (`order_ref`); la scheda (stato in parole semplici,
+    prodotti, totale, data, corriere, «Segui il pacco») si rilegge da Shopify per 30 minuti, poi serve una nuova
+    verifica. Niente indirizzo, pagamento o email. Nel registro: «codice chiesto» / «ordine mostrato», senza dati.
+  - permessi (shopify.dev): `read_orders` (ultimi 60 giorni), `read_all_orders` facoltativo per i più vecchi (per le
+    app del proprio negozio senza approvazione), dati protetti dei clienti per l'email dell'ordine (livello 1 e campo
+    email del livello 2; per le app del Dev Dashboard concessi subito, ma solo sui piani che li includono). Il percorso
+    guidato nelle impostazioni spiega come aggiungerli e li controlla (`actions`, `shop_orders_check`).
+  - Telegram e WhatsApp: l'assistente rimanda alla chat sul sito (`/c/<slug>`) o ai contatti.
 - **Struttura** (`supabase/functions/_shared/actions/commerce/`): `types.ts` (prodotto, `ShopProvider`, capacità),
   `action.ts` (strumenti, prompt, schede, registro), `cart.ts` (il carrello, uguale per ogni piattaforma),
   `providers.ts` (le piattaforme per kind), `shopify.ts` (il fornitore, con `cartUrl`). WooCommerce sarà un altro

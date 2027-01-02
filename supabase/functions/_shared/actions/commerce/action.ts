@@ -6,6 +6,8 @@ import { hasButtons } from '../blocks.ts'
 import { readSecret } from '../secrets.ts'
 import { langOf } from '../texts.ts'
 import { capabilitiesOf, type Money, type Product, sellable, ShopError, type ShopConn, type ShopInfo, type ShopProvider } from './types.ts'
+import { orderForModel, verifiedCheck } from './orders.ts'
+import { appUrl } from '../../brand.ts'
 import { addToCart, cartBlock, checkout, clearCart, type Ctx as CartCtx, countOf, findCart, logCheckout, refreshCart, setQty, totalOf } from './cart.ts'
 
 /**
@@ -119,6 +121,7 @@ export function commerceAction(provider: ShopProvider): ActionDef {
   const SEARCH = `${provider.kind}_search`
   const SHOW = `${provider.kind}_show`
   const CART = `${provider.kind}_cart`
+  const ORDER = `${provider.kind}_order`
   return {
     kind: provider.kind,
     label: provider.label,
@@ -152,6 +155,11 @@ export function commerceAction(provider: ShopProvider): ActionDef {
             required: ['ids'],
           },
         },
+        ...(cap.orders && provider.findOrder ? [{
+          name: ORDER,
+          description: 'Stato di un ordine del cliente ("dov\'è il mio pacco?", "quando arriva?", "è partito?"). Non passare email, numero d\'ordine o codici: il cliente li inserisce in un riquadro sicuro della chat e tu non li vedi. Se il cliente è già stato verificato in questa conversazione restituisce lo stato e rimostra la scheda dell\'ordine.',
+          parameters: { type: 'object', properties: { language: { type: 'string', description: 'Lingua dell\'utente (it, en, de, fr, es…)' } } },
+        }] : []),
         ...(cap.cart ? [{
           name: CART,
           description: `Il carrello dell'utente (acquisti in chat; si paga sulla cassa del negozio). action: "add" mette un prodotto (product_id dai risultati di ${SEARCH} o ${SHOW}, con le opzioni scelte dall'utente e la quantità), "set" cambia la quantità di una riga (line; 0 la toglie), "remove" toglie una riga, "view" rilegge il carrello dal negozio con il totale, "checkout" ricontrolla prezzi e disponibilità e prepara il link alla cassa, "clear" lo svuota.`,
@@ -186,7 +194,8 @@ export function commerceAction(provider: ShopProvider): ActionDef {
 - Nel testo scrivi una o due frasi su perché li consigli. Non ripetere prezzo e varianti di ogni scheda e non scrivere link: ci sono già nelle schede.
 - Prezzi, sconti, disponibilità e varianti: SOLO quelli restituiti adesso dagli strumenti. Non inventarli, non stimarli e non riusare quelli di messaggi precedenti senza rileggerli. Se il negozio non risponde, dillo.
 - Se il negozio non ha quello che cerca, dillo chiaramente e proponi un'alternativa tra i prodotti del negozio restituiti (alternatives), mostrandola con ${SHOW}. Non proporre mai prodotti che non sono nel negozio.
-${cap.cart ? await cartPrompt(row, ctx, CART, SEARCH, SHOW) : "- Non vedi gli ordini e non puoi completare acquisti in chat: per comprare l'utente apre la pagina del prodotto."}`
+${cap.cart ? await cartPrompt(row, ctx, CART, SEARCH, SHOW) : "- Non puoi completare acquisti in chat: per comprare l'utente apre la pagina del prodotto."}
+${cap.orders && provider.findOrder ? `- STATO DEGLI ORDINI: quando il cliente chiede di un suo ordine o di un pacco usa ${ORDER}. Non chiedere MAI in chat email, numero d'ordine o codici e non ripeterli: ${hasButtons(ctx.channel) ? 'il riquadro sicuro per inserirli compare sotto il tuo messaggio' : 'in questo canale non si possono verificare in modo sicuro: lo strumento ti dice dove mandarlo'}. Se nei messaggi trovi [email nascosta] o [codice nascosto], il cliente li ha scritti in chat: spiega che vanno inseriti nel riquadro. Dello stato dell'ordine dici solo quello che ti restituisce lo strumento.` : "- Non vedi gli ordini: per lo stato di un ordine il cliente contatta il negozio."}`
     },
 
     async call(name, args, row, ctx): Promise<ToolOutcome> {
@@ -241,6 +250,25 @@ ${cap.cart ? await cartPrompt(row, ctx, CART, SEARCH, SHOW) : "- Non vedi gli or
           log(ctx, row, 'show', false, 'Prodotti mostrati', [], { ids }, null, err)
           return { result: { ok: false, reason: 'shop_unavailable', note: unavailable(shopUrl) }, detail: err }
         }
+      }
+      if (name === ORDER && cap.orders && provider.readOrder) {
+        if (!hasButtons(ctx.channel)) {
+          // Telegram, WhatsApp: no box to type in safely → the chat on the site (or the shop's contacts)
+          const page = ctx.client?.slug ? `${appUrl()}/c/${ctx.client.slug}` : ''
+          return { result: { ok: false, reason: 'not_here', chat_page: page || undefined, note: `Qui non si può verificare un ordine in modo sicuro. Di' al cliente che può vedere lo stato del suo ordine nella chat sul sito${page ? ` (${page})` : ''}, dove inserisce email e numero d'ordine in un riquadro protetto, oppure contattare il negozio con i contatti del sito. Non chiedere email o numero qui.` } }
+        }
+        const tz = String(ctx.client?.timezone || 'Europe/Rome')
+        const ok = await verifiedCheck(ctx.sb, ctx.client.id, ctx.conv?.id || null).catch(() => null)
+        if (ok) {
+          try {
+            const o = await provider.readOrder(conn, ok.order_ref)
+            if (o) return { result: { ok: true, verified: true, order: orderForModel(o, lang, tz), note: 'Cliente già verificato: la scheda dell\'ordine è sotto il tuo messaggio. Rispondi con lo stato in parole semplici; non inventare date o dettagli che non sono qui.' }, blocks: [{ type: 'order_ref', check_id: ok.id } as any] }
+          } catch (e) {
+            const err = e instanceof ShopError ? `${e.code}: ${e.message}` : (e as Error).message
+            return { result: { ok: false, reason: 'shop_unavailable', note: unavailable(shopUrl) }, detail: err }
+          }
+        }
+        return { result: { ok: true, verified: false, note: 'Il riquadro per la verifica è sotto il tuo messaggio: il cliente inserisce email e numero d\'ordine, riceve un codice via email e vede l\'ordine. Scrivi una frase breve che lo spiega; non chiedere i dati in chat.' }, blocks: [{ type: 'order_form' } as any] }
       }
       if (name === CART && cap.cart) {
         const fmt = (m: Money | null) => fmtMoney(m, lang)

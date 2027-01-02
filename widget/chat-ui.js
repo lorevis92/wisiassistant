@@ -478,6 +478,40 @@ function styles(w, mode) {
 .typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:wa-dot 1.2s infinite ease-in-out}
 .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
 
+/* Stato degli ordini: the secure box (email, number, code never go to the assistant) and the order card */
+.bord{border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--bg);display:flex;flex-direction:column;gap:8px;font-size:14px;color:var(--ink)}
+.bord .t{display:flex;align-items:center;gap:8px;font-weight:600}
+.bord .t svg{color:var(--c);flex:none}
+.bord p{margin:0;color:var(--ink2);line-height:1.45}
+.bord label{font-size:12.5px;font-weight:500;color:var(--ink2);margin-top:2px}
+.bord input{width:100%;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font:inherit;font-size:15px;color:var(--ink);background:var(--field);outline:0;transition:border-color .15s}
+.bord input:focus{border-color:var(--c)}
+.bord input.code{letter-spacing:.35em;font-variant-numeric:tabular-nums;font-weight:600;text-align:center;font-size:20px}
+.bord .pri{margin-top:4px;background:var(--cg);color:var(--on);border-radius:999px;padding:10px 14px;font-weight:600;font-size:14px}
+.bord .pri:disabled{opacity:.55;cursor:default}
+.bord .lnk{align-self:flex-start;font-size:13px;color:var(--link);text-decoration:underline;text-underline-offset:2px;padding:2px 0}
+.bord .err{color:var(--ink);background:var(--soft);border-radius:10px;padding:8px 10px;font-size:13px}
+.bord .sm{font-size:12px;color:var(--muted)}
+.bord.done{flex-direction:row;align-items:center;gap:8px;color:var(--ink2);padding:10px 14px}
+.bord.done::before{content:'✓';color:var(--c);font-weight:700}
+.ocard{border:1px solid var(--line);border-radius:18px;background:var(--bg);color:var(--ink);font-size:14px;overflow:hidden}
+.ocard .oh{padding:14px 14px 10px;display:flex;flex-direction:column;gap:4px}
+.ocard .os{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12.5px;font-weight:650;background:color-mix(in srgb,var(--c) 12%,var(--bg));color:var(--ink)}
+.ocard .os::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--c)}
+.ocard .os.cancelled::before,.ocard .os.failure::before{background:var(--muted)}
+.ocard .on{font-weight:650;font-size:15px}
+.ocard .od{color:var(--ink2);line-height:1.45}
+.ocard .om{font-size:12.5px;color:var(--muted)}
+.ocard ul{list-style:none;margin:0;padding:4px 14px;display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line)}
+.ocard li{display:grid;grid-template-columns:44px 1fr auto;gap:10px;align-items:center;padding-top:6px}
+.ocard li .ph{width:44px;height:44px;border-radius:10px;background:var(--soft);overflow:hidden}
+.ocard li .ph img{width:100%;height:100%;object-fit:cover;display:block}
+.ocard li .vr{font-size:12.5px;color:var(--muted)}
+.ocard li .q{color:var(--ink2);font-variant-numeric:tabular-nums}
+.ocard dl{margin:0;padding:10px 14px;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;border-top:1px solid var(--line)}
+.ocard dt{color:var(--muted)}
+.ocard dd{margin:0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.ocard .go{display:block;margin:0 14px 14px;text-align:center;padding:10px 12px;border-radius:999px;background:var(--cg);color:var(--on);font-weight:600;text-decoration:none}
 .lead{align-self:stretch;background:var(--soft);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px;animation:wa-in .22s ease both}
 .lead p{margin:0 0 2px;font-weight:500;font-size:14px}
 .lead label{font-size:12.5px;font-weight:500;color:var(--ink2);margin-top:2px}
@@ -816,6 +850,106 @@ export function mountChat(host, opts) {
     btn.textContent = 'Compra'; btn.disabled = false
     if (r?.reason === 'missing_options' || r?.reason === 'sold_out' || r?.reason === 'no_variant') openProduct(p)
     else { btn.textContent = 'Riprova'; setTimeout(() => { if (btn.isConnected) btn.textContent = 'Compra' }, 2000) }
+  }
+
+  // ---------------------------------------------------------------- Stato degli ordini
+  const orderApi = (op, extra = {}) => api({ mode: 'order', client_slug: slug, conversation_id: st.convId, channel, origin: location.hostname, op, ...extra })
+  const LOCK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
+  const ORDER_ERR = {
+    invalid: 'Controlla l’email e il numero d’ordine.',
+    too_many: 'Troppi tentativi. Riprova più tardi o contatta il negozio.',
+    email_off: 'Al momento non possiamo mandare il codice: contatta il negozio.',
+    unavailable: 'Il negozio non risponde in questo momento. Riprova tra poco.',
+    wrong: 'Il codice non è giusto o è scaduto.',
+  }
+  function orderForm(blk) {
+    const s = blk._st || (blk._st = { step: 'start', email: '', number: '', code: '', err: '', busy: false })
+    const f = document.createElement('form')
+    if (s.step === 'done') { f.className = 'bord done'; f.textContent = 'Ordine verificato'; return f }
+    f.className = 'bord'
+    f.noValidate = true
+    const uid = Math.random().toString(36).slice(2, 8)
+    if (s.step === 'start') {
+      f.innerHTML = `<div class="t">${LOCK}Verifica il tuo ordine</div>
+        <p>Inserisci l’email usata per l’ordine e il numero d’ordine: ti mandiamo un codice per vedere lo stato.</p>
+        <label for="oe-${uid}">Email</label><input id="oe-${uid}" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" required value="${esc(s.email)}">
+        <label for="on-${uid}">Numero d’ordine</label><input id="on-${uid}" name="number" autocomplete="off" maxlength="30" placeholder="es. #1001" required value="${esc(s.number)}">
+        ${s.err ? `<div class="err" role="alert">${esc(s.err)}</div>` : ''}
+        <button class="pri" type="submit" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Invio…' : 'Mandami il codice'}</button>
+        <div class="sm">Questi dati servono solo per la verifica e non li legge l’assistente.</div>`
+      f.querySelector('[name=email]').oninput = (e) => { s.email = e.target.value }
+      f.querySelector('[name=number]').oninput = (e) => { s.number = e.target.value }
+      f.onsubmit = async (e) => {
+        e.preventDefault()
+        if (s.busy) return
+        s.email = s.email.trim(); s.number = s.number.trim()
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s.email) || !s.number) { s.err = ORDER_ERR.invalid; paint(); return }
+        s.busy = true; s.err = ''; paint()
+        let r = null
+        try { r = await orderApi('start', { email: s.email, number: s.number }) } catch (x) { r = { ok: false, reason: x?.status === 429 ? 'too_many' : 'unavailable' } }
+        s.busy = false
+        if (r?.ok) { s.step = 'code'; s.check = r.check_id; s.code = '' } else s.err = ORDER_ERR[r?.reason] || ORDER_ERR.unavailable
+        paint()
+        shadow.querySelector('.bord input.code')?.focus({ preventScroll: true })
+      }
+    } else {
+      f.innerHTML = `<div class="t">${LOCK}Inserisci il codice</div>
+        <p>Se i dati corrispondono a un ordine, abbiamo mandato un codice di 6 cifre a <b>${esc(s.email)}</b>. Scade tra 10 minuti.</p>
+        <label for="oc-${uid}">Codice</label><input id="oc-${uid}" class="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required value="${esc(s.code)}">
+        ${s.err ? `<div class="err" role="alert">${esc(s.err)}</div>` : ''}
+        <button class="pri" type="submit" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Controllo…' : 'Mostra l’ordine'}</button>
+        <button class="lnk" type="button">Non è arrivato? Controlla i dati</button>`
+      f.querySelector('[name=code]').oninput = (e) => { s.code = e.target.value.replace(/\D/g, '').slice(0, 6); e.target.value = s.code }
+      f.querySelector('.lnk').onclick = () => { s.step = 'start'; s.err = ''; paint() }
+      f.onsubmit = async (e) => {
+        e.preventDefault()
+        if (s.busy || s.code.length !== 6) { if (s.code.length !== 6) { s.err = 'Il codice ha 6 cifre.'; paint() } return }
+        s.busy = true; s.err = ''; paint()
+        let r = null
+        try { r = await orderApi('verify', { check_id: s.check, code: s.code }) } catch (x) { r = { ok: false, reason: x?.status === 429 ? 'too_many' : 'unavailable' } }
+        s.busy = false
+        if (r?.ok && r.message) {
+          s.step = 'done'; s.email = ''; s.number = ''; s.code = ''
+          if (r.message.id) lastId = r.message.id
+          st.msgs.push({ role: 'assistant', id: r.message.id, content: r.message.content || '', blocks: r.message.blocks || null, fresh: true })
+        } else {
+          s.err = ORDER_ERR[r?.reason] || ORDER_ERR.unavailable
+          if (r?.reason === 'too_many') { s.step = 'start'; s.code = '' }
+        }
+        paint()
+      }
+    }
+    return f
+  }
+  function orderRef(blk) {
+    const d = document.createElement('div')
+    if (blk._reverify) return orderForm(blk._form || (blk._form = { type: 'order_form' }))
+    if (!blk._card && !blk._loading && !blk._gone) {
+      blk._loading = true
+      orderApi('card', { check_id: blk.check_id }).then((r) => {
+        blk._loading = false
+        if (r?.ok && r.card) blk._card = r.card; else blk._gone = r?.reason || 'expired'
+        paint()
+      }).catch(() => { blk._loading = false; blk._gone = 'unavailable'; paint() })
+    }
+    if (blk._gone) {
+      d.className = 'bord'
+      d.innerHTML = `<p>${blk._gone === 'expired' ? 'Per proteggere i tuoi dati l’ordine resta visibile solo per poco tempo dopo la verifica.' : 'Il negozio non risponde in questo momento.'}</p>`
+      const again = document.createElement('button')
+      again.type = 'button'; again.className = 'lnk'
+      again.textContent = blk._gone === 'expired' ? 'Verifica di nuovo' : 'Riprova'
+      again.onclick = () => { if (blk._gone === 'expired') blk._reverify = true; blk._gone = null; paint() }
+      d.appendChild(again)
+      return d
+    }
+    const c = blk._card
+    if (!c) { d.className = 'bord'; d.innerHTML = '<p>Carico l’ordine…</p>'; return d }
+    d.className = 'ocard'
+    d.innerHTML = `<div class="oh"><span class="os ${esc(c.status_key)}">${esc(c.status)}</span><div class="on">${esc(c.title)}</div><div class="od">${esc(c.detail || '')}</div><div class="om">${esc(c.date)}</div></div>
+      <ul aria-label="Prodotti dell’ordine">${(c.lines || []).map((l) => `<li><div class="ph">${l.image ? `<img src="${esc(l.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</div><div><div>${esc(l.title)}</div>${l.variant ? `<div class="vr">${esc(l.variant)}</div>` : ''}</div><div class="q">× ${l.qty}</div></li>`).join('')}</ul>
+      <dl>${c.total ? `<dt>${esc(c.total_label)}</dt><dd>${esc(c.total)}</dd>` : ''}${c.carrier ? `<dt>${esc(c.carrier_label)}</dt><dd>${esc(c.carrier)}</dd>` : ''}${c.eta ? `<dt>${esc(c.eta_label)}</dt><dd>${esc(c.eta)}</dd>` : ''}</dl>
+      ${c.track_url && /^https:\/\//.test(c.track_url) ? `<a class="go" href="${esc(c.track_url)}" target="_blank" rel="noopener">${esc(c.track_label)} ↗</a>` : ''}`
+    return d
   }
 
   // ---- the cart: quantities, remove, total, "Vai alla cassa" (prices read again first)
@@ -1237,7 +1371,7 @@ export function mountChat(host, opts) {
       if (String(m.content || '').trim() || m.live || !(Array.isArray(m.blocks) && m.blocks.length)) wrap.appendChild(b)
       if (m.note) wrap.insertAdjacentHTML('beforeend', `<div class="note">${esc(m.note)}</div>`)
       if (m.role === 'assistant' && !m.live && Array.isArray(m.blocks) && m.blocks.length) {
-        if (m.blocks.some((x) => x.type === 'products' || x.type === 'cart')) row.classList.add('wide')
+        if (m.blocks.some((x) => ['products', 'cart', 'order_form', 'order_ref'].includes(x.type))) row.classList.add('wide')
         // the newest cart the assistant changed in words is the cart in the header
         for (const x of m.blocks) if (x.type === 'cart' && !x._seen) { x._seen = true; if (m !== st.msgs[0]) setCart(x, { bump: true }) }
         const bx = renderBlocks(m, m === lastBot())
@@ -1366,6 +1500,13 @@ export function mountChat(host, opts) {
           d.appendChild(acts)
         }
         box.appendChild(d)
+      } else if (blk.type === 'order_form' && !isPreview) {
+        // the secure box: what is typed here goes to the chat function (mode 'order'), never into a message
+        const i = st.msgs.indexOf(m)
+        if (!blk._st && st.msgs.slice(i + 1).some((x) => (x.blocks || []).some((b2) => b2.type === 'order_ref'))) blk._st = { step: 'done' } // verified already (history)
+        box.appendChild(orderForm(blk))
+      } else if (blk.type === 'order_ref' && !isPreview) {
+        box.appendChild(orderRef(blk))
       } else if (blk.type === 'confirm') {
         if (shownLater(m, blk.run_id)) continue // the same summary is shown again further down: only that copy stays
         const d = document.createElement('div')
